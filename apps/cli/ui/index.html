@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" class="font-sans">
+<html lang="zh-CN" class="font-sans" data-build-mode="%MODE%">
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,16 +7,10 @@
         <link rel="icon" type="image/x-icon" href="/favicon.ico" />
         <link rel="icon" type="image/png" sizes="48x48" href="/favicon.png" />
         <title>万象工坊 · 本地工作台</title>
-        <script>
-            try {
-                var s = JSON.parse(localStorage.getItem("infinite-canvas:theme_store") || "{}");
-                var t = s.state && s.state.theme === "light" ? "light" : "dark";
-                document.documentElement.classList.toggle("dark", t === "dark");
-                document.documentElement.style.colorScheme = t;
-            } catch (e) {}
-        </script>
+        <!-- workbench-startup-head -->
     </head>
     <body class="bg-background text-foreground antialiased">
+        <!-- workbench-startup-body -->
         <div id="root"></div>
         <script type="module" src="/src/main.tsx"></script>
     </body>

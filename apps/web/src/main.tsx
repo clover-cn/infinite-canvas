@@ -1,5 +1,5 @@
 import { startBrowser } from "@infinite-canvas/workbench/startup/browser";
-import { showStartupError } from "./startup-screen";
+import { showStartupError } from "@infinite-canvas/workbench/startup/screen";
 
 void startBrowser().then(() => import("./bootstrap")).catch((error) => {
     console.error("[web] startup failed", error);

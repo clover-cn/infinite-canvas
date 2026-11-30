@@ -1,0 +1,152 @@
+<script>
+    (() => {
+        const root = document.documentElement;
+        const mobilePreview = root.dataset.buildMode === "mobile-preview";
+        let theme = "dark";
+        try {
+            const key = mobilePreview ? "infinite-canvas:theme_store" : "infinite-canvas-v1:theme_store";
+            const state = JSON.parse(localStorage.getItem(key) || "{}").state;
+            if ((mobilePreview ? state?.theme : state?.baseTheme) === "light") theme = "light";
+        } catch {
+            if (mobilePreview) return;
+        }
+        root.classList.toggle("dark", theme === "dark");
+        root.style.colorScheme = theme;
+        if (mobilePreview) return;
+
+        // 入口模块下载或执行失败时，应用代码可能还无法运行。
+        window.addEventListener("error", (event) => {
+            const url = event.target instanceof HTMLScriptElement && event.target.type === "module"
+                ? event.target.src
+                : event instanceof ErrorEvent ? event.filename : "";
+            if (!url) return;
+            const source = new URL(url, location.href);
+            if (source.origin !== location.origin || source.pathname.endsWith("/@vite/client")) return;
+            const showError = () => {
+                const screen = document.getElementById("web-startup");
+                if (screen?.dataset.state === "loading") screen.dataset.state = "failed";
+            };
+            if (document.readyState === "loading") {
+                document.addEventListener("DOMContentLoaded", showError, { once: true });
+            } else {
+                showError();
+            }
+        }, true);
+    })();
+</script>
+<style>
+    html:not([data-build-mode="mobile-preview"]) {
+        --startup-bg: #fff;
+        --startup-fg: #171717;
+        --startup-muted: #737373;
+        --startup-dot: rgb(0 0 0 / 0.07);
+        background-color: var(--background, var(--startup-bg));
+    }
+    html.dark:not([data-build-mode="mobile-preview"]) {
+        --startup-bg: #0a0a0a;
+        --startup-fg: #fafafa;
+        --startup-muted: #a3a3a3;
+        --startup-dot: rgb(255 255 255 / 0.09);
+    }
+    html[data-build-mode="mobile-preview"] #web-startup {
+        display: none;
+    }
+    #web-startup {
+        position: fixed;
+        inset: 0;
+        z-index: 3000;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        background-color: var(--background, var(--startup-bg));
+        background-image: radial-gradient(circle, var(--startup-dot) 1px, transparent 1px);
+        background-size: 28px 28px;
+        background-position: center;
+        color: var(--foreground, var(--startup-fg));
+        font: 500 15px/1.5 system-ui, sans-serif;
+        text-align: center;
+        transition: opacity 160ms ease-out;
+    }
+    #web-startup[data-state="leaving"] {
+        pointer-events: none;
+        opacity: 0;
+    }
+    #web-startup[data-state="leaving"] .startup-intro,
+    #web-startup[data-state="leaving"] .startup-hint,
+    #web-startup[data-state="leaving"] .startup-progress::after {
+        animation-play-state: paused;
+    }
+    #web-startup p {
+        margin: 0;
+    }
+    .startup-intro {
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+        opacity: 0;
+        animation: startup-reveal 160ms ease-out 150ms forwards;
+    }
+    .startup-progress {
+        width: 56px;
+        height: 2px;
+        overflow: hidden;
+        border-radius: 2px;
+        background: var(--startup-dot);
+    }
+    .startup-progress::after {
+        content: "";
+        display: block;
+        width: 22px;
+        height: 100%;
+        border-radius: inherit;
+        background: currentColor;
+        opacity: 0.65;
+        animation: startup-progress 1.2s ease-in-out 150ms infinite alternate;
+    }
+    .startup-intro .startup-hint {
+        color: var(--muted-foreground, var(--startup-muted));
+        font-size: 12px;
+        font-weight: 400;
+        opacity: 0;
+        animation: startup-reveal 200ms ease-out 5s forwards;
+    }
+    @keyframes startup-reveal {
+        to { opacity: 1; }
+    }
+    @keyframes startup-progress {
+        to { transform: translateX(34px); }
+    }
+    .startup-error, #web-startup[data-state="failed"] .startup-intro {
+        display: none;
+    }
+    #web-startup[data-state="failed"] .startup-error {
+        display: grid;
+        justify-items: center;
+        gap: 14px;
+    }
+    .startup-error button {
+        padding: 7px 16px;
+        border: 1px solid var(--startup-dot);
+        border-radius: 8px;
+        background: var(--startup-bg);
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+    }
+    .startup-error button:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 3px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        #web-startup {
+            transition: none;
+        }
+        .startup-intro, .startup-intro .startup-hint {
+            animation-duration: 0ms;
+        }
+        .startup-progress::after {
+            animation: none;
+            transform: translateX(17px);
+        }
+    }
+</style>

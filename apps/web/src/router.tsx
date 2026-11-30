@@ -1,5 +1,4 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
-import { useEffect } from "react";
 import { createBrowserRouter, createHashRouter, Navigate, Outlet } from "react-router-dom";
 
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
@@ -11,16 +10,11 @@ import CreateHistoryPage from "@infinite-canvas/workbench/pages/create/history";
 import HomePage from "@infinite-canvas/workbench/pages/home";
 import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
-import { finishStartup } from "./startup-screen";
 
 const mobilePreview = import.meta.env.MODE === "mobile-preview";
 const createRouter = mobilePreview ? createHashRouter : createBrowserRouter;
 
 function WorkbenchLayout() {
-    useEffect(() => {
-        if (!mobilePreview) finishStartup();
-    }, []);
-
     return (
         <UserLayout>
             {!mobilePreview && <AnalyticsTracker />}

@@ -1,4 +1,5 @@
 export function finishStartup() {
+    if (import.meta.env.MODE === "mobile-preview") return;
     const screen = document.getElementById("web-startup");
     if (screen?.dataset.state !== "loading") return;
 
@@ -14,10 +15,11 @@ export function finishStartup() {
         .then(() => screen.remove());
 }
 
-export function showStartupError() {
+export function showStartupError(message?: string) {
     if (import.meta.env.MODE === "mobile-preview") return false;
     const screen = document.getElementById("web-startup");
     if (screen?.dataset.state !== "loading") return false;
+    if (message) screen.querySelector('[role="alert"]')!.textContent = message;
     screen.dataset.state = "failed";
     return true;
 }

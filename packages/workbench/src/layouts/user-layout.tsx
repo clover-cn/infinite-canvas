@@ -24,6 +24,7 @@ import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { canOpenWorkbenchPath } from "@workbench/services/workbench-device";
+import { finishStartup } from "@workbench/startup/screen";
 
 const brand = <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
     <span className="size-5 shrink-0"><img src={`${import.meta.env.BASE_URL}favicon.png`} alt="" width={20} height={20} className="size-full object-contain" /></span>万象工坊
@@ -88,6 +89,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         try { localStorage.setItem("workbench-sidebar-collapsed", next ? "1" : "0"); } catch { /* 本地偏好不可写时只影响下次打开 */ }
         return next;
     });
+    useEffect(finishStartup, []);
     useEffect(() => {
         const query = window.matchMedia("(min-width: 64rem)");
         const update = () => setIsDesktop(query.matches);

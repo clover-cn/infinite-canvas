@@ -11,7 +11,7 @@ import { router } from "./router";
 import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
 import { canUseCanvas } from "@infinite-canvas/workbench/services/workbench-device";
 import { navigationTools } from "./navigation";
-import { showStartupError } from "./startup-screen";
+import { showStartupError } from "@infinite-canvas/workbench/startup/screen";
 
 const mobilePreview = import.meta.env.MODE === "mobile-preview";
 if (!mobilePreview) initAnalytics();

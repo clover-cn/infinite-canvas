@@ -15,6 +15,24 @@ const workbenchDir = dirname(fileURLToPath(import.meta.url));
 const localVersion = readFileSync(resolve(workbenchDir, "../../VERSION"), "utf8").trim() || "dev";
 const localChangelog = readFileSync(resolve(workbenchDir, "../../CHANGELOG.md"), "utf8");
 
+function startupScreen(): Plugin {
+    return {
+        name: "workbench-startup-screen",
+        transformIndexHtml: {
+            order: "pre",
+            async handler(html) {
+                const [head, body] = await Promise.all([
+                    readFile(resolve(workbenchDir, "src/startup/screen-head.html"), "utf8"),
+                    readFile(resolve(workbenchDir, "src/startup/screen-body.html"), "utf8"),
+                ]);
+                return html
+                    .replace("<!-- workbench-startup-head -->", () => head.trimEnd())
+                    .replace("<!-- workbench-startup-body -->", () => body.trimEnd());
+            },
+        },
+    };
+}
+
 // 开发模式从包清单发现预构建客户端；生产安装只使用 npm 软件源。
 function localPluginsManifest(): Plugin {
     const pluginsDir = resolve(workbenchDir, "public/plugins");
@@ -67,7 +85,7 @@ export function workbenchViteConfig(rootUrl: URL) {
         base: process.env.VITE_BASE || "/",
         // 按实际请求转换，避免停止服务时等待已被取消的后台预转换。
         server: { preTransformRequests: false },
-        plugins: [react(), localPluginsManifest()],
+        plugins: [react(), startupScreen(), localPluginsManifest()],
         resolve: {
             dedupe: ["react", "react-dom"],
             alias: {
