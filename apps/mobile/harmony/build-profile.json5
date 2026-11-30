@@ -1,24 +1,53 @@
 {
   "app": {
-    "signingConfigs": [],
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "C:\\Users\\zytx\\.ohos\\config\\default_harmony_vf1QbWEwBJKz9CrOj8iM3MDWGqHR6Vq3wTH_37CYfq0=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001BF1BFCEF56D2863C4C47ADCA473CD5DB17FF954E5F4EF35A4FED08C272A4FD79F9BF6D6E144DE8F",
+          "profile": "C:\\Users\\zytx\\.ohos\\config\\default_harmony_vf1QbWEwBJKz9CrOj8iM3MDWGqHR6Vq3wTH_37CYfq0=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "C:\\Users\\zytx\\.ohos\\config\\default_harmony_vf1QbWEwBJKz9CrOj8iM3MDWGqHR6Vq3wTH_37CYfq0=.p12",
+          "storePassword": "0000001BC20355CC3EAB55DAB6BE5F91E079724C112C0B166CB2EC2561DD0DC2795E1F6E6AE03B50EA08D5"
+        }
+      }
+    ],
     "products": [
       {
         "name": "default",
+        "signingConfig": "default",
         "targetSdkVersion": "26.0.0",
         "compatibleSdkVersion": "5.0.0(12)",
         "runtimeOS": "HarmonyOS",
         "buildOption": {
-          "strictMode": { "caseSensitiveCheck": true, "useNormalizedOHMUrl": true }
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
         }
       }
     ],
-    "buildModeSet": [{ "name": "debug" }]
+    "buildModeSet": [
+      {
+        "name": "debug"
+      }
+    ]
   },
   "modules": [
     {
       "name": "entry",
       "srcPath": "./entry",
-      "targets": [{ "name": "default", "applyToProducts": ["default"] }]
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
     }
   ]
 }

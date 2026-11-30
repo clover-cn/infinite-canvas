@@ -1,0 +1,61 @@
+.create-prompt-lane {
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.create-prompt-copy {
+    display: none;
+}
+
+@keyframes create-prompt-slide {
+    to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .create-prompt-lane {
+        container-type: inline-size;
+        overflow: clip;
+        mask-image: linear-gradient(to right, transparent, black 12px, black calc(100% - 12px), transparent);
+    }
+
+    .create-prompt-sequence {
+        min-width: 100cqw;
+    }
+
+    .create-prompt-copy {
+        display: flex;
+    }
+
+    .create-prompt-track {
+        animation: create-prompt-slide 28s linear infinite;
+    }
+
+    .create-prompt-lane:nth-child(2) .create-prompt-track {
+        animation-direction: reverse;
+        animation-delay: -7s;
+    }
+
+    .create-prompt-marquee:is([data-paused], :active) .create-prompt-track {
+        animation-play-state: paused;
+    }
+
+    /* 键盘聚焦时显示可滚动的原行，Tab 键只经过每条提示一次。 */
+    .create-prompt-lane:has(:focus-visible) {
+        overflow-x: auto;
+        mask-image: none;
+    }
+
+    .create-prompt-lane:has(:focus-visible) .create-prompt-track {
+        animation: none;
+    }
+
+    .create-prompt-lane:has(:focus-visible) .create-prompt-copy {
+        display: none;
+    }
+}
+
+@media (hover: hover) {
+    .create-prompt-lane:hover .create-prompt-track {
+        animation-play-state: paused;
+    }
+}

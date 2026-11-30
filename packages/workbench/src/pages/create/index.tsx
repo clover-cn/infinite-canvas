@@ -35,16 +35,7 @@ import { CreateAgentConversation } from "./components/create-agent-conversation"
 import { CreateComposer } from "./components/create-composer";
 import { CreateEntry, type CreateEntryActions } from "./components/create-entry";
 import { CreateHistory } from "./components/create-history";
-
-const PRESET_PROMPTS = [
-    "画一张赛博朋克城市夜景海报，霓虹灯与雨后街道",
-    "设计一张极简风格的音乐节海报，大面积留白",
-    "生成一个 10 秒的产品展示短片，镜头缓慢推进",
-    "写一段温暖自然的中文旁白，介绍一杯手冲咖啡",
-    "为我的咖啡品牌设计一套视觉方案，先出 4 张方向图",
-    "规划一个三幕短片的故事大纲和分镜清单",
-];
-
+import { CreatePromptMarquee } from "./components/create-prompt-marquee";
 import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
 import { isNativeWorkbench } from "@workbench/services/workbench-device";
 
@@ -497,14 +488,7 @@ export default function CreatePage() {
                 {blank ? <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-6 pb-10 pt-16 lg:pt-0">
                     <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
                     <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
-                    <div className="mt-6 flex w-full max-w-[900px] flex-wrap items-center justify-center gap-2">
-                        {PRESET_PROMPTS.map((preset) => (
-                            <button key={preset} type="button" title="点击填入输入框" aria-label={`填入提示词：${preset}`} onClick={() => setPrompt(preset)}
-                                className="rounded-full border border-border/70 bg-card px-4 py-2 text-sm text-muted-foreground shadow-sm transition-colors hover:border-foreground/20 hover:text-foreground">
-                                {preset}
-                            </button>
-                        ))}
-                    </div>
+                    <CreatePromptMarquee onSelect={setPrompt} />
                     <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
                 </div> : <>
                     <div ref={feed} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-72 pt-8 lg:px-10 lg:pt-10">
