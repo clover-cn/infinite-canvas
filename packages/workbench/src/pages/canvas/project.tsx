@@ -359,15 +359,27 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         const el = containerRef.current;
         if (!el) return;
 
+        const visualViewport = window.visualViewport;
+        let visibleHeight: number | undefined;
         const updateSize = () => {
-            const rect = el.getBoundingClientRect();
-            setSize({ width: rect.width, height: rect.height });
+            const { width, height } = el.getBoundingClientRect();
+            const nextVisibleHeight = Math.min(height, visualViewport?.height ?? height);
+            // 输入框聚焦时浏览器会滚动画布来避让键盘，视区恢复后清除这段临时偏移。
+            if (visibleHeight !== undefined && nextVisibleHeight > visibleHeight && (el.scrollTop || el.scrollLeft)) {
+                el.scrollTo({ left: 0, top: 0, behavior: "instant" });
+            }
+            visibleHeight = nextVisibleHeight;
+            setSize((current) => current.width === width && current.height === height ? current : { width, height });
         };
 
         updateSize();
         const resizeObserver = new ResizeObserver(updateSize);
         resizeObserver.observe(el);
-        return () => resizeObserver.disconnect();
+        visualViewport?.addEventListener("resize", updateSize);
+        return () => {
+            resizeObserver.disconnect();
+            visualViewport?.removeEventListener("resize", updateSize);
+        };
     }, []);
 
     const screenToCanvas = useCallback((clientX: number, clientY: number) => {
