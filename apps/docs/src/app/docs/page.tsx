@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Metadata } from 'next';
 import { getMDXComponents } from '@/components/mdx';
+import { appName } from '@/lib/shared';
 
 export default async function Page() {
   const content = await readFile(join(process.cwd(), 'index.md'), 'utf8');
@@ -13,7 +14,7 @@ export default async function Page() {
 
   return (
     <DocsPage toc={toc} tableOfContent={{ style: 'clerk' }}>
-      <DocsTitle>无限画布文档</DocsTitle>
+      <DocsTitle>{appName}文档</DocsTitle>
       <DocsDescription>功能说明、操作手册、部署方式、开发文档、商务合作与安全说明</DocsDescription>
       <DocsBody>
         <Markdown components={getMDXComponents()} remarkPlugins={[remarkHeading]}>
@@ -25,6 +26,6 @@ export default async function Page() {
 }
 
 export const metadata: Metadata = {
-  title: '无限画布文档',
+  title: `${appName}文档`,
   description: '功能说明、操作手册、部署方式、开发文档、商务合作与安全说明',
 };

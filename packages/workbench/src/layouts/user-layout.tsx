@@ -26,7 +26,7 @@ import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { canOpenWorkbenchPath } from "@workbench/services/workbench-device";
 
 const brand = <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
-    <span className="size-5 shrink-0"><img src={`${import.meta.env.BASE_URL}favicon.png`} alt="" width={20} height={20} className="size-full object-contain" /></span>无限画布
+    <span className="size-5 shrink-0"><img src={`${import.meta.env.BASE_URL}favicon.png`} alt="" width={20} height={20} className="size-full object-contain" /></span>万象工坊
 </Link>;
 
 type NavigationEntry = Omit<PluginLayoutProps["items"][number], "label"> & {

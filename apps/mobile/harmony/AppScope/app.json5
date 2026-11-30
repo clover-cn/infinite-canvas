@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "best.canvas.preview",
+    "bundleName": "app.wanxiang.canvas.workshop",
     "vendor": "infinite-canvas",
     "versionCode": 1,
     "versionName": "0.1.0",

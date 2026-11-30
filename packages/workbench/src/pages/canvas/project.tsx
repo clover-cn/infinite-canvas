@@ -328,7 +328,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 const mimeType = native?.mimeType || blob?.type || node.metadata?.mimeType;
                 const extension = mime.getExtension(mimeType || "") || (media.kind === "video" ? "mp4" : media.kind === "audio" ? audioExtension(mimeType) : imageExtension(mimeType || ""));
                 const name = `canvas-${media.kind}-${node.id}${input.slotId !== undefined ? `-${input.slotId}` : ""}.${extension}`;
-                if (await saveMediaDownload(collection, media.storageKey, () => blob ? Promise.resolve(blob) : read(), name, signal)) toast.success("文件已保存到下载目录的无限画布文件夹。", workbenchMessageOptions.success);
+                if (await saveMediaDownload(collection, media.storageKey, () => blob ? Promise.resolve(blob) : read(), name, signal)) toast.success("文件已保存到「下载／万象工坊」。", workbenchMessageOptions.success);
             } finally { access.close(); }
         } })];
         const release = () => { for (const dispose of disposers) dispose(); for (const close of [...reads]) close(); imagePreviewRef.current?.close(); };

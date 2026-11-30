@@ -42,7 +42,7 @@ export default function HomePage() {
             <span className="block text-zinc-500 dark:text-zinc-400">文档中心</span>
           </h1>
           <p className="mt-6 max-w-2xl text-base leading-8 text-zinc-600 dark:text-zinc-400">
-            面向图片创作的无限画布，把画布编排、AI 生成、参考图编辑、提示词库和素材沉淀放在同一个工作流里。
+            面向图片创作的工作台，把画布编排、AI 生成、参考图编辑、提示词库和素材沉淀放在同一个工作流里。
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
@@ -76,7 +76,7 @@ export default function HomePage() {
         <div className="overflow-hidden rounded-2xl lg:w-[108%] lg:max-w-none">
           <img
             src={previewImages[3].src}
-            alt="无限画布效果图"
+            alt={`${appName}工作台截图`}
             className="aspect-[16/10] w-full rounded-xl object-cover"
           />
         </div>
@@ -173,5 +173,5 @@ export default function HomePage() {
 
 export const metadata: Metadata = {
   title: `${appName}文档中心`,
-  description: '面向图片创作的无限画布，把画布编排、AI 生成、参考图编辑、提示词库和素材沉淀放在同一个工作流里。',
+  description: '面向图片创作的工作台，把画布编排、AI 生成、参考图编辑、提示词库和素材沉淀放在同一个工作流里。',
 };

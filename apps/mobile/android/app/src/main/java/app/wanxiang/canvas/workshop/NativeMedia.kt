@@ -1,4 +1,4 @@
-package best.canvas.preview
+package app.wanxiang.canvas.workshop
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase

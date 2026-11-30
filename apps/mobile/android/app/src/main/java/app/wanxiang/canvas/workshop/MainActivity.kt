@@ -1,4 +1,4 @@
-package best.canvas.preview
+package app.wanxiang.canvas.workshop
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -45,7 +45,7 @@ class MainActivity : Activity() {
         workbench = WebView(this)
         media = NativeMedia.get(applicationContext)
         nativeHttp = NativeHttp(media)
-        downloads = NativeDownloads(contentResolver, WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER), media)
+        downloads = NativeDownloads(this, WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER), media)
         val assets = WebViewAssetLoader.Builder()
             .setDomain(PREVIEW_HOST)
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))

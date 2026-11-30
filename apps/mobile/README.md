@@ -1,14 +1,16 @@
-# 移动端包内预览
+# 万象工坊移动端
 
 Android 与纯血鸿蒙调试工程共用一份包内工作台。平板启动进入画布，手机启动进入创作。两端都可访问图片、视频和音频创作、创作历史、资产、素材及插件。创作页默认选中 Agent 模式，使用渠道中的文本模型，确认生成卡片后开始生成。画布 Agent 和外部 Agent 配置仍在电脑端开放。手机浏览器仍可进入画布。
 
 预览版通过原生 HTTPS 拉取模型列表、生成内容、查询视频任务、刷新提示词库并下载插件和远程媒体。渠道、提示词和插件源使用最终 HTTPS 地址。支持响应状态与取消，鸿蒙 API 20 起可逐块返回普通模型响应数据，较早版本使用 SDK 的整响应接口。
 
-新图片、视频和音频原件保存在应用私有目录，由 SQLite 维护索引。画布、创作记录和设置仍通过工作台存储适配器访问。覆盖安装时保留旧 IndexedDB 素材，选作参考时临时转存到原生目录，任务结束后清理。
+新图片、视频和音频原件保存在应用私有目录，由 SQLite 维护索引。画布、创作记录和设置仍通过工作台存储适配器访问。同包名覆盖安装时保留旧 IndexedDB 素材，选作参考时临时转存到原生目录，任务结束后清理。
 
 新增模型协议时使用 `utils.http`、`utils.request` 或 `utils.stream`。通过 `utils.appendFile` 添加 multipart 文件字段，`utils.toDataUrl` 内联素材，`utils.toPublicUrl` 取得公开 HTTPS 链接。WebView 提交请求描述和 `storageKey`，Kotlin 或 ArkTS 读取文件完成上传。已处在 WebView 的录制、粘贴文件和旧素材通过独立导入路径落盘。
 
-从创作、资产或画布下载原件时，鸿蒙使用系统选择器保存，Android 保存到「下载／无限画布」。已写入私有目录的文件由原生直接复制。
+从创作、资产或画布下载原件时，鸿蒙使用系统选择器保存，Android 保存到「下载／万象工坊」。已写入私有目录的文件由原生直接复制。
+
+Android 和鸿蒙统一使用正式包名 `app.wanxiang.canvas.workshop`。它会作为独立应用安装，可与 `best.canvas.preview` 共存。预览版的画布、素材和设置留在原应用的私有存储中，需要保留时请在卸载前从预览版导出。
 
 从仓库根目录准备两端共用的资源。
 
@@ -31,7 +33,7 @@ pnpm build:mobile:web
 
 ## 纯血鸿蒙
 
-用包含 HarmonyOS 26 SDK 的 DevEco Studio 打开 `apps/mobile/harmony`。选择 `default` 产品和 `entry` 模块，构建调试 HAP。真机安装使用 DevEco Studio 的调试签名，签名材料由开发者在本机配置。
+用包含 HarmonyOS 26 SDK 的 DevEco Studio 打开 `apps/mobile/harmony`。选择 `default` 产品和 `entry` 模块，构建调试 HAP。真机安装时使用匹配 `app.wanxiang.canvas.workshop` 的调试签名配置。
 
 ```powershell
 hvigorw --mode module -p product=default -p module=entry@default -p buildMode=debug assembleHap

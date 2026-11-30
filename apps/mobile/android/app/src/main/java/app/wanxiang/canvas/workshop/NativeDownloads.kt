@@ -1,7 +1,7 @@
-package best.canvas.preview
+package app.wanxiang.canvas.workshop
 
-import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.os.Handler
@@ -14,7 +14,9 @@ import java.io.OutputStream
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
-internal class NativeDownloads(private val resolver: ContentResolver, private val binarySupported: Boolean, private val media: NativeMedia) {
+internal class NativeDownloads(context: Context, private val binarySupported: Boolean, private val media: NativeMedia) {
+    private val resolver = context.contentResolver
+    private val downloadPath = "${Environment.DIRECTORY_DOWNLOADS}/${context.getString(R.string.app_name)}"
     private data class Download(val id: String, val output: OutputStream, var remaining: Long, val complete: () -> Unit, val discard: () -> Unit)
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -105,7 +107,7 @@ internal class NativeDownloads(private val resolver: ContentResolver, private va
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/无限画布")
+            put(MediaStore.Downloads.RELATIVE_PATH, downloadPath)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))

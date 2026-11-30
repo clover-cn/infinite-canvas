@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = 'InfiniteCanvasMobilePreview'
+rootProject.name = 'WanxiangWorkshop'
 include ':app'
