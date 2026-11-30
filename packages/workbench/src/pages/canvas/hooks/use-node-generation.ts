@@ -890,7 +890,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             return node;
         };
         const contributions: PluginCommand<any, any>[] = [
-            { command: nodeGenerate, title: "生成节点内容", enabled: ({ nodeId }, context) => getNode(nodeId, context).type !== CanvasNodeType.Group, run: async ({ nodeId, mode, prompt }, context) => {
+            { command: nodeGenerate, title: "生成节点内容", enabled: ({ nodeId }, context) => getNode(nodeId, context).type !== CanvasNodeType.Group && !generationRequestsRef.current.has(nodeId), run: async ({ nodeId, mode, prompt }, context) => {
                 getNode(nodeId, context);
                 await handlers.current.handleGenerateNode(nodeId, mode, prompt, context);
                 return context.canvas!.getSnapshot();

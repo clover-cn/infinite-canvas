@@ -1,18 +1,26 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import { Dialog } from "radix-ui";
+import { nodeGenerate } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginBoundary } from "@workbench/components/plugins/plugin-contributions";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { canvasNeighbors } from "@workbench/lib/canvas/graph-index";
 import { buildNodeContext } from "@workbench/lib/canvas/plugin-node-context";
 import { getNodeDefinition, getNodePluginId, resolveNodeTools } from "@workbench/lib/canvas/node-registry";
-import { setPluginCanvas } from "@workbench/lib/plugins/runtime";
+import { getPluginNodeContext, setPluginCanvas } from "@workbench/lib/plugins/runtime";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import type { CanvasNodeDefinition, CanvasNodeToolbarItem, CanvasPluginHost } from "@infinite-canvas/plugin-sdk";
 import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
-import { CanvasNodePromptPanel } from "@workbench/components/canvas/canvas-node-prompt-panel";
+import { CanvasNodePromptPanel, type CanvasNodeGenerationMode } from "@workbench/components/canvas/canvas-node-prompt-panel";
 
 export type OpenNodePanel = { nodeId: string; signal: AbortSignal; close(): void };
+
+/** 面板只负责发起操作，提交后的生成由原画布和节点所属插件持有。 */
+export async function submitNodePanelGeneration(session: CanvasSession, node: Pick<CanvasNodeData, "id" | "type">, mode: CanvasNodeGenerationMode, prompt: string, panelSignal: AbortSignal) {
+    panelSignal.throwIfAborted();
+    const { ctx } = getPluginNodeContext(node.type, session);
+    return ctx.commands.execute(nodeGenerate, { nodeId: node.id, mode, prompt }, { scope: ctx.scope });
+}
 
 export function createNodePanelSelection(session: CanvasSession, publish: (panel: OpenNodePanel | null) => void) {
     let current: (OpenNodePanel & { controller: AbortController }) | null = null;
@@ -103,5 +111,7 @@ function NodePanel({ node, definition, record, host, theme, onImageSettingsOpenC
             <Panel ctx={ctx} onClose={ctx.closePanel} />
         </Dialog.Content></Dialog.Portal>
     </Dialog.Root>;
-    return Panel ? <Panel ctx={ctx} onClose={ctx.closePanel} /> : <CanvasNodePromptPanel ctx={ctx} mode={definition.useBuiltinPanel!.mode} onImageSettingsOpenChange={changeImageSettings} />;
+    if (Panel) return <Panel ctx={ctx} onClose={ctx.closePanel} />;
+    const mode = definition.useBuiltinPanel!.mode;
+    return <CanvasNodePromptPanel ctx={ctx} mode={mode} onGenerate={(prompt) => submitNodePanelGeneration(host.canvas, node, mode, prompt, ctx.scope.signal)} onImageSettingsOpenChange={changeImageSettings} />;
 }

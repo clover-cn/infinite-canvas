@@ -21,7 +21,7 @@ import { initializeNetwork } from "../src/services/network/runtime";
 import { createBrowserPlugins } from "../src/services/plugins/browser";
 import { initializePlugins } from "../src/services/plugins/runtime";
 import { usePluginStore } from "../src/stores/use-plugin-store";
-import { pluginRegistry, workspaceBinding } from "../src/lib/plugins/registry";
+import { builtinPlugin, pluginRegistry, workspaceBinding } from "../src/lib/plugins/registry";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
@@ -845,6 +845,51 @@ test("下载不阻塞配置和停用，提交保留最新意愿，卸载取消�
     finish.resolve();
     await cancelled;
     assert.equal((await adapter.list()).some((item) => item.package.infiniteCanvas.id === "download"), false);
+});
+
+test("内置媒体面板关闭后生成命令仍可写入原画布", async (t) => {
+    const { createNodePanelSelection, submitNodePanelGeneration } = await import("../src/pages/canvas/hooks/use-plugin-host");
+    const { getPluginNodeContext } = await import("../src/lib/plugins/runtime");
+    const kinds = ["image", "video", "audio"] as const;
+    const session = canvasFixture("panel-generation", kinds.map((kind) => ({ id: kind, type: kind, title: kind, width: 100, height: 100, position: { x: 0, y: 0 } })));
+    setPluginCanvas(session);
+    t.after(async () => { setPluginCanvas(null); await session.close(); });
+    const panels = createNodePanelSelection(session, () => {});
+
+    for (const kind of kinds) {
+        const entered = deferred<AbortSignal>();
+        const finish = deferred();
+        const dispose = builtinPlugin.extensions.contribute(points.commands, { id: points.nodeGenerate.id, value: {
+            command: points.nodeGenerate,
+            title: "测试生成",
+            async run({ nodeId, mode }, { canvas, scope, signal }) {
+                assert.equal(scope.kind, "project");
+                assert.equal(mode, kind);
+                await canvas!.transact([{ type: "update_node", id: nodeId, metadata: { status: "loading" } }]);
+                entered.resolve(signal);
+                await finish.promise;
+                signal.throwIfAborted();
+                return canvas!.transact([{ type: "update_node", id: nodeId, metadata: { status: "success" } }]);
+            },
+        } });
+        try {
+            panels.setNodeId(kind);
+            const scope = getPluginNodeContext(kind, session, { ...workspaceBinding, kind: "view", viewId: `node-panel:${kind}`, projectId: session.projectId, signal: panels.capture(kind)!.signal }).ctx.scope;
+            const pending = submitNodePanelGeneration(session, { id: kind, type: kind }, kind, "测试提示词", scope.signal);
+            const signal = await Promise.race([entered.promise, pending.then(() => { throw new Error("生成未进入等待状态"); })]);
+            panels.setNodeId(null);
+            assert.equal(scope.signal.aborted, true);
+            assert.equal(signal.aborted, false);
+            assert.equal(session.getSnapshot().nodes.find((node) => node.id === kind)?.metadata?.status, "loading");
+            await assert.rejects(submitNodePanelGeneration(session, { id: kind, type: kind }, kind, "旧面板", scope.signal));
+            finish.resolve();
+            await pending;
+            assert.equal(session.getSnapshot().nodes.find((node) => node.id === kind)?.metadata?.status, "success");
+        } finally {
+            finish.resolve();
+            dispose();
+        }
+    }
 });
 
 test("媒体资源采用正式贡献并精确选择槽位，提供者退出或项目取消后不继续解析", async (t) => {
