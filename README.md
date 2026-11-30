@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="packages/workbench/public/logo.svg" width="96" alt="infinite-canvas logo">
+  <img src="assets/logo.png" width="96" alt="infinite-canvas logo">
 </p>
 
 <h1 align="center">无限画布 (infinite-canvas)</h1>
