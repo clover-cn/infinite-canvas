@@ -5,11 +5,15 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Insets
 import android.graphics.Point
 import android.os.Build
 import android.os.Bundle
 import android.net.Uri
+import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.ValueCallback
@@ -17,16 +21,17 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.window.OnBackInvokedDispatcher
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.FrameLayout
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.WebMessageCompat
 import java.io.IOException
 
 class MainActivity : Activity() {
+    private lateinit var surface: FrameLayout
     private lateinit var workbench: WebView
     private lateinit var downloads: NativeDownloads
     private lateinit var media: NativeMedia
@@ -37,11 +42,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         formFactor = savedInstanceState?.getString("formFactor") ?: detectFormFactor()
-        val title = TextView(this).apply {
-            text = "移动端预览 · 请使用测试作品"
-            setTextColor(Color.WHITE)
-            setPadding(16, 12, 16, 12)
-        }
         workbench = WebView(this)
         media = NativeMedia.get(applicationContext)
         nativeHttp = NativeHttp(media)
@@ -86,6 +86,13 @@ class MainActivity : Activity() {
             }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(workbench, "CanvasNativeAppearance", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, _ ->
+                if (!isMainFrame || message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
+                val value = message.data
+                if (value != null && SYSTEM_BAR_APPEARANCE.matches(value)) {
+                    updateSystemBars(Color.parseColor(value.substringAfter(':')), value.startsWith("dark:"))
+                }
+            }
             WebViewCompat.addWebMessageListener(workbench, "CanvasNativeDownload", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
                 if (isMainFrame) downloads.receive(message, reply)
             }
@@ -120,23 +127,53 @@ class MainActivity : Activity() {
                     ?: WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "资源未找到".byteInputStream())
             }
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            if (Build.VERSION.SDK_INT >= 35) {
-                setOnApplyWindowInsetsListener { view, insets ->
-                    val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                    view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-                    insets
-                }
-            }
-            addView(title)
-            addView(workbench, LinearLayout.LayoutParams(-1, 0, 1f))
-        })
+        surface = FrameLayout(this)
+        configureSystemInsets()
+        updateSystemBars(Color.rgb(10, 10, 10), dark = true)
+        surface.addView(workbench, FrameLayout.LayoutParams(-1, -1))
+        setContentView(surface)
         if (savedInstanceState == null || workbench.restoreState(savedInstanceState) == null) {
             workbench.loadUrl("https://$PREVIEW_HOST/index.html")
         }
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::goBackOrFinish)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureSystemInsets() {
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
+        if (Build.VERSION.SDK_INT < 30) return
+
+        window.setDecorFitsSystemWindows(false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+        surface.setOnApplyWindowInsetsListener { view, insets ->
+            val handled = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
+            val safe = insets.getInsets(handled)
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            // 父容器已完成避让，避免 WebView 重复添加安全区和键盘间距。
+            WindowInsets.Builder(insets).setInsets(handled, Insets.NONE).setDisplayCutout(null).build()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun updateSystemBars(background: Int, dark: Boolean) {
+        surface.setBackgroundColor(background)
+        workbench.setBackgroundColor(background)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else flags, flags)
+        } else {
+            window.statusBarColor = background
+            window.navigationBarColor = background
+            val flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            val current = window.decorView.systemUiVisibility
+            window.decorView.systemUiVisibility = if (dark) current and flags.inv() else current or flags
         }
     }
 
@@ -182,7 +219,7 @@ class MainActivity : Activity() {
         fileSelection = null
         nativeHttp.close()
         downloads.close()
-        (workbench.parent as? LinearLayout)?.removeView(workbench)
+        surface.removeView(workbench)
         workbench.destroy()
         super.onDestroy()
     }
@@ -190,5 +227,6 @@ class MainActivity : Activity() {
     private companion object {
         const val PREVIEW_HOST = "canvas-preview.invalid"
         const val PICK_WEB_FILES = 1
+        val SYSTEM_BAR_APPEARANCE = Regex("(light|dark):#[0-9a-fA-F]{6}")
     }
 }

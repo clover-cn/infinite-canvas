@@ -1,5 +1,5 @@
 import { appearanceVariables } from "@workbench/lib/plugin-appearance";
-import { type ReactNode, useLayoutEffect } from "react";
+import { type ReactNode, useEffect, useLayoutEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import dayjs from "dayjs";
@@ -8,6 +8,7 @@ import "dayjs/locale/zh-cn";
 import { ClientRootInit } from "@workbench/components/layout/client-root-init";
 import { Toaster } from "@workbench/components/ui/sonner";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { syncNativeSystemBars } from "@workbench/services/workbench-device";
 
 dayjs.locale("zh-cn");
 
@@ -24,6 +25,10 @@ const queryClient = new QueryClient({
 export function AppProviders({ children }: { children: ReactNode }) {
     const theme = useThemeStore((state) => state.theme);
     const appearance = useThemeStore((state) => state.appearance);
+    const systemBarBackground = appearance?.useDefaultColors ? undefined : appearance?.background;
+    useEffect(() => {
+        syncNativeSystemBars(theme, systemBarBackground);
+    }, [theme, systemBarBackground]);
     useLayoutEffect(() => {
         const root = document.documentElement;
         root.classList.toggle("dark", theme === "dark");

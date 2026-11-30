@@ -1,14 +1,29 @@
 import { common } from '@kit.AbilityKit';
+import { KeyboardAvoidMode, window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { webview, WebNetErrorList } from '@kit.ArkWeb';
 import { NativeHttp } from '../NativeHttp';
 import { NativeDownloads } from '../NativeDownloads';
 import { isMediaMetadataRequest, NativeMedia } from '../NativeMedia';
 
-const PREVIEW_ORIGIN = 'https://canvas-preview.invalid/';
+const PREVIEW_HOST = 'canvas-preview.invalid';
+const PREVIEW_ORIGIN = `https://${PREVIEW_HOST}/`;
 const NATIVE_HTTP_PATH = PREVIEW_ORIGIN + '_native/http/';
 const NATIVE_MEDIA_PATH = PREVIEW_ORIGIN + '_native/media/';
 const PLUGIN_WORKER_FILE = 'plugin-files-sw.js';
+const APPEARANCE_PERMISSION = `{"javascriptProxyPermission":{"urlPermissionList":[{"scheme":"https","host":"${PREVIEW_HOST}","port":"","path":""}]}}`;
+
+class NativeAppearance {
+  private readonly update: (value: string) => void;
+
+  constructor(update: (value: string) => void) {
+    this.update = update;
+  }
+
+  setAppearance(value: string): void {
+    this.update(value);
+  }
+}
 
 interface WorkbenchDevice {
   formFactor: string;
@@ -31,11 +46,56 @@ const contentTypes = new Map<string, string>()
 @Entry
 @Component
 struct Workbench {
+  @State private barBackground: string = '#0a0a0a';
+  private darkBars: boolean = true;
+  private mainWindow: window.Window | undefined = undefined;
+  private appearance: NativeAppearance = new NativeAppearance((value: string) => this.updateAppearance(value));
   private controller: webview.WebviewController = new webview.WebviewController();
   private nativeHttp: NativeHttp = new NativeHttp();
   private downloads: NativeDownloads | undefined = undefined;
   private media: NativeMedia | undefined = undefined;
   private pluginWorkerHandler: webview.WebSchemeHandler | undefined = undefined;
+
+  aboutToAppear(): void {
+    const ui = this.getUIContext();
+    const context = ui.getHostContext();
+    ui.setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    if (!context) return;
+    window.getLastWindow(context).then((mainWindow: window.Window) => {
+      this.mainWindow = mainWindow;
+      this.applySystemBars();
+    }).catch(() => console.error('获取工作台窗口失败'));
+  }
+
+  private updateAppearance(value: string): void {
+    if (!/^(light|dark):#[0-9a-fA-F]{6}$/.test(value)) return;
+    const background = value.slice(value.indexOf(':') + 1);
+    const dark = value.startsWith('dark:');
+    if (this.barBackground === background && this.darkBars === dark) return;
+    this.barBackground = background;
+    this.darkBars = dark;
+    this.applySystemBars();
+  }
+
+  private applySystemBars(): void {
+    const contentColor = this.darkBars ? '#ffffff' : '#171717';
+    const properties: window.SystemBarProperties = {
+      statusBarColor: '#00000000',
+      navigationBarColor: '#00000000',
+      statusBarContentColor: contentColor,
+      navigationBarContentColor: contentColor
+    };
+    this.mainWindow?.setWindowSystemBarProperties(properties).catch(() => console.error('设置系统栏外观失败'));
+  }
+
+  private attachAppearance(): void {
+    try {
+      this.controller.registerJavaScriptProxy(this.appearance, 'CanvasNativeAppearance', ['setAppearance'], [],
+        APPEARANCE_PERMISSION);
+    } catch (error) {
+      console.error('注册系统栏外观处理器失败', error);
+    }
+  }
 
   private attachDownloads(): void {
     const ui = this.getUIContext();
@@ -164,18 +224,22 @@ struct Workbench {
       webview.WebviewController.clearServiceWorkerWebSchemeHandler();
       this.pluginWorkerHandler = undefined;
     }
-    try { this.controller.deleteJavaScriptRegister('CanvasNativeHttp'); } catch {
-      // Web 组件可能已释放。
+    this.mainWindow = undefined;
+    for (const name of ['CanvasNativeHttp', 'CanvasNativeAppearance']) {
+      try { this.controller.deleteJavaScriptRegister(name); } catch {
+        // Web 组件可能已释放。
+      }
     }
   }
 
   build() {
-    Column() {
-      Text('移动端预览 · 请使用测试作品')
-        .fontSize(14)
-        .fontColor(Color.White)
-        .padding(12)
+    Stack() {
+      // 只有背景延伸到系统栏，Web 组件仍由系统避让。
+      Column()
         .width('100%')
+        .height('100%')
+        .backgroundColor(this.barBackground)
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT])
       Web({ src: PREVIEW_ORIGIN + 'index.html', controller: this.controller })
         .javaScriptAccess(true)
         .domStorageAccess(true)
@@ -187,6 +251,7 @@ struct Workbench {
           controller: this.controller
         })
         .onControllerAttached(() => {
+          this.attachAppearance();
           this.attachPluginWorker();
           this.attachDownloads();
         })
@@ -207,10 +272,10 @@ struct Workbench {
           return this.loadAsset(url);
         })
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
+        .backgroundColor(this.barBackground)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.launch_background'))
   }
 }
