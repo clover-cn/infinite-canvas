@@ -1,4 +1,4 @@
-import express, { type Express, type Response } from "express";
+import express, { type Express, type Request, type Response } from "express";
 import type { FileHandle } from "node:fs/promises";
 import { z } from "zod";
 import type { WebSocket } from "ws";
@@ -14,16 +14,25 @@ import { publicStorageCollections, type FsStorage } from "../storage/fs-storage.
 const syncWriteSchema = z.object({ expected: z.string().regex(/^[a-f0-9]{64}$/).nullable(), next: pluginSyncSnapshotSchema, clientId: z.string() }).strict();
 const workSyncWriteSchema = syncWriteSchema.extend({ next: workSyncRecordSchema });
 const chatSyncWriteSchema = syncWriteSchema.extend({ next: chatSyncRecordSchema });
-const chatDeletionSchema = z.object({ next: chatSyncRecordSchema, clientId: z.string() }).strict();
+const chatDeletionSchema = z.object({ next: chatSyncRecordSchema, clientId: z.string(), expectedRevision: z.string().nullable().optional() }).strict();
 
-async function sendAsset(res: Response, asset: { handle: FileHandle; mime: string }) {
+export async function sendAsset(req: Request, res: Response, asset: { handle: FileHandle; mime: string }) {
     try {
         if (res.destroyed) return;
         res.setHeader("Content-Type", asset.mime);
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Cache-Control", "private, no-store");
         res.setHeader("Content-Disposition", "attachment");
-        await pipeline(asset.handle.createReadStream({ start: 0 }), res);
+        res.setHeader("Content-Security-Policy", "sandbox");
+        const { size } = await asset.handle.stat();
+        res.setHeader("Accept-Ranges", "bytes");
+        const ranges = req.range(size, { combine: true });
+        if (ranges === -1) return void res.set("Content-Range", `bytes */${size}`).status(416).end();
+        const range = Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1 ? ranges[0] : undefined;
+        if (range) res.set("Content-Range", `bytes ${range.start}-${range.end}/${size}`).status(206);
+        res.set("Content-Length", String(range ? range.end - range.start + 1 : size));
+        if (req.method === "HEAD" || !size) return void res.end();
+        await pipeline(asset.handle.createReadStream(range ?? { start: 0 }), res);
     } catch (error) {
         if (!res.destroyed) throw error;
     } finally { await asset.handle.close(); }
@@ -34,7 +43,7 @@ function assetCollection(collection: string) {
     return collection;
 }
 
-export function mountStorage(app: Express, storage: FsStorage) {
+export function mountStorage(app: Express, storage: FsStorage, shared = () => false) {
     app.post("/api/archive/install", async (req, res) => {
         const clientId = req.headers["x-canvas-client-id"];
         if (typeof clientId !== "string") throw new StorageError("STORAGE_INVALID");
@@ -63,7 +72,7 @@ export function mountStorage(app: Express, storage: FsStorage) {
         const preview = await storage.inspectImagePreview(req.params.key);
         res.setHeader("Cache-Control", "private, no-store");
         if (!preview) return void res.status(204).end();
-        await sendAsset(res, preview);
+        await sendAsset(req, res, preview);
     });
     app.post("/api/storage-inspection/cleanup", async (_req, res) => {
         res.json(await storage.cleanup());
@@ -112,7 +121,7 @@ export function mountStorage(app: Express, storage: FsStorage) {
     app.post("/api/storage/chats/:key/delete", express.json({ limit: "30mb" }), async (req, res) => {
         const parsed = chatDeletionSchema.safeParse(req.body);
         if (!parsed.success || parsed.data.next.thread !== null) throw new StorageError("STORAGE_INVALID");
-        res.json(await storage.writeChat(req.params.key, parsed.data.next, parsed.data.clientId));
+        res.json(await storage.writeChat(req.params.key, parsed.data.next, parsed.data.clientId, undefined, shared() ? parsed.data.expectedRevision ?? null : undefined));
     });
     app.post("/api/storage/:collection/:domainId/sync", express.json({ limit: "30mb" }), async (req, res) => {
         const parsed = syncWriteSchema.safeParse(req.body);
@@ -124,9 +133,11 @@ export function mountStorage(app: Express, storage: FsStorage) {
         const parsed = storageWriteSchema.extend({ deletion: projectDeletionSchema.optional() }).safeParse(req.body);
         if (!parsed.success) throw new StorageError("STORAGE_INVALID");
         const { value, clientId, deletion } = parsed.data;
+        const revision = shared() && ["projects", "chats", "agentRecords"].includes(req.params.collection) ? parsed.data.expectedRevision ?? null : undefined;
         if (deletion && (req.params.collection !== "projects" || value !== null)) throw new StorageError("STORAGE_INVALID");
-        const record = deletion ? await storage.deleteProject(req.params.key, deletion, clientId)
-            : await storage.save(req.params.collection, req.params.key, value, clientId);
+        const record = deletion ? await storage.deleteProject(req.params.key, deletion, clientId, revision)
+            : await storage.save(req.params.collection, req.params.key, value, clientId, revision);
+        if (record.revision) res.set("x-canvas-revision", record.revision);
         if (req.params.collection === "chats" && value !== null && req.get("prefer") === "return=minimal") {
             res.set("x-canvas-updated-at", (record.value as ArchiveThread).updatedAt).status(204).end();
         } else res.json(record);
@@ -139,7 +150,7 @@ export function mountStorage(app: Express, storage: FsStorage) {
     app.get("/api/assets/:collection/:key", async (req, res) => {
         const asset = await storage.openAsset(assetCollection(req.params.collection), req.params.key);
         if (!asset) return void res.sendStatus(404);
-        await sendAsset(res, asset);
+        await sendAsset(req, res, asset);
     });
     app.put("/api/assets/:collection/:key", async (req, res) => {
         const clientId = req.headers["x-canvas-client-id"];
@@ -156,10 +167,10 @@ export function mountStorage(app: Express, storage: FsStorage) {
     });
 }
 
-export function watchStorage(socket: WebSocket, storage: FsStorage) {
-    socket.send(JSON.stringify({ type: "ready", data: {} }));
+export function watchStorage(socket: WebSocket, storage: FsStorage, allow?: (collection: string) => boolean, runs?: unknown) {
     const unsubscribe = storage.subscribe((event) => {
-        if (publicStorageCollections.some((name) => name === event.collection) || event.collection.startsWith("plugin:") || event.collection.startsWith("plugin-files:")) socket.send(JSON.stringify({ type: "change", data: event }));
+        if (allow ? allow(event.collection) : publicStorageCollections.some((name) => name === event.collection) || event.collection.startsWith("plugin:") || event.collection.startsWith("plugin-files:")) socket.send(JSON.stringify({ type: "change", data: event }));
     });
     socket.on("close", unsubscribe);
+    socket.send(JSON.stringify({ type: "ready", data: { runs } }));
 }

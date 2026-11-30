@@ -11,10 +11,13 @@ import { createHttpWorkspaceConfig } from "../services/workspace-config/http";
 import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createHttpStorageInspection } from "../services/storage-inspection/http";
+import { initializeLanWorkspace } from "../services/lan-workspace";
+import { loadWorkbenchDevice } from "../services/workbench-device";
 
 export async function startLocal() {
-    const response = await fetch("/api/storage/projects");
+    const [response] = await Promise.all([fetch("/api/storage/projects"), loadWorkbenchDevice()]);
     if (!response.ok) throw new Error("WORKSPACE_UNAVAILABLE");
+    initializeLanWorkspace();
     const storage = createHttpStorage();
     initializeStorage(storage);
     initializeStorageInspection(createHttpStorageInspection());

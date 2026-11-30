@@ -11,10 +11,11 @@ import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createBrowserStorageInspection } from "../services/storage-inspection/browser";
 import { isNativeWorkbench, loadWorkbenchDevice } from "../services/workbench-device";
+import { resumeLanSync, withLanSync } from "../services/storage/lan-sync";
 
 export async function startBrowser() {
     await Promise.all([prepareBrowserStorage(), loadWorkbenchDevice()]);
-    const storage = createBrowserStorage();
+    const storage = withLanSync(createBrowserStorage());
     initializeStorage(storage);
     initializeStorageInspection(createBrowserStorageInspection());
     initializeWorkspaceConfig(createBrowserWorkspaceConfig());
@@ -35,4 +36,5 @@ export async function startBrowser() {
     initializeModels(createBrowserModels());
     const { createBrowserPlugins } = await import("../services/plugins/browser");
     initializePlugins(createBrowserPlugins());
+    void resumeLanSync().catch((error) => console.error("[局域网同步] 读取连接失败", error));
 }

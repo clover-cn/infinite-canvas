@@ -17,6 +17,7 @@ import { collectStorageReferences, collectStringValues, referenceCollections, ty
 import { logger } from "../utils/logger.js";
 import { archiveResourceSchema, type ArchiveInstall, type ArchiveResource } from "@infinite-canvas/shared/work-archive";
 import { applyAssetEdits, assetLibraryEditsSchema, type AssetLibraryEdits } from "@infinite-canvas/shared/sync-records";
+import { mergeLanValue, portableLanValue, retainLanLocalFields, sameLanValue, type LanSyncCollection } from "@infinite-canvas/shared/lan-sync";
 import { readDiskJson, writeDiskJson } from "./records.js";
 import { pluginSyncStorageKey, pluginSyncStoragePrefix, type PluginSyncDomainSnapshot } from "@infinite-canvas/shared/sync-data";
 import { applyWorkspaceConfigMutation, defaultWorkspaceConfig, storedWorkspaceConfigSchema, type WorkspaceConfigMutation } from "@infinite-canvas/shared/workspace-config";
@@ -208,13 +209,15 @@ export class FsStorage {
     }
 
     private async replace(collection: string, record: StorageRecord, clientId: string) {
+        record.revision = randomUUID();
         await writeDiskJson(this.recordPath(collection, record.key), record);
-        this.notify(collection, record.key, clientId);
+        this.notify(collection, record.key, clientId, record);
         return record;
     }
 
-    private notify(collection: string, key: string, clientId: string) {
-        const event = { collection, key, clientId };
+    private notify(collection: string, key: string, clientId: string, record?: StorageRecord) {
+        const task = collection === "task" ? (record?.value as { snapshot?: StorageChange["task"] } | null)?.snapshot : undefined;
+        const event = { collection, key, clientId, revision: record?.revision, task };
         for (const listener of this.listeners) {
             try { listener(event); }
             catch (error) { logger.error("存储变更通知失败", { collection, key, error }); }
@@ -259,10 +262,11 @@ export class FsStorage {
         });
     }
 
-    writeChat(key: string, next: ChatSyncRecord | null, clientId: string, expected?: string | null) {
+    writeChat(key: string, next: ChatSyncRecord | null, clientId: string, expected?: string | null, expectedRevision?: string | null) {
         if (next && next.id !== key) throw new StorageError("STORAGE_INVALID");
         return this.commit(async () => {
             const raw = await this.read("chats", key);
+            if (expectedRevision !== undefined && (raw?.revision ?? null) !== expectedRevision) throw new StorageError("STORAGE_CONFLICT");
             const current = raw && storedChatSyncRecord(raw);
             let record = next;
             if (expected !== undefined) {
@@ -302,10 +306,11 @@ export class FsStorage {
         });
     }
 
-    deleteProject(key: string, deletion: ProjectDeletion, clientId: string) {
+    deleteProject(key: string, deletion: ProjectDeletion, clientId: string, expectedRevision?: string | null) {
         return this.commit(async () => {
             if (!projectDeletionSchema.safeParse(deletion).success || (deletion.expectedDocument && deletion.expectedDocument.id !== key)) throw new StorageError("STORAGE_INVALID");
             const current = await this.read<CanvasDocument>("projects", key);
+            if (expectedRevision !== undefined && (current?.revision ?? null) !== expectedRevision) throw new StorageError("STORAGE_CONFLICT");
             if (deletion.deletedAt !== undefined) {
                 if (current && (current.deletedAt === deletion.deletedAt || Date.parse(current.value?.updatedAt ?? current.deletedAt!) > Date.parse(deletion.deletedAt))) return current;
             } else if (current && (current.value === null || (deletion.expectedDocument !== undefined && !isDeepStrictEqual(deletion.expectedDocument, current.value)))) {
@@ -315,14 +320,15 @@ export class FsStorage {
         });
     }
 
-    save(collection: string, key: string, value: unknown, clientId: string) {
+    save(collection: string, key: string, value: unknown, clientId: string, expectedRevision?: string | null) {
         if (isBinary(collection)) return Promise.reject(new StorageError("STORAGE_INVALID"));
-        if (collection === "projects" && value === null) return this.deleteProject(key, {}, clientId);
-        if (collection === "chats") return this.writeChat(key, value === null ? null : storedChatSyncRecord({ key, value: structuredClone(value) }), clientId).then((record) => {
+        if (collection === "projects" && value === null) return this.deleteProject(key, {}, clientId, expectedRevision);
+        if (collection === "chats") return this.writeChat(key, value === null ? null : storedChatSyncRecord({ key, value: structuredClone(value) }), clientId, undefined, expectedRevision).then((record) => {
             if (!record) throw new StorageError("STORAGE_INVALID");
             return record;
         });
         return this.commit(async () => {
+            if (expectedRevision !== undefined && ((await this.read(collection, key))?.revision ?? null) !== expectedRevision) throw new StorageError("STORAGE_CONFLICT");
             let updatedAt: string | undefined;
             if (collection === "projects" && value !== null) {
                 const result = canvasDocumentSchema.safeParse(value);
@@ -336,6 +342,24 @@ export class FsStorage {
                 updatedAt = nextRecordUpdatedAt(previous?.updatedAt);
             } else if (collection !== "library" && !collection.startsWith("plugin:") && !(collection === "privateConfig" && key === "workspace")) value = serializeStorageData(value);
             return this.replace(collection, { key, value, ...(updatedAt && { updatedAt }), ...(value === null && { deletedAt: new Date().toISOString() }) }, clientId);
+        });
+    }
+
+    mergeLanRecord(collection: LanSyncCollection, key: string, base: unknown, next: unknown, clientId: string) {
+        return this.commit(async () => {
+            const row = await this.read(collection, key);
+            const previous = portableLanValue(collection, key, row?.value);
+            const before = portableLanValue(collection, key, base), ours = portableLanValue(collection, key, next);
+            let merged = row?.value === null && before === null ? null : mergeLanValue(collection, before, ours, previous);
+            const chat = collection === "chats" ? (merged ?? previous ?? before) as { projectId?: string } | null : null;
+            const projectId = chat?.projectId ?? row?.projectId;
+            if (merged && projectId && !(await this.read("projects", projectId))?.value) merged = null;
+            if (row && sameLanValue(previous, merged)) return row;
+            const value = retainLanLocalFields(collection, merged, row?.value);
+            return this.replace(collection, {
+                key, value, ...(value === null && { deletedAt: new Date().toISOString() }),
+                ...(projectId && { projectId }),
+            }, clientId);
         });
     }
 
@@ -362,6 +386,16 @@ export class FsStorage {
 
     saveAsset(collection: string, key: string, source: Readable, mime: string, clientId: string) {
         return this.commit(() => this.writeAsset(collection, key, source, mime, clientId));
+    }
+
+    saveLanAsset(collection: string, key: string, source: Readable, mime: string, clientId: string) {
+        return this.commit(async () => {
+            if ((await this.read(collection, key))?.value) {
+                source.resume();
+                return;
+            }
+            await this.writeAsset(collection, key, source, mime, clientId);
+        });
     }
 
     removeAsset(collection: string, key: string, clientId: string) {

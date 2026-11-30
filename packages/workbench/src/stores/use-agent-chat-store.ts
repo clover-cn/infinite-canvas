@@ -285,6 +285,20 @@ function receiveThread(id: string, thread: AgentThread | null) {
     });
 }
 
+async function refreshSyncedThread(id: string) {
+    await agentHistoryReady;
+    const previous = useAgentChatStore.getState().threads.find((thread) => thread.id === id);
+    if (useAgentChatStore.getState().run?.threadId === id || dirty.has(id) || pending.has(id)) return;
+    const stored = await chatStorage.getItem<AgentThread>(id);
+    if (useAgentChatStore.getState().threads.find((thread) => thread.id === id) !== previous || dirty.has(id) || pending.has(id)) return;
+    receiveThread(id, stored && portableAgentThread(stored));
+}
+
+chatStorage.subscribe?.((id) => {
+    if (!id) return;
+    void refreshSyncedThread(id).catch(() => useAgentChatStore.setState({ storageError: true }));
+});
+
 export async function readChatSyncRecords() {
     await agentHistoryReady;
     const state = useAgentChatStore.getState();

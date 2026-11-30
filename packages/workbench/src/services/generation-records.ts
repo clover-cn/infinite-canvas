@@ -74,7 +74,7 @@ export async function readGenerationRecords<T extends RecordStatus>(kind: "image
     const records: T[] = [];
     try {
         await collection.iterate<T, void>((record) => {
-            records.push(record.status === "pending" && (kind === "audio" || !record.tasks?.length && !record.taskId && !record.task) && !submittingRecords.has(record.id) ? { ...record, status: "interrupted" } : record);
+            records.push(record.status === "pending" && !record.tasks?.length && !record.taskId && !record.task && !submittingRecords.has(record.id) ? { ...record, status: "interrupted" } : record);
         });
     } finally { signal?.throwIfAborted(); }
     return records.sort((a, b) => b.createdAt - a.createdAt);

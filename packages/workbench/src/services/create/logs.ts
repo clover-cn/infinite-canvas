@@ -73,6 +73,7 @@ export type AudioLog = {
     durationMs: number;
     size: string;
     status: "pending" | "success" | "failed" | "interrupted";
+    taskId?: string;
     audio?: StoredOutputAudio;
     error?: string;
 };

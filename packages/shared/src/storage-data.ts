@@ -4,7 +4,7 @@ import { archiveThreadSchema, type ArchiveThread } from "./chat.js";
 import { canvasDocumentSchema, pluginStandaloneWorkSchema, type CanvasDocument, type PluginStandaloneWork } from "./canvas/schema/canvas.js";
 import { mapCanvasResources } from "./canvas/ops/archive-resources.js";
 
-export const storageWriteSchema = z.object({ value: z.unknown(), clientId: z.string() });
+export const storageWriteSchema = z.object({ value: z.unknown(), clientId: z.string(), expectedRevision: z.string().nullable().optional() });
 export type StorageWrite = z.infer<typeof storageWriteSchema>;
 /** 同步重放按删除时刻合并。普通首次删除无条件执行，重试只针对原来保存的版本。 */
 export type ProjectDeletion = { deletedAt: string; expectedDocument?: never } | { deletedAt?: never; expectedDocument?: CanvasDocument | null };
@@ -122,13 +122,14 @@ export function canCompareWorkSync(current: WorkSyncRecord | null, expected: Wor
     return Date.parse(next.updatedAt) > Date.parse(current.updatedAt) || sameWorkSyncRecord(current, next);
 }
 
-export type StorageRecord<T = unknown> = { key: string; updatedAt?: string; deletedAt?: string; projectId?: string; value: T | null };
-export type StorageChange = { collection: string; key: string; clientId: string };
+export type StorageRecord<T = unknown> = { key: string; revision?: string; updatedAt?: string; deletedAt?: string; projectId?: string; value: T | null };
+export type StorageChange = { collection: string; key: string; clientId: string; revision?: string; task?: import("./model-http.js").ModelTask };
 
 export class StorageError extends Error {
-    constructor(public code: "STORAGE_UNAVAILABLE" | "STORAGE_FILE_EXISTS" | "STORAGE_INVALID" | "STORAGE_WORK_TIME_MISSING" | "STORAGE_CHAT_PROJECT_MISSING" | "STORAGE_CHAT_DELETED" | "WORKSPACE_LOCKED") {
+    constructor(public code: "STORAGE_UNAVAILABLE" | "STORAGE_CONFLICT" | "STORAGE_FILE_EXISTS" | "STORAGE_INVALID" | "STORAGE_WORK_TIME_MISSING" | "STORAGE_CHAT_PROJECT_MISSING" | "STORAGE_CHAT_DELETED" | "WORKSPACE_LOCKED") {
         super({
             STORAGE_UNAVAILABLE: "暂时无法保存或读取，请确认本地程序仍在运行、目录可写，然后重试。",
+            STORAGE_CONFLICT: "工作区中有更新的版本，当前修改仍保留在此页面。",
             STORAGE_FILE_EXISTS: "此位置已有文件，请核对现有内容。",
             STORAGE_INVALID: "内容格式无法读取，请检查所选目录或导入文件。",
             STORAGE_WORK_TIME_MISSING: "有独立作品缺少保存时间，请打开该作品，编辑并保存后再同步。",

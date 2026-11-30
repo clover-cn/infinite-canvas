@@ -14,12 +14,15 @@
     "@infinite-canvas/model-runtime": "workspace:*",
     "@infinite-canvas/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@peculiar/x509": "^3.1.0",
     "axios": "^1.16.0",
     "eventsource-parser": "^3.1.0",
     "express": "^5.1.0",
     "fs-native-extensions": "^1.5.3",
     "modern-tar": "^0.8.0",
     "npm-package-arg": "^13.0.0",
+    "qrcode": "^1.5.4",
+    "reflect-metadata": "^0.2.2",
     "winston": "^3.19.0",
     "ws": "^8.18.3",
     "zod": "^3.25.0"
@@ -28,6 +31,7 @@
     "@types/express": "^5.0.0",
     "@types/node": "^22.0.0",
     "@types/npm-package-arg": "^6.1.4",
+    "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.18.1",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0"

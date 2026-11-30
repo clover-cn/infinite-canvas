@@ -9,6 +9,8 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { canOpenWorkbenchPath } from "@workbench/services/workbench-device";
+import { storage } from "@workbench/services/storage/runtime";
+import { LanSyncDialog } from "./lan-sync-dialog";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { resolveApplicationActions } from "@workbench/lib/plugins/application-actions";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
@@ -36,6 +38,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     const actions = binding ? resolveApplicationActions({ variant, region, showConfig, canvasScope }, binding) : [];
 
     return <div data-slot="user-status-actions" data-region={region} className={region === "canvas-leading" ? "flex min-w-0 items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
+        {region === "status" && storage.kind === "browser" && <LanSyncDialog className={applicationActionClassName} style={style} />}
         {actions.filter(({ item }) => (!mobileWeb || item.id !== "builtin:agent") && (item.type !== "route" || canOpenWorkbenchPath(item.to))).map(({ item, ctx, entry, assertActive }) => {
             const failed = (error: unknown) => {
                 console.error(`[plugins] ${entry.pluginId} ${entry.point}/${entry.id}/${item.id} action`, error);

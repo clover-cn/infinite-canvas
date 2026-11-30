@@ -10,18 +10,30 @@ import { reportStorageError } from "./status";
 import { saveArchivePreferences } from "./browser-archive";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
 import { openLocalSocket } from "@workbench/lib/local-socket";
+import { receiveWorkspaceRun, receiveWorkspaceRuns, workspaceClientId } from "../lan-workspace";
 
 export function createHttpStorage(): StorageAdapter {
-    const clientId = crypto.randomUUID();
+    const clientId = workspaceClientId || crypto.randomUUID();
     const listeners = new Map<string, Set<(key: string | null) => void>>();
     const collections = new Map<string, StorageCollection>();
     const writes = new Map<string, Promise<unknown>>();
-    const closeSocket = openLocalSocket("/api/storage/events", (type, data) => {
-        if (type === "ready") return listeners.forEach((callbacks) => callbacks.forEach((listener) => listener(null)));
+    const revisions = new Map<string, string>();
+    const revisionKey = (name: string, key: string) => JSON.stringify([name, key]);
+    function remember(name: string, key: string, revision?: string | null) {
+        const id = revisionKey(name, key);
+        if (revision) revisions.set(id, revision);
+        else revisions.delete(id);
+    }
+    const closeSocket = openLocalSocket(`/api/storage/events?clientId=${clientId}`, (type, data) => {
+        if (type === "ready") {
+            listeners.forEach((callbacks) => callbacks.forEach((listener) => listener(null)));
+            return receiveWorkspaceRuns(data?.runs ?? []);
+        }
+        if (type === "run") return receiveWorkspaceRun(data);
         const change = data as StorageChange;
         if (change.clientId === clientId) return;
         listeners.get(change.collection)?.forEach((listener) => listener(change.key));
-    }, () => reportStorageError(new StorageError("STORAGE_UNAVAILABLE")));
+    }, () => receiveWorkspaceRuns([]));
     window.addEventListener("pagehide", closeSocket, { once: true });
 
     async function request(path: string, init?: RequestInit) {
@@ -29,7 +41,7 @@ export function createHttpStorage(): StorageAdapter {
             return await requestStorage(path, init);
         } catch (error) {
             const reason = error instanceof StorageError ? error : new StorageError("STORAGE_UNAVAILABLE");
-            if (reason.code !== "STORAGE_FILE_EXISTS" && !path.startsWith("/api/storage/projects")) reportStorageError(reason);
+            if (reason.code === "STORAGE_CONFLICT" || reason.code !== "STORAGE_FILE_EXISTS" && !path.startsWith("/api/storage/projects")) reportStorageError(reason);
             throw reason;
         }
     }
@@ -60,6 +72,7 @@ export function createHttpStorage(): StorageAdapter {
         listeners.set(name, callbacks);
         async function read(key: string) {
             const record = await (await request(`${endpoint}/${encodeURIComponent(key)}`)).json() as StorageRecord | null;
+            remember(name, key, record?.revision);
             return record;
         }
         async function list() {
@@ -77,9 +90,10 @@ export function createHttpStorage(): StorageAdapter {
                     await request(path, snapshot === null ? { method: "DELETE", headers: { "x-canvas-client-id": clientId } }
                         : { method: "PUT", headers: { "x-canvas-client-id": clientId, "content-type": (snapshot as Blob).type }, body: snapshot as Blob });
                 } else {
-                    await request(`${endpoint}/${encodeURIComponent(key)}`, {
-                        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value: snapshot, clientId } satisfies StorageWrite),
+                    const response = await request(`${endpoint}/${encodeURIComponent(key)}`, {
+                        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value: snapshot, clientId, expectedRevision: revisions.get(revisionKey(name, key)) ?? null } satisfies StorageWrite),
                     });
+                    remember(name, key, response.headers.get("x-canvas-revision"));
                 }
             });
         }
@@ -102,6 +116,7 @@ export function createHttpStorage(): StorageAdapter {
                 const records = await list();
                 let index = 0;
                 for (const record of records) {
+                    remember(name, record.key, record.revision);
                     if (record.value === null) continue;
                     const value = binary ? await (await request(`/api/assets/${encodeURIComponent(name)}/${encodeURIComponent(record.key)}`)).blob() : record.value;
                     const returned = iterator(value as T, record.key, ++index);
@@ -133,6 +148,9 @@ export function createHttpStorage(): StorageAdapter {
                 if (value !== null) { const result = iterator(value, key, ++index); if (result !== undefined) return result; }
             }
         },
+        subscribe(listener) {
+            return collection("library").subscribe!(() => listener(assetLibraryKey));
+        },
     };
     const preferences = localforage.createInstance({ name: appDatabase, storeName: "device_preferences", driver: localforage.INDEXEDDB });
     return {
@@ -146,9 +164,13 @@ export function createHttpStorage(): StorageAdapter {
         kind: "server", state, projects: {
             ...collection("projects"),
             deleteProject(key, deletion) {
-                return writeInOrder("projects", async () => (await request(`/api/storage/projects/${encodeURIComponent(key)}`, {
-                    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value: null, clientId, deletion }),
-                })).json() as Promise<StorageRecord<CanvasDocument>>);
+                return writeInOrder("projects", async () => {
+                    const response = await request(`/api/storage/projects/${encodeURIComponent(key)}`, {
+                        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value: null, clientId, deletion, expectedRevision: revisions.get(revisionKey("projects", key)) ?? null }),
+                    });
+                    remember("projects", key, response.headers.get("x-canvas-revision"));
+                    return response.json() as Promise<StorageRecord<CanvasDocument>>;
+                });
             },
         },
         works: {
@@ -176,10 +198,11 @@ export function createHttpStorage(): StorageAdapter {
                 return writeInOrder("chats", async () => {
                     const response = await request(`/api/storage/chats/${encodeURIComponent(id)}`, {
                         method: "PUT", headers: { "content-type": "application/json", prefer: "return=minimal" },
-                        body: JSON.stringify({ value: thread, clientId } satisfies StorageWrite),
+                        body: JSON.stringify({ value: thread, clientId, expectedRevision: revisions.get(revisionKey("chats", id)) ?? null } satisfies StorageWrite),
                     });
                     const updatedAt = response.headers.get("x-canvas-updated-at");
                     if (!updatedAt) throw new StorageError("STORAGE_UNAVAILABLE");
+                    remember("chats", id, response.headers.get("x-canvas-revision"));
                     return { ...thread, updatedAt } as T;
                 });
             },
@@ -190,7 +213,9 @@ export function createHttpStorage(): StorageAdapter {
             compareSync: (expected, next) => compareSync("chats", expected, next, chatSyncBaseline),
             deleteThread(id, projectId, updatedAt) {
                 return writeInOrder("chats", async () => {
-                    await requestStorage(`/api/storage/chats/${encodeURIComponent(id)}/delete`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clientId, next: { id, projectId, updatedAt, thread: null } }) });
+                    const response = await request(`/api/storage/chats/${encodeURIComponent(id)}/delete`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clientId, expectedRevision: revisions.get(revisionKey("chats", id)) ?? null, next: { id, projectId, updatedAt, thread: null } }) });
+                    const record = await response.json() as StorageRecord | null;
+                    remember("chats", id, record?.revision);
                 });
             },
         },

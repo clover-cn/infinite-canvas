@@ -4,6 +4,10 @@ export async function requestStorage(path: string, init?: RequestInit, allowNotF
     try {
         const response = await fetch(path, init);
         if (!response.ok && !(allowNotFound && response.status === 404)) {
+            if (response.status === 409) {
+                const body = await response.json().catch(() => null);
+                if (body?.error?.code === "STORAGE_CONFLICT") throw new StorageError("STORAGE_CONFLICT");
+            }
             if (response.status === 400) {
                 const body = await response.json().catch(() => null);
                 const code = body?.error?.code;

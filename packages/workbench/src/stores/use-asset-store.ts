@@ -320,3 +320,8 @@ export const useAssetStore = create<AssetStore>()(
         },
     ),
 );
+
+storage.state.subscribe?.((key) => {
+    if (key !== assetLibraryKey) return;
+    void flushAssetWrites().then(() => useAssetStore.persist.rehydrate()).catch(reportStorageError);
+});

@@ -1,6 +1,7 @@
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { url, util } from '@kit.ArkTS';
 import { rcp } from '@kit.RemoteCommunicationKit';
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { MediaTarget, NativeMedia, validMediaTarget } from './NativeMedia';
 
@@ -8,6 +9,31 @@ const modelHeaders: string[] = [
   'accept', 'content-type', 'authorization', 'api-key', 'x-api-key', 'x-goog-api-key',
   'anthropic-version', 'anthropic-beta', 'anthropic-dangerous-direct-browser-access', 'x-dashscope-async'
 ];
+const syncHeaders: string[] = ['authorization', 'content-type', 'x-canvas-client-id'];
+
+function responseHeader(headers: rcp.ResponseHeaders, name: string): string | undefined {
+  const value: string | string[] | undefined = headers[name];
+  return typeof value === 'string' ? value : value?.[0];
+}
+
+function isSyncHost(host: string): boolean {
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
+  const parts = host.split('.').map((item: string) => Number(item));
+  return parts.every((part: number) => part <= 255) &&
+    (parts[0] === 10 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 192 && parts[1] === 168));
+}
+
+/** 仅对同步接口匹配配对信息中的服务端证书。 */
+async function verifySyncCertificate(host: string, fingerprint: string, certificate: rcp.ValidationContext): Promise<boolean> {
+  if (!certificate.x509Certs[0] || (certificate.host !== host && certificate.ip !== host)) return false;
+  try {
+    const data = (await certificate.x509Certs[0].getEncoded()).data;
+    const digest = cryptoFramework.createMd('SHA256');
+    await digest.update({ data });
+    const hash = Array.from((await digest.digest()).data).map((byte: number) => byte.toString(16).padStart(2, '0')).join('');
+    return hash === fingerprint;
+  } catch (_) { return false; }
+}
 
 interface RequestDescriptor {
   id: string;
@@ -18,6 +44,7 @@ interface RequestDescriptor {
   body: string | null;
   parts?: BodyPart[];
   destination?: MediaTarget;
+  lanFingerprint?: string;
 }
 
 interface BodyPart {
@@ -193,9 +220,11 @@ class RequestTicket {
       if (this.request.parts || this.request.destination) await this.media.ready();
       const headers: rcp.RequestHeaders = { 'accept': '*/*' };
       for (const field of this.request.headers) {
-        if (this.request.purpose === 'object-upload' ? field[0] === 'content-type' : modelHeaders.includes(field[0])) headers[field[0]] = field[1];
+        const name = field[0];
+        if (this.request.purpose === 'lan-sync' ? syncHeaders.includes(name)
+          : this.request.purpose === 'object-upload' ? name === 'content-type' : modelHeaders.includes(name)) headers[name] = field[1];
       }
-      const method: rcp.HttpMethod = this.request.method === 'POST' ? 'POST' : this.request.method === 'PUT' ? 'PUT' : 'GET';
+      const method: rcp.HttpMethod = this.request.method === 'POST' ? 'POST' : this.request.method === 'PUT' ? 'PUT' : this.request.method === 'HEAD' ? 'HEAD' : 'GET';
       let content: rcp.RequestContent | undefined = this.request.body ?? undefined;
       const parts = this.request.parts;
       if (parts) {
@@ -212,8 +241,21 @@ class RequestTicket {
       }
       if (this.cancelled) return;
       const configuration: rcp.Configuration = { transfer: { autoRedirect: false } };
+      const lan = this.request.purpose === 'lan-sync';
+      if (lan) {
+        const host = url.URL.parseURL(this.request.url).hostname;
+        const fingerprint = this.request.lanFingerprint ?? '';
+        configuration.security = { remoteValidation: (value: rcp.ValidationContext) => verifySyncCertificate(host, fingerprint, value) };
+      }
       // RCP 从 API 20 起提供独立的响应状态回调，低版本使用完整响应。
-      if (!this.request.destination && this.request.purpose !== 'object-upload' && deviceInfo.sdkApiVersion >= 20) {
+      const syncEvents = lan && this.request.url.endsWith('/api/lan/sync/events');
+      if (syncEvents && deviceInfo.sdkApiVersion < 20) {
+        if (this.head) respond(this.head, 501, '');
+        this.head = undefined;
+        this.remove();
+        return;
+      }
+      if (!this.request.destination && this.request.purpose !== 'object-upload' && (!lan || syncEvents) && deviceInfo.sdkApiVersion >= 20) {
         configuration.tracing = {
           httpEventsHandler: {
             onStatusCodeReceive: (status: number) => {
@@ -221,7 +263,7 @@ class RequestTicket {
               this.sendHead();
             },
             onHeaderReceive: (headers: rcp.ResponseHeaders) => {
-              this.contentType = headers['content-type'] ?? 'application/octet-stream';
+              this.contentType = responseHeader(headers, 'content-type') ?? 'application/octet-stream';
               this.sendHead();
             },
             onDataReceive: (data: ArrayBuffer) => this.receive(data)
@@ -240,16 +282,17 @@ class RequestTicket {
         }
         const result = await session.fetch(request);
         if (this.head) {
-          const mime = result.headers['content-type']?.split(';')[0] ?? 'application/octet-stream';
+          const contentType = responseHeader(result.headers, 'content-type') ?? 'application/octet-stream';
+          const mime = contentType.split(';')[0];
           const isMedia = /^(image|audio|video)\//.test(mime) || mime === 'application/octet-stream';
           if (destination && download && isMedia && result.statusCode >= 200 && result.statusCode < 300 &&
             result.statusCode !== 204 && result.statusCode !== 205 && !this.cancelled) {
-            const info = await this.media.commit(destination, download, destination.key, result.headers['content-type'] ?? '');
+            const info = await this.media.commit(destination, download, destination.key, contentType);
             if (this.head) respond(this.head, 200, JSON.stringify(info), 'application/json', 'x-canvas-native-stored');
           } else {
             const detail = result.body ?? (destination && download && /^(text\/|application\/json)/.test(mime)
               ? await fileIo.readText(download).catch(() => '') : '');
-            if (this.head) respond(this.head, result.statusCode, detail, result.headers['content-type']);
+            if (this.head) respond(this.head, result.statusCode, detail, contentType);
           }
           this.head = undefined;
           this.remove();
@@ -284,7 +327,8 @@ export class NativeHttp {
       const endpoint = url.URL.parseURL(request.url);
       if (!/^[0-9a-f-]{36}$/.test(request.id) || this.tickets.has(request.id) || endpoint.protocol !== 'https:' ||
         !endpoint.hostname || endpoint.username || endpoint.password || endpoint.hash ||
-        !Array.isArray(request.headers) || (request.body !== null && (request.method !== 'POST' || typeof request.body !== 'string'))) return false;
+        !Array.isArray(request.headers) || (request.body !== null && (typeof request.body !== 'string' ||
+          (request.method !== 'POST' && !(request.purpose === 'lan-sync' && request.method === 'PUT'))))) return false;
       const parts = request.parts;
       if (parts && (request.body !== null || !Array.isArray(parts) ||
         parts.some((part: BodyPart) => part.file ? !validMediaTarget(part.file) || part.text !== undefined : typeof part.text !== 'string'))) return false;
@@ -295,7 +339,12 @@ export class NativeHttp {
         (request.purpose === 'download' || request.purpose === 'media') && request.method === 'GET' && !parts &&
           request.headers.length === 0 && (request.purpose === 'media') === Boolean(destination) ||
         request.purpose === 'object-upload' && request.method === 'PUT' && !destination &&
-          parts?.length === 1 && parts[0].file !== undefined && !parts[0].base64;
+          parts?.length === 1 && parts[0].file !== undefined && !parts[0].base64 ||
+        request.purpose === 'lan-sync' && isSyncHost(endpoint.hostname) && endpoint.pathname.startsWith('/api/lan/sync/') &&
+          /^[a-f0-9]{64}$/.test(request.lanFingerprint ?? '') &&
+          (request.method === 'GET' && !parts && (!destination || endpoint.pathname.startsWith('/api/lan/sync/media/')) ||
+            request.method === 'HEAD' && !parts && !destination ||
+            (request.method === 'POST' || request.method === 'PUT') && !destination);
       if (!supported) return false;
       this.tickets.set(request.id, new RequestTicket(request, media, () => { this.tickets.delete(request.id); }));
       return true;

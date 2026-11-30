@@ -282,11 +282,11 @@ export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) 
     }
 });
 
-export async function loadChannelConfig() {
+export async function loadChannelConfig(readOnly = false) {
     const saved = await channels.load();
-    const initial = saved === null ? await channels.save(defaultConfig.channels) : saved;
+    const initial = saved ?? (readOnly ? [] : await channels.save(defaultConfig.channels));
     useConfigStore.setState((state) => ({ config: withChannels(state.config, initial.map(createModelChannel)) }));
-    void importChannelFromUrl();
+    if (!readOnly) void importChannelFromUrl();
 }
 
 /** 地址栏带 baseUrl 与 apiKey 时补齐渠道与分组，读取后立即从地址栏移除；模型由渠道设置面板自动拉取。 */

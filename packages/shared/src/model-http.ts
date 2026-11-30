@@ -119,7 +119,7 @@ export function finishPluginVideoReceipt(value: unknown, next: WebPluginVideoRec
 }
 export const modelTaskTargetSchema = z.discriminatedUnion("page", [
     z.object({ page: z.literal("canvas"), projectId: z.string(), nodeId: z.string(), slotId: z.string().optional() }).strict(),
-    z.object({ page: z.enum(["image", "video"]), recordId: z.string() }).strict(),
+    z.object({ page: z.enum(["image", "video", "audio"]), recordId: z.string() }).strict(),
     pluginTaskTargetSchema,
 ]);
 export type ModelTaskTarget = z.infer<typeof modelTaskTargetSchema>;

@@ -9,6 +9,7 @@ import { requestEdit, requestGeneration } from "@workbench/services/api/image";
 import { createVideoGenerationTask, isLocalVideoPending, isVideoTaskFailed, videoChannelFingerprint, waitForLocalVideo, waitForVideoGenerationTask } from "@workbench/services/api/video";
 import type { VideoGenerationResult, VideoGenerationTask } from "@workbench/services/api/models/types";
 import { storage } from "@workbench/services/storage/runtime";
+import { announceLanGeneration } from "@workbench/services/lan-workspace";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
 import { registerMediaAsset } from "@workbench/stores/use-asset-store";
 import { boolConfig, channelWrites, getModelConfigIssue, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
@@ -99,6 +100,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
     async function runImageLog(log: ImageLog, submit: ((slotId: string, signal: AbortSignal | undefined) => Promise<string>) | undefined, onStarted?: () => void) {
         const signal = pageSignal.current.signal;
         startSession(log.sessionId || "");
+        const finishRun = submit ? announceLanGeneration("image", { page: "image", recordId: log.id }, log.sessionId) : undefined;
         records.upsert(log);
         submittingRecords.add(log.id);
         try {
@@ -160,6 +162,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         } finally {
             submittingRecords.delete(log.id);
             finishSession(log.sessionId || "");
+            finishRun?.();
         }
     }
 
@@ -260,6 +263,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         const requestConfig = buildVideoConfig({ ...activeConfig, size: activeConfig.videoSize }, model);
         const log = buildVideoLog(options.prompt, model, requestConfig, options.references, options.sessionId);
         options.onLog?.(log);
+        const finishRun = announceLanGeneration("video", { page: "video", recordId: log.id }, log.sessionId);
         generating.current = true;
         startSession(log.sessionId || "");
         const signal = models.tasks ? pageSignal.current.signal : undefined;
@@ -302,6 +306,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             generating.current = false;
             submittingRecords.delete(log.id);
             finishSession(log.sessionId || "");
+            finishRun();
         }
     }
 
@@ -314,7 +319,9 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         }
         if (generating.current) return;
         const log = buildAudioLog(options.prompt, model, activeConfig, options.sessionId);
+        if (models.tasks) log.taskId = log.generationId;
         options.onLog?.(log);
+        const finishRun = announceLanGeneration("audio", { page: "audio", recordId: log.id }, log.sessionId);
         generating.current = true;
         startSession(log.sessionId || "");
         records.upsert(log);
@@ -324,7 +331,9 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             await storage.audioRecords.setItem(log.id, serializeLog(log));
             notifyCreateSessionsChanged();
             options.onStarted?.();
-            const result = await requestAudioGeneration({ ...activeConfig, model }, options.prompt, { signal });
+            const result = await requestAudioGeneration({ ...activeConfig, model }, options.prompt, {
+                signal, ...(log.taskId && { taskId: log.taskId, target: { page: "audio", recordId: log.id } }),
+            });
             const audio = await prepareAudioResult(log.generationId, result);
             await saveAudioChange(log.id, log.generationId, Date.now() - log.createdAt, { status: "success", audio });
             await syncLog(log);
@@ -348,6 +357,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             generating.current = false;
             submittingRecords.delete(log.id);
             finishSession(log.sessionId || "");
+            finishRun();
         }
     }
 

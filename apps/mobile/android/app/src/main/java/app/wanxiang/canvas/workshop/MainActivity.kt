@@ -28,9 +28,12 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.webkit.WebMessageCompat
+import androidx.webkit.JavaScriptReplyProxy
+import com.google.zxing.integration.android.IntentIntegrator
 import java.io.IOException
 
 class MainActivity : Activity() {
+    private var lanScanReply: JavaScriptReplyProxy? = null
     private lateinit var surface: FrameLayout
     private lateinit var workbench: WebView
     private lateinit var downloads: NativeDownloads
@@ -103,6 +106,13 @@ class MainActivity : Activity() {
                     if (result.isNotEmpty()) reply.postMessage(result)
                 }
             }
+            WebViewCompat.addWebMessageListener(workbench, "CanvasLanScan", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
+                if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING && message.data == "scan" && lanScanReply == null) {
+                    lanScanReply = reply
+                    try { IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).initiateScan() }
+                    catch (_: Exception) { lanScanReply = null; reply.postMessage("") }
+                }
+            }
         }
         workbench.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -110,8 +120,9 @@ class MainActivity : Activity() {
                 downloads.cancelActive()
             }
 
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                request.url.scheme != "https" || request.url.host != PREVIEW_HOST
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                return request.url.scheme != "https" || request.url.host != PREVIEW_HOST
+            }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val scheme = request.url.scheme
@@ -186,6 +197,13 @@ class MainActivity : Activity() {
     @Deprecated("WebView 文件选择器使用系统返回的文件授权")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        val scanned = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (scanned != null) {
+            val reply = lanScanReply
+            lanScanReply = null
+            if (scanned.contents != null) reply?.postMessage(scanned.contents)
+            return
+        }
         if (requestCode != PICK_WEB_FILES) return
         val selection = fileSelection
         fileSelection = null

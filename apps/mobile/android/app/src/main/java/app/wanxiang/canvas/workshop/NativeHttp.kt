@@ -8,14 +8,42 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.OutputStream
 import java.net.URI
+import java.net.Proxy
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 import org.json.JSONObject
 
 private val responseHeaders = mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff")
 private val modelHeaders = setOf("accept", "content-type", "authorization", "api-key", "x-api-key", "x-goog-api-key",
     "anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access", "x-dashscope-async")
+private val syncHeaders = setOf("authorization", "content-type", "x-canvas-client-id")
+
+private fun localSyncEndpoint(endpoint: URI): Boolean {
+    val parts = endpoint.host?.split('.')?.map { it.toIntOrNull() ?: -1 } ?: return false
+    return parts.size == 4 && parts.all { it in 0..255 } && endpoint.path.startsWith("/api/lan/sync/") &&
+        endpoint.normalize() == endpoint && (parts[0] == 10 || parts[0] == 172 && parts[1] in 16..31 || parts[0] == 192 && parts[1] == 168)
+}
+
+/** 仅对已配对的同步请求使用主机证书指纹。 */
+private fun pinnedTls(fingerprint: String): SSLContext {
+    val expected = fingerprint.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    val trust = object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) { throw CertificateException() }
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {
+            val leaf = chain.firstOrNull() ?: throw CertificateException()
+            leaf.checkValidity()
+            if (!MessageDigest.isEqual(expected, MessageDigest.getInstance("SHA-256").digest(leaf.encoded))) throw CertificateException()
+        }
+    }
+    return SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+}
 
 private fun responseError(status: Int, reason: String, networkError: Boolean = false): WebResourceResponse {
     val headers = if (networkError) responseHeaders + ("X-Canvas-Native-Network-Error" to "1") else responseHeaders
@@ -29,7 +57,7 @@ internal class NativeHttp(private val media: NativeMedia) {
     }
 
     private class Ticket(val endpoint: URI, val method: String, val headers: Map<String, String>,
-        val parts: List<BodyPart>, val destination: NativeMedia.Target?) {
+        val parts: List<BodyPart>, val destination: NativeMedia.Target?, val fingerprint: String?) {
         val started = AtomicBoolean(false)
         @Volatile var connection: HttpsURLConnection? = null
     }
@@ -59,11 +87,18 @@ internal class NativeHttp(private val media: NativeMedia) {
                 }
             } ?: body?.let { listOf(BodyPart.Text(it)) }.orEmpty()
             val headers = message.getJSONArray("headers")
+            val fingerprint = message.optString("lanFingerprint").takeIf { purpose == "lan-sync" && it.matches(Regex("[0-9a-f]{64}")) }
             val supported = endpoint.scheme == "https" && !endpoint.host.isNullOrEmpty() && endpoint.userInfo == null &&
                 endpoint.fragment == null && when (purpose) {
                     "model" -> (method == "POST" || method == "GET" && parts.isEmpty()) && (destination == null || destination.collection == "media")
                     "download", "media" -> method == "GET" && headers.length() == 0 && parts.isEmpty() && (purpose == "media") == (destination != null)
                     "object-upload" -> method == "PUT" && destination == null && (parts.singleOrNull() as? BodyPart.Media)?.base64 == false
+                    "lan-sync" -> fingerprint != null && localSyncEndpoint(endpoint) && when (method) {
+                        "GET" -> parts.isEmpty() && (destination == null || endpoint.path.startsWith("/api/lan/sync/media/"))
+                        "HEAD" -> parts.isEmpty() && destination == null
+                        "PUT", "POST" -> destination == null
+                        else -> false
+                    }
                     else -> false
                 }
             if (!supported) false else {
@@ -71,9 +106,14 @@ internal class NativeHttp(private val media: NativeMedia) {
                 for (index in 0 until headers.length()) {
                     val field = headers.getJSONArray(index)
                     val name = field.getString(0)
-                    if (if (purpose == "object-upload") name == "content-type" else name in modelHeaders) acceptedHeaders[name] = field.getString(1)
+                    val allow = when (purpose) {
+                        "object-upload" -> name == "content-type"
+                        "lan-sync" -> name in syncHeaders
+                        else -> name in modelHeaders
+                    }
+                    if (allow) acceptedHeaders[name] = field.getString(1)
                 }
-                tickets.putIfAbsent(id, Ticket(endpoint, method, acceptedHeaders, parts, destination)) == null
+                tickets.putIfAbsent(id, Ticket(endpoint, method, acceptedHeaders, parts, destination, fingerprint)) == null
             }
         } catch (_: Exception) { false }
         return "$id:${if (accepted) "ok" else "rejected"}"
@@ -116,7 +156,9 @@ internal class NativeHttp(private val media: NativeMedia) {
         if (!ticket.started.compareAndSet(false, true)) return responseError(404, "Not Found")
 
         try {
-            val connection = ticket.endpoint.toURL().openConnection() as HttpsURLConnection
+            val url = ticket.endpoint.toURL()
+            val connection = (if (ticket.fingerprint != null) url.openConnection(Proxy.NO_PROXY) else url.openConnection()) as HttpsURLConnection
+            if (ticket.fingerprint != null) connection.sslSocketFactory = pinnedTls(ticket.fingerprint).socketFactory
             ticket.connection = connection
             if (tickets[id] !== ticket) {
                 connection.disconnect()

@@ -7,6 +7,11 @@ export function reportStorageError(reason: unknown) {
     listeners.forEach((listener) => listener());
 }
 export function getStorageError() { return error; }
+export function clearStorageError(reason: StorageError | null) {
+    if (!reason || error !== reason) return;
+    error = null;
+    listeners.forEach((listener) => listener());
+}
 export function subscribeStorageError(listener: () => void) {
     listeners.add(listener);
     return () => { listeners.delete(listener); };

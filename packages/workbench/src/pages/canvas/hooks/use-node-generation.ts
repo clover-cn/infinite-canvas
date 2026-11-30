@@ -1,6 +1,6 @@
 import { computeMediaSize, inferMediaScale } from "@workbench/lib/media-size";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { nanoid } from "nanoid";
@@ -20,6 +20,7 @@ import { getNodeDefinition, getNodeSpec, readNodeResource } from "@workbench/lib
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { useCanvasTasks } from "../use-canvas-tasks";
 import { models } from "@workbench/services/api/models/runtime";
+import { announceLanGeneration, getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { requestAudioGeneration } from "@workbench/services/api/audio";
 import { createVideoGenerationTask, isVideoTaskFailed, resolveGeneratedVideo, videoChannelFingerprint, waitForVideoGenerationTask } from "@workbench/services/api/video";
@@ -87,6 +88,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const addAsset = useAssetStore((state) => state.addAsset);
     const projectId = session.projectId;
+    const runs = useSyncExternalStore(subscribeLanWorkspace, () => getLanWorkspace().runs);
     const nodesRef = useMemo(() => ({ get current() { return session.getSnapshot().nodes; } }), [session]);
     const connectionsRef = useMemo(() => ({ get current() { return session.getSnapshot().connections; } }), [session]);
     const [runningNodeId, setRunningNodeId] = useState<string | null>(null);
@@ -153,7 +155,22 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
     }), [session]);
 
 
-    const startGenerationRequest = useMemo(() => startNodeGenerationRequest.bind(null, generationRequestsRef.current, session.signal), [session]);
+    const startGenerationRequest = useMemo(() => {
+        const start = startNodeGenerationRequest.bind(null, generationRequestsRef.current, session.signal);
+        return (...args: Parameters<typeof start>) => {
+            const [targetNodeId, originNodeId] = args;
+            const previous = generationRequestsRef.current.get(targetNodeId);
+            const controller = start(...args);
+            const request = generationRequestsRef.current.get(targetNodeId);
+            const type = session.getSnapshot().nodes.find(({ id }) => id === originNodeId)?.type;
+            if (request && request !== previous && (type === "image" || type === "video" || type === "audio" || type === "text")) {
+                const finish = announceLanGeneration(type, { page: "canvas", projectId, nodeId: targetNodeId });
+                const release = request.release;
+                request.release = () => { release(); finish(); };
+            }
+            return controller;
+        };
+    }, [projectId, session]);
 
     const finishGenerationRequest = useCallback((targetNodeId: string, controller: AbortController) => {
         task.finish(targetNodeId, controller.signal);
@@ -930,6 +947,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         return () => { for (const dispose of disposers) dispose(); };
     }, [session, setDialogNodeId, setReferencePickerNodeId, presentStop]);
 
-    const isGenerating = useCallback((nodeId: string) => runningNodeId === nodeId || Boolean(generationRequestsRef.current.get(nodeId) && !generationRequestsRef.current.get(nodeId)!.controller.signal.aborted), [runningNodeId]);
+    const isGenerating = useCallback((nodeId: string) => runningNodeId === nodeId || Boolean(generationRequestsRef.current.get(nodeId) && !generationRequestsRef.current.get(nodeId)!.controller.signal.aborted) ||
+        runs.some(({ target }) => target?.page === "canvas" && target.projectId === projectId && target.nodeId === nodeId), [projectId, runningNodeId, runs]);
     return { stopConfirmation: stopConfirmations[0], runningNodeId, setRunningNodeId, isGenerating, startGenerationRequest, finishGenerationRequest, generationRequestsRef, setGenerationNodes, applyImageResult, task };
 }

@@ -1,4 +1,5 @@
-import { FileText, Images, Maximize2, MessageSquare } from "lucide-react";
+import { FileText, Images, Maximize2, MessageSquare, Network } from "lucide-react";
+import { getLanWorkspace } from "@infinite-canvas/workbench/services/lan-workspace";
 
 export const navigationTools = [
     {
@@ -16,9 +17,8 @@ export const navigationTools = [
         label: "资产",
         icon: Images,
     },
-    {
-        slug: "prompts",
-        label: "素材",
-        icon: FileText,
-    },
+    ...(getLanWorkspace().remote ? [] : [
+        { slug: "prompts", label: "素材", icon: FileText },
+        { slug: "lan", label: "局域网", icon: Network },
+    ]),
 ] as const;

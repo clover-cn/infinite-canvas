@@ -1,0 +1,126 @@
+import "reflect-metadata";
+import { createHash, randomBytes, webcrypto, X509Certificate } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
+import path from "node:path";
+import type { IncomingMessage } from "node:http";
+import type { RequestHandler, Response } from "express";
+import { ExtendedKeyUsageExtension, ExtendedKeyUsage, SubjectAlternativeNameExtension, X509CertificateGenerator } from "@peculiar/x509";
+import QRCode from "qrcode";
+import type { FsStorage } from "../storage/fs-storage.js";
+
+type PairedDevice = { id: string; name: string; origin?: string };
+const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+
+export function lanAddresses() {
+    return [...new Set(Object.values(networkInterfaces()).flatMap((addresses) => addresses ?? []).filter(({ address, family, internal }) =>
+        !internal && family === "IPv4" && /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address)).map(({ address }) => address))];
+}
+
+export async function lanCertificate(directory: string, address: string) {
+    const target = path.join(directory, "private", "lan", address + ".json");
+    try {
+        const saved = JSON.parse(await readFile(target, "utf8")) as { cert: string; key: string };
+        const certificate = new X509Certificate(saved.cert);
+        if (certificate.checkIP(address) && Date.parse(certificate.validTo) > Date.now()) return saved;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const algorithm = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
+    const keys = await webcrypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
+    const certificate = await X509CertificateGenerator.createSelfSigned({
+        name: "CN=" + address,
+        keys,
+        signingAlgorithm: algorithm,
+        extensions: [new SubjectAlternativeNameExtension([{ type: "ip", value: address }]), new ExtendedKeyUsageExtension([ExtendedKeyUsage.serverAuth])],
+    }, webcrypto as unknown as Crypto);
+    const keyBytes = await webcrypto.subtle.exportKey("pkcs8", keys.privateKey);
+    const pair = { cert: certificate.toString("pem"), key: "-----BEGIN PRIVATE KEY-----\n" + Buffer.from(keyBytes).toString("base64") + "\n-----END PRIVATE KEY-----\n" };
+    await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    await writeFile(target, JSON.stringify(pair), { mode: 0o600 });
+    return pair;
+}
+
+export class LanAccess {
+    private code = "";
+    private devices = new Map<string, PairedDevice & { streams: Set<Response> }>();
+    readonly fingerprint: string;
+
+    constructor(readonly origin: string, cert: string, private storage: FsStorage) {
+        this.fingerprint = createHash("sha256").update(new X509Certificate(cert).raw).digest("hex");
+    }
+
+    private get deviceKey() { return "lan-sync-" + this.fingerprint; }
+
+    async restoreDevices() {
+        const saved = (await this.storage.read<[string, PairedDevice][]>("privateConfig", this.deviceKey))?.value ?? [];
+        this.devices = new Map(saved.map(([hash, device]) => [hash, { ...device, streams: new Set() }]));
+    }
+
+    private saveDevices() {
+        return this.storage.save("privateConfig", this.deviceKey, [...this.devices].map(([hash, { id, name, origin }]) => [hash, { id, name, origin }]), "lan");
+    }
+
+    async pairing() {
+        const info = { address: this.origin, code: this.code = randomBytes(16).toString("hex"), fingerprint: this.fingerprint };
+        return { ...info, qr: await QRCode.toDataURL(JSON.stringify(info)) };
+    }
+
+    list() {
+        return [...this.devices.values()].map(({ id, name }) => ({ id, name }));
+    }
+
+    async revoke(id: string) {
+        for (const [hash, device] of this.devices) {
+            if (device.id !== id) continue;
+            this.devices.delete(hash);
+            for (const stream of device.streams) stream.end();
+            await this.saveDevices();
+            return;
+        }
+    }
+
+    close() {
+        for (const device of this.devices.values()) for (const stream of device.streams) stream.end();
+        this.code = "";
+    }
+
+    syncDevice(req: IncomingMessage) {
+        const token = req.headers.authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
+        const device = token && this.devices.get(digest(token));
+        return device && device.origin === req.headers.origin ? device : undefined;
+    }
+
+    syncPair: RequestHandler = async (req, res) => {
+        const { code, name } = req.body ?? {};
+        if (!this.code || code !== this.code) return void res.sendStatus(403);
+        this.code = "";
+        const id = randomBytes(16).toString("hex"), token = randomBytes(32).toString("hex");
+        this.devices.set(digest(token), { id, name: typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : "工作台", origin: req.headers.origin, streams: new Set() });
+        await this.saveDevices();
+        res.json({ id, token, workspace: this.fingerprint });
+    };
+
+    guard: RequestHandler = (req, res, next) => {
+        res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "frame-ancestors 'none'; object-src 'none'; base-uri 'none'" });
+        if (req.headers.host !== new URL(this.origin).host) return void res.sendStatus(403);
+        if (req.path.startsWith("/api/lan/sync/")) {
+            const origin = req.headers.origin;
+            if (origin) {
+                const validOrigin = /^https:\/\/[^\s/]+$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+                if (!validOrigin) return void res.sendStatus(403);
+                res.vary("Origin");
+                res.set({ "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET,HEAD,PUT,POST,OPTIONS",
+                    "Access-Control-Allow-Headers": "authorization,content-type,x-canvas-client-id",
+                    "Access-Control-Allow-Private-Network": "true" });
+                if (req.method === "OPTIONS") return void res.sendStatus(204);
+            }
+            if (req.path === "/api/lan/sync/pair" && req.method === "POST" || this.syncDevice(req)) return next();
+            return void res.sendStatus(401);
+        }
+        if (req.path === "/" && (req.method === "GET" || req.method === "HEAD")) {
+            return void res.type("text").send("局域网同步服务已启用。请在设备上的工作台打开「局域网同步」完成配对。");
+        }
+        res.sendStatus(404);
+    };
+}

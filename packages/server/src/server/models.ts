@@ -1,10 +1,10 @@
-import type { Express } from "express";
+import type { Express, Request } from "express";
 import { z } from "zod";
 import { createParser } from "eventsource-parser";
 import { fetchChannelModels } from "@infinite-canvas/model-runtime/channels";
 import { buildModelApiUrl } from "@infinite-canvas/model-runtime/script";
 import { channelsSchema, type ModelChannel } from "@infinite-canvas/shared/channels";
-import { taskSubmissionSchema, localModelRequestSchema, modelErrorMessages, ModelExecutionError } from "@infinite-canvas/shared/model-http";
+import { taskSubmissionSchema, localModelRequestSchema, modelErrorMessages, ModelExecutionError, type LocalModelRequest, type ModelTask } from "@infinite-canvas/shared/model-http";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
 import { findChannelGroup, publicChannels, saveChannels } from "../models/channels.js";
@@ -14,6 +14,9 @@ import { ModelTasks, modelErrorInfo } from "../models/tasks.js";
 
 import { appendFile } from "node:fs/promises";
 import path from "node:path";
+import type { WorkspaceRuns } from "./workspace-runs.js";
+import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
+import type { SavedCallScripts } from "@infinite-canvas/model-runtime/execute";
 import { requestSignal } from "./request-signal.js";
 
 /** 模型失败的完整诊断只写私有日志；页面只收到错误码与模型服务返回的错误说明。 */
@@ -22,11 +25,24 @@ async function logModelFailure(storage: FsStorage, line: string) {
     catch { /* 诊断日志失败不影响请求 */ }
 }
 
-export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks) {
+function usesWorkspaceAssets(request: LocalModelRequest) {
+    const messageAssets = (request.messages ?? []).flatMap(({ content }) =>
+        typeof content === "string" ? [] : content.flatMap((part) => part.type === "image_url" ? [part.image_url] : []));
+    return [...(request.images ?? []), ...(request.videos ?? []), ...(request.audios ?? []), ...messageAssets].every((reference) => "collection" in reference);
+}
+
+export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks, options?: { remote: boolean; runs?: WorkspaceRuns; owner: (req: Request) => string | undefined }) {
+    const visible = (task: ModelTask) => {
+        if (!options?.remote) return task;
+        if (task.target?.page === "plugin") throw new ModelExecutionError("MODEL_TASK_MISSING");
+        const { upstream: _upstream, ...snapshot } = task;
+        return snapshot;
+    };
     app.post("/api/models/task", async (req, res) => {
         const input = taskSubmissionSchema.safeParse(req.body);
         if (!input.success) return void res.status(400).json({ error: { code: "MODEL_CONFIG_MISSING" } });
-        try { res.status(202).json(await tasks.submit(input.data.taskId, input.data.request, input.data.target)); }
+        if (options?.remote && (input.data.target?.page === "plugin" || !usesWorkspaceAssets(input.data.request))) return void res.status(400).json({ error: { code: "MODEL_REFERENCE_MISSING" } });
+        try { res.status(202).json(visible(await tasks.submit(input.data.taskId, input.data.request, input.data.target))); }
         catch (error) {
             const info = modelErrorInfo(error);
             res.status(info.code === "MODEL_TASK_CONFLICT" ? 409 : 400).json({ error: info });
@@ -38,7 +54,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         const controller = new AbortController();
         const signal = AbortSignal.any([requestSignal(res), controller.signal]);
         try {
-            res.json(await Promise.race(input.data.map(({ taskId, revision }) => tasks.read(taskId, revision, signal))));
+            res.json(visible(await Promise.race(input.data.map(({ taskId, revision }) => tasks.read(taskId, revision, signal)))));
         } catch (error) {
             if (!signal.aborted) res.status(503).json({ error: modelErrorInfo(error) });
         } finally {
@@ -47,7 +63,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
     });
     app.get("/api/models/task/:taskId", async (req, res) => {
         const signal = requestSignal(res);
-        try { res.json(await tasks.read(req.params.taskId, typeof req.query.after === "string" ? req.query.after : undefined, signal)); }
+        try { res.json(visible(await tasks.read(req.params.taskId, typeof req.query.after === "string" ? req.query.after : undefined, signal))); }
         catch (error) {
             if (signal.aborted) return;
             const info = modelErrorInfo(error);
@@ -55,15 +71,31 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         }
     });
     app.post("/api/models/task/:taskId/resume", async (req, res) => {
-        try { await tasks.resume(req.params.taskId); res.sendStatus(204); }
+        try {
+            if (options?.remote) visible(await tasks.read(req.params.taskId, undefined, requestSignal(res)));
+            await tasks.resume(req.params.taskId);
+            res.sendStatus(204);
+        }
         catch (error) { res.status(400).json({ error: modelErrorInfo(error) }); }
     });
     app.post("/api/models/task/:taskId/cancel", async (req, res) => {
-        await tasks.cancel(req.params.taskId);
-        res.sendStatus(204);
+        try {
+            if (options?.remote) visible(await tasks.read(req.params.taskId, undefined, requestSignal(res)));
+            await tasks.cancel(req.params.taskId);
+            res.sendStatus(204);
+        } catch (error) { res.status(400).json({ error: modelErrorInfo(error) }); }
     });
     app.get("/api/channels", async (req, res) => {
         const saved = await storage.read<ModelChannel[]>("privateChannels", "channels");
+        if (options?.remote) {
+            const custom = (await storage.read<{ state: SavedCallScripts }>("scripts", "state"))?.value?.state;
+            const hidden = new Set([...(custom?.removedBuiltinIds ?? []), ...(custom?.scripts ?? []).map(({ id }) => id), ...(custom?.pluginScripts ?? []).map(({ id }) => id)]);
+            const builtins = new Set(builtinCallScripts.map(({ id }) => id).filter((id) => !hidden.has(id)));
+            const channels = publicChannels(saved?.value ?? []).map((channel) => ({
+                ...channel, groups: channel.groups.map((group) => ({ ...group, models: group.models.filter(({ scriptId }) => scriptId && builtins.has(scriptId)) })),
+            }));
+            return void res.json({ channels });
+        }
         res.json(saved?.value ? { channels: publicChannels(saved.value) } : null);
     });
     app.put("/api/channels", async (req, res) => {
@@ -88,12 +120,13 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
     app.post("/api/models/execute", async (req, res) => {
         const input = localModelRequestSchema.safeParse(req.body);
         if (!input.success || input.data.action === "video" || input.data.action === "video-query") return void res.status(400).json({ error: { code: "MODEL_CONFIG_MISSING" } });
+        if (options?.remote && !usesWorkspaceAssets(input.data)) return void res.status(400).json({ error: { code: "MODEL_REFERENCE_MISSING" } });
         const signal = requestSignal(res);
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
         res.flushHeaders();
         const send = (event: unknown) => { if (!signal.aborted) res.write(`data: ${JSON.stringify(event)}\n\n`); };
         const upstream: ModelCallUpstream[] = [];
-        const sendUpstream = () => { if (upstream.length) send({ type: "upstream", upstream }); };
+        const sendUpstream = () => { if (!options?.remote && upstream.length) send({ type: "upstream", upstream }); };
         try {
             const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), { onUpstream: (entry) => upstream.push(entry) });
             sendUpstream();
@@ -113,7 +146,12 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
     app.post("/api/models/agent", async (req, res) => {
         const input = z.object({ groupId: z.string(), model: z.string(), protocol: z.enum(["responses", "chat-completions", "anthropic", "gemini"]), protocolHeaders: z.object({ "anthropic-version": z.string().optional(), "anthropic-beta": z.string().optional(), "openai-beta": z.string().optional() }), stream: z.boolean(), body: z.record(z.unknown()) }).safeParse(req.body);
         if (!input.success) return void res.sendStatus(400);
-        const signal = requestSignal(res);
+        const conversation = req.get("x-canvas-conversation-id"), token = req.get("x-canvas-turn");
+        const owner = options?.owner(req);
+        const turn = conversation && token && owner && options?.runs ? options.runs.request(conversation, token, owner) : undefined;
+        if ((conversation || token) && !turn) return void res.status(409).json({ error: { code: "MODEL_TASK_CONFLICT", message: "该对话正在其他设备上生成。" } });
+        const clientSignal = requestSignal(res);
+        const signal = turn ? AbortSignal.any([clientSignal, turn.signal]) : clientSignal;
         const { groupId, model, protocol, stream, body } = input.data;
         const failure = { error: { type: "api_error", code: "MODEL_FAILED", message: modelErrorMessages.MODEL_FAILED } };
         try {
@@ -158,6 +196,9 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
                 const event = protocol === "anthropic" ? { type: "error", ...failure } : protocol === "gemini" ? { error: { code: 500, status: "INTERNAL", message: modelErrorMessages.MODEL_FAILED } } : { type: "error", ...failure };
                 res.end(`event: error\ndata: ${JSON.stringify(event)}\n\n`);
             } else res.status(502).json(failure);
+        } finally {
+            turn?.close();
+            if (signal.aborted && !res.writableEnded) res.end();
         }
     });
 }

@@ -28,7 +28,7 @@ export class NativeDownloads {
     this.notify = notify;
   }
 
-  attach(controller: webview.WebviewController, origin: string): void {
+  attach(controller: webview.WebviewController, origin: string, allowLocalExport: boolean = true): void {
     this.delegate.onBeforeDownload((item: webview.WebDownloadItem) => {
       const id = item.getGuid();
       if (this.closed || !item.getUrl().startsWith('blob:' + origin) || !/^[a-fA-F0-9-]+$/.test(id)) {
@@ -69,7 +69,7 @@ export class NativeDownloads {
       if (!this.closed) this.notify('下载失败，请重试');
     });
     controller.setDownloadDelegate(this.delegate);
-    controller.registerJavaScriptProxy(this, 'CanvasNativeFileExport', ['saveFile']);
+    if (allowLocalExport) controller.registerJavaScriptProxy(this, 'CanvasNativeFileExport', ['saveFile']);
   }
 
   saveFile(payload: string): boolean {

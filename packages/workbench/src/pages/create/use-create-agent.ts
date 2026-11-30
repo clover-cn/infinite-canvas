@@ -9,6 +9,9 @@ import type { TextAgentResult } from "@workbench/services/api/text-agent";
 import type { ReferenceImage } from "@workbench/types/image";
 import { agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { createAgentSystemPrompt, createCreateAgentTools } from "./create-agent-tools";
+import { finishWorkspaceTurn, startWorkspaceTurn } from "@workbench/services/lan-workspace";
+import { storage } from "@workbench/services/storage/runtime";
+import { toast } from "sonner";
 
 type SendOptions = { references: ReferenceImage[] };
 type RunOptions = SendOptions & { visible?: boolean; notice?: string };
@@ -48,38 +51,60 @@ export function useCreateAgent({ config, openConfigDialog }: {
 
     useEffect(() => {
         const controller = new AbortController();
-        void readAgentThreads(controller.signal).then((loaded) => {
-            if (controller.signal.aborted) return;
-            threadsRef.current = loaded;
-            setThreads(loaded);
-            setReady(true);
-        }).catch((error) => {
-            if (controller.signal.aborted) return;
-            console.error("[create-agent] read threads", error);
-            setReady(true);
-        });
-        return () => controller.abort();
+        let epoch = 0;
+        const refresh = () => {
+            if (runRef.current) return;
+            const read = ++epoch;
+            void readAgentThreads(controller.signal).then((loaded) => {
+                if (controller.signal.aborted || runRef.current || read !== epoch) return;
+                threadsRef.current = loaded;
+                setThreads(loaded);
+                setReady(true);
+            }).catch((error) => {
+                if (controller.signal.aborted || read !== epoch) return;
+                console.error("[create-agent] read threads", error);
+                setReady(true);
+            });
+        };
+        refresh();
+        const unsubscribe = storage.agentRecords.subscribe?.(refresh);
+        return () => { controller.abort(); unsubscribe?.(); };
     }, []);
 
     useEffect(() => () => runRef.current?.abort(), []);
 
-    const commit = useCallback((thread: CreateAgentThread, persist: boolean) => {
+    const commit = useCallback((thread: CreateAgentThread) => {
         if (removedRef.current.has(thread.id)) return;
         threadsRef.current = [thread, ...threadsRef.current.filter((item) => item.id !== thread.id)];
         setThreads(threadsRef.current);
-        if (persist) void saveAgentThread(thread).catch((error) => console.error("[create-agent] save thread", error));
     }, []);
 
-    const patchItem = useCallback((sessionId: string, itemId: string, updater: (item: CreateAgentItem) => CreateAgentItem) => {
+    const patchItem = useCallback(async (sessionId: string, itemId: string, updater: (item: CreateAgentItem) => CreateAgentItem) => {
         const current = threadsRef.current.find((thread) => thread.id === sessionId);
         if (!current) return;
-        commit({ ...current, items: current.items.map((item) => item.id === itemId ? updater(item) : item), updatedAt: Date.now() }, true);
+        const next = { ...current, items: current.items.map((item) => item.id === itemId ? updater(item) : item), updatedAt: Date.now() };
+        await saveAgentThread(next);
+        commit(next);
     }, [commit]);
 
-    const send = useCallback(async (sessionId: string, prompt: string, options: RunOptions) => {
+    const send = useCallback(async (sessionId: string, prompt: string, options: RunOptions, onAccepted?: () => void) => {
         const text = prompt.trim();
         if (!text || runRef.current) return;
-        const current = threadsRef.current.find((item) => item.id === sessionId);
+        const controller = new AbortController();
+        const { signal } = controller;
+        runRef.current = controller;
+        let turn: Awaited<ReturnType<typeof startWorkspaceTurn>>;
+        let current = threadsRef.current.find((item) => item.id === sessionId);
+        try {
+            turn = await startWorkspaceTurn(sessionId, signal);
+            if (turn) current = await storage.agentRecords.getItem<CreateAgentThread>(sessionId) ?? undefined;
+            signal.throwIfAborted();
+        } catch (error) {
+            if (turn) await finishWorkspaceTurn(turn, signal.aborted ? "cancelled" : "failed");
+            runRef.current = null;
+            if (!signal.aborted) toast.error(error instanceof Error && error.message === "WORKSPACE_TURN_BUSY" ? "该对话正在其他设备上生成。" : "暂时无法开始对话，请检查工作区连接。");
+            return;
+        }
         const entry: CreateAgentItem = options.visible === false
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
             : { id: nanoid(), role: "user", text, createdAt: Date.now() };
@@ -98,19 +123,25 @@ export function useCreateAgent({ config, openConfigDialog }: {
         let latest = thread;
         const update = (nextItems: CreateAgentItem[], nextMessages = latest.messages) => {
             latest = { ...latest, items: nextItems, messages: nextMessages, updatedAt: Date.now() };
-            commit(latest, false);
+            commit(latest);
         };
-        commit(thread, true);
-
-        const controller = new AbortController();
-        runRef.current = controller;
+        let saves = Promise.resolve();
+        const persist = (next: CreateAgentThread) => {
+            commit(next);
+            saves = saves.then(async () => {
+                if (!removedRef.current.has(sessionId)) await saveAgentThread(next);
+            });
+            void saves.catch(() => {});
+        };
+        persist(thread);
         setRunningSession(sessionId);
-        const { signal } = controller;
+        let status: "completed" | "cancelled" | "failed" = "completed";
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
         let pendingReasoning = "";
         try {
-            await Promise.all([callScriptsReady, channelWrites.flush()]);
+            await Promise.all([callScriptsReady, channelWrites.flush(), saves]);
+            onAccepted?.();
             signal.throwIfAborted();
             if (getModelConfigIssue(config, config.textModel)) {
                 openConfigDialog(true);
@@ -136,7 +167,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                         updatedAt: Date.now(),
                         items: [...latest.items, { id: nanoid(), role: "notice", text: "已压缩较早的对话，保留最近两轮原文。", usage: usageOf(usage), createdAt: Date.now() }],
                     };
-                    commit(latest, true);
+                    persist(latest);
                 },
                 onReasoningDelta: (text) => {
                     if (!assistantId) { pendingReasoning += text; return; }
@@ -158,7 +189,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                         const draft = event.toolName === "generate_image" || event.toolName === "generate_video" || event.toolName === "generate_audio";
                         toolItemIds.set(event.toolCallId, id);
                         update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.input, status: "running", createdAt: Date.now(), references: draft ? options.references : undefined }]);
-                        commit(latest, true);
+                        persist(latest);
                     } else if (event.type === "tool-result") {
                         const id = toolItemIds.get(event.toolCallId);
                         if (!id) return;
@@ -166,12 +197,12 @@ export function useCreateAgent({ config, openConfigDialog }: {
                         const failed = Boolean(output && output.ok === false);
                         const waiting = output?.status === "awaiting_confirmation";
                         update(latest.items.map((item) => item.id === id && item.role === "tool" ? { ...item, status: failed ? "failed" : waiting ? "waiting" : "done", output: safeOutput(event.output) } : item));
-                        commit(latest, true);
+                        persist(latest);
                     } else if (event.type === "tool-error") {
                         const id = toolItemIds.get(event.toolCallId);
                         if (!id) return;
                         update(latest.items.map((item) => item.id === id && item.role === "tool" ? { ...item, status: "failed", output: "工具没有完成，请稍后重试。" } : item));
-                        commit(latest, true);
+                        persist(latest);
                     } else if (event.type === "finish-step") {
                         const usage = usageOf(event.usage);
                         latest = {
@@ -179,12 +210,12 @@ export function useCreateAgent({ config, openConfigDialog }: {
                             contextTokens: event.usage.inputTokens !== undefined && event.usage.outputTokens !== undefined ? event.usage.inputTokens + event.usage.outputTokens : latest.contextTokens,
                         };
                         update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, status: "done", usage } : item));
-                        commit(latest, true);
+                        persist(latest);
                     }
                 },
                 onAgentStepEnd: (step) => {
                     latest = { ...latest, messages: [...latest.messages, ...step.response.messages], updatedAt: Date.now() };
-                    commit(latest, true);
+                    persist(latest);
                 },
             });
             if (typeof result === "string" || !result.messages) throw new Error("TEXT_TOOLS_UNSUPPORTED");
@@ -193,9 +224,10 @@ export function useCreateAgent({ config, openConfigDialog }: {
             const responded = latest.items.slice(lastUser + 1).some((item) => item.role === "tool" || item.role === "notice" || item.role === "assistant" && item.text.trim());
             if (!responded) {
                 latest = { ...latest, items: [...latest.items, { id: nanoid(), role: "error", text: "模型本次没有返回内容，请重试或更换文本模型。", createdAt: Date.now() }] };
-                commit(latest, true);
+                persist(latest);
             }
         } catch (error) {
+            status = signal.aborted ? "cancelled" : "failed";
             if (removedRef.current.has(sessionId)) return;
             const aborted = signal.aborted;
             const message = aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
@@ -206,8 +238,10 @@ export function useCreateAgent({ config, openConfigDialog }: {
                                 : "本次 Agent 运行没有完成，请检查模型与渠道设置后重试。";
             const nextItems = latest.items.map((item) => (item.role === "assistant" || item.role === "tool") && item.status === "running" ? { ...item, status: "failed" as const } : item);
             latest = { ...latest, items: [...nextItems, { id: nanoid(), role: "error", text: message, createdAt: Date.now() }] };
-            commit(latest, true);
+            persist(latest);
         } finally {
+            try { await saves; } catch { status = "failed"; }
+            if (turn) await finishWorkspaceTurn(turn, status);
             runRef.current = null;
             setRunningSession(null);
             setCompacting(false);

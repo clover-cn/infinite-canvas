@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { KeyboardAvoidMode, window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { webview, WebNetErrorList } from '@kit.ArkWeb';
+import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { NativeHttp } from '../NativeHttp';
 import { NativeDownloads } from '../NativeDownloads';
 import { isMediaMetadataRequest, NativeMedia } from '../NativeMedia';
@@ -23,6 +24,12 @@ class NativeAppearance {
   setAppearance(value: string): void {
     this.update(value);
   }
+}
+
+class LanScanner {
+  private readonly run: () => void;
+  constructor(run: () => void) { this.run = run; }
+  scan(): void { this.run(); }
 }
 
 interface WorkbenchDevice {
@@ -50,6 +57,8 @@ struct Workbench {
   private darkBars: boolean = true;
   private mainWindow: window.Window | undefined = undefined;
   private appearance: NativeAppearance = new NativeAppearance((value: string) => this.updateAppearance(value));
+  private lanScanner: LanScanner = new LanScanner(() => { void this.scanLanPairing(); });
+  private scanning: boolean = false;
   private controller: webview.WebviewController = new webview.WebviewController();
   private nativeHttp: NativeHttp = new NativeHttp();
   private downloads: NativeDownloads | undefined = undefined;
@@ -95,6 +104,26 @@ struct Workbench {
     } catch (error) {
       console.error('注册系统栏外观处理器失败', error);
     }
+  }
+
+  private async scanLanPairing(): Promise<void> {
+    const context = this.getUIContext().getHostContext();
+    if (!context || this.scanning) return;
+    this.scanning = true;
+    try {
+      const result = await scanBarcode.startScanForResult(context, { scanTypes: [scanCore.ScanType.QR_CODE] });
+      if (this.controller.getUrl().startsWith(PREVIEW_ORIGIN)) {
+        const value = JSON.stringify(result.originalValue);
+        await this.controller.runJavaScript("window.dispatchEvent(new CustomEvent('canvas-lan-scan',{detail:" + value + '}))');
+      }
+    } catch (_) {
+      // 用户取消扫码后继续停留在当前工作台。
+    } finally { this.scanning = false; }
+  }
+
+  private attachLanScanner(): void {
+    try { this.controller.registerJavaScriptProxy(this.lanScanner, 'CanvasLanScan', ['scan'], [], APPEARANCE_PERMISSION); }
+    catch (_) { console.error('局域网扫码入口初始化失败'); }
   }
 
   private attachDownloads(): void {
@@ -225,7 +254,7 @@ struct Workbench {
       this.pluginWorkerHandler = undefined;
     }
     this.mainWindow = undefined;
-    for (const name of ['CanvasNativeHttp', 'CanvasNativeAppearance']) {
+    for (const name of ['CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan']) {
       try { this.controller.deleteJavaScriptRegister(name); } catch {
         // Web 组件可能已释放。
       }
@@ -252,6 +281,7 @@ struct Workbench {
         })
         .onControllerAttached(() => {
           this.attachAppearance();
+          this.attachLanScanner();
           this.attachPluginWorker();
           this.attachDownloads();
         })

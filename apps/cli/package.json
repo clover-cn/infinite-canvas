@@ -21,17 +21,21 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@peculiar/x509": "^3.1.0",
     "axios": "^1.16.0",
     "express": "^5.1.0",
     "fs-native-extensions": "^1.5.3",
     "npm-package-arg": "^13.0.0",
     "open": "^11.0.4",
+    "qrcode": "^1.5.4",
+    "reflect-metadata": "^0.2.2",
     "semver": "^7.7.0",
     "winston": "^3.19.0",
     "ws": "^8.18.3",
     "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@infinite-canvas/plugin-sdk": "workspace:*",
     "@infinite-canvas/server": "workspace:*",
     "@infinite-canvas/shared": "workspace:*",
     "@infinite-canvas/workbench": "workspace:*",

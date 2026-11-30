@@ -1,5 +1,5 @@
 import { History, Plus } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { saveMediaDownload } from "@workbench/services/save-download";
 import mime from "mime";
 import { toast } from "sonner";
@@ -18,7 +18,7 @@ import { useReferenceImages } from "@workbench/hooks/use-reference-images";
 import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { useCreateGeneration } from "./use-create-generation";
 import { isRuntimeOptionKey, type RuntimeOptions } from "./create-runtime-config";
-import { GenerationRecordDeletion, readGenerationRecords } from "@workbench/services/generation-records";
+import { GenerationRecordDeletion, readGenerationRecords, submittingRecords } from "@workbench/services/generation-records";
 import { storage } from "@workbench/services/storage/runtime";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
@@ -38,6 +38,7 @@ import { CreateHistory } from "./components/create-history";
 import { CreatePromptMarquee } from "./components/create-prompt-marquee";
 import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
 import { isNativeWorkbench } from "@workbench/services/workbench-device";
+import { getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
 
 export default function CreatePage() {
     const canUseAgent = useCreateAgentEnabled();
@@ -88,8 +89,12 @@ export default function CreatePage() {
     }, [logs, agent.threads, canUseAgent]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = agent.runningSession === activeSessionId;
+    const workspaceRuns = useSyncExternalStore(subscribeLanWorkspace, () => getLanWorkspace().runs);
+    const remoteTurn = !agentRunning && workspaceRuns.some((run) => run.conversationId === activeSessionId);
+    const activeMediaRun = !generation.runningSessions[activeSessionId] && workspaceRuns.some(({ target, sessionId }) =>
+        sessionId === activeSessionId || target && "recordId" in target && entries.some((entry) => entry.id === target.recordId));
     const contextWindow = findGroupModel(effectiveConfig, effectiveConfig.textModel)?.model?.agentSettings?.contextWindow;
-    const running = Boolean(generation.runningSessions[activeSessionId]) || Boolean(agent.runningSession);
+    const running = Boolean(generation.runningSessions[activeSessionId]) || Boolean(agent.runningSession) || remoteTurn;
 
     const applySessionMode = useCallback((id: string) => {
         if (agent.threads.some((thread) => thread.id === id)) setType("agent");
@@ -129,31 +134,36 @@ export default function CreatePage() {
 
     useEffect(() => {
         const controller = new AbortController();
-        void Promise.all([
-            readGenerationRecords<ImageLog>("image", controller.signal),
-            readGenerationRecords<VideoLog>("video", controller.signal),
-            readGenerationRecords<AudioLog>("audio", controller.signal),
-        ]).then(([images, videos, audios]) => {
-            if (controller.signal.aborted) return;
-            const merged: CreateLog[] = [
-                ...images.map((log) => ({ ...log, kind: "image" as const })),
-                ...videos.map((log) => ({ ...log, kind: "video" as const })),
-                ...audios.map((log) => ({ ...log, kind: "audio" as const })),
-            ];
-            setLogs((current) => {
-                const next = new Map<string, CreateLog>();
-                for (const log of merged) next.set(log.id, log);
-                for (const log of current) if (!next.has(log.id)) next.set(log.id, log);
-                return [...next.values()];
+        let epoch = 0;
+        const refresh = () => {
+            const read = ++epoch;
+            void Promise.all([
+                readGenerationRecords<ImageLog>("image", controller.signal),
+                readGenerationRecords<VideoLog>("video", controller.signal),
+                readGenerationRecords<AudioLog>("audio", controller.signal),
+            ]).then(([images, videos, audios]) => {
+                if (controller.signal.aborted || read !== epoch) return;
+                const records: CreateLog[] = [
+                    ...images.map((log) => ({ ...log, kind: "image" as const })),
+                    ...videos.map((log) => ({ ...log, kind: "video" as const })),
+                    ...audios.map((log) => ({ ...log, kind: "audio" as const })),
+                ];
+                setLogs((current) => {
+                    const next = new Map(records.map((log) => [log.id, log]));
+                    for (const log of current) if (submittingRecords.has(log.id)) next.set(log.id, log);
+                    return [...next.values()];
+                });
+                setLoaded(true);
+            }).catch((error) => {
+                if (controller.signal.aborted || read !== epoch) return;
+                console.error("[create] read records", error);
+                toast.error("暂时无法读取创作记录。", workbenchMessageOptions.error);
+                setLoaded(true);
             });
-            setLoaded(true);
-        }).catch((error) => {
-            if (controller.signal.aborted) return;
-            console.error("[create] read records", error);
-            toast.error("暂时无法读取创作记录。", workbenchMessageOptions.error);
-            setLoaded(true);
-        });
-        return () => controller.abort();
+        };
+        refresh();
+        const subscriptions = [storage.imageRecords, storage.videoRecords, storage.audioRecords].map((collection) => collection.subscribe?.(() => refresh()));
+        return () => { controller.abort(); subscriptions.forEach((unsubscribe) => unsubscribe?.()); };
     }, []);
 
     useEffect(() => {
@@ -212,25 +222,30 @@ export default function CreatePage() {
     };
 
     const confirmAgentGeneration = async (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => {
-        if (!agentThread) return;
+        if (!agentThread || remoteTurn) return;
         const input = item.input && typeof item.input === "object" && "prompt" in item.input ? (item.input as { prompt?: unknown }).prompt : "";
         const text = typeof input === "string" ? input.trim() : "";
         if (!text) return;
         const kind = item.toolName === "generate_video" ? "video" : item.toolName === "generate_audio" ? "audio" : "image";
         touched.current = true;
         const patch = (updater: (current: Extract<CreateAgentItem, { role: "tool" }>) => Extract<CreateAgentItem, { role: "tool" }>) => agent.patchItem(agentThread.id, item.id, (current) => current.role === "tool" ? updater(current) : current);
-        patch((current) => ({ ...current, status: "generating" }));
         let logId: string | undefined;
+        let linked = Promise.resolve();
         const options = {
             prompt: text, sessionId: agentThread.id, references: item.references ?? [], overrides,
-            onLog: (log: CreateLog) => { logId = log.id; patch((current) => ({ ...current, logId: log.id })); },
+            onLog: (log: CreateLog) => {
+                logId = log.id;
+                linked = patch((current) => ({ ...current, logId: log.id })).catch((error) => console.error("[create-agent] save generation link", error));
+            },
         };
         try {
+            await patch((current) => ({ ...current, status: "generating" }));
             if (kind === "image") await generation.generateImage(options);
             else if (kind === "video") await generation.generateVideo(options);
             else await generation.generateAudio(options);
+            await linked;
             if (!logId) {
-                patch((current) => ({ ...current, status: "waiting" }));
+                await patch((current) => ({ ...current, status: "waiting" }));
                 return;
             }
             const stored = pageSignal.current.signal.aborted ? null : kind === "image" ? await storage.imageRecords.getItem<ImageLog>(logId)
@@ -247,7 +262,7 @@ export default function CreatePage() {
                 : kind === "video" ? videoLog?.error : audioLog?.error;
             const failed = kind === "image" ? imageLog?.status === "failed" || (Boolean(failureMessage) && !imageLog?.images.length) : videoLog?.status === "failed" || audioLog?.status === "failed";
             // 先把卡片状态落盘，再启动续跑；续跑会以当前会话为快照，晚到的状态更新会被旧快照覆盖。
-            patch((current) => ({ ...current, status: "done" }));
+            await patch((current) => ({ ...current, status: "done", logId: logId ?? current.logId }));
             if (!pageSignal.current.signal.aborted && (completed || failed)) {
                 const references = completed && image ? [{ id: image.id, name: "生成结果.png", type: image.mimeType, storageKey: image.storageKey, ...(image.storageKey ? {} : { dataUrl: image.dataUrl }) }] : item.references ?? [];
                 const note = completed
@@ -257,17 +272,20 @@ export default function CreatePage() {
             }
         } catch (error) {
             console.error("[create-agent] confirm generation", error);
-            patch((current) => ({ ...current, status: logId ? "done" : "failed" }));
+            if (logId) void patch((current) => ({ ...current, status: "done", logId })).catch(() => {});
+            toast.error("暂时无法保存生成卡片，请检查工作区连接。", workbenchMessageOptions.error);
         }
     };
 
-    const rejectAgentGeneration = (item: Extract<CreateAgentItem, { role: "tool" }>) => {
-        if (!agentThread) return;
+    const rejectAgentGeneration = async (item: Extract<CreateAgentItem, { role: "tool" }>) => {
+        if (!agentThread || remoteTurn) return;
         const patch = (updater: (current: Extract<CreateAgentItem, { role: "tool" }>) => Extract<CreateAgentItem, { role: "tool" }>) => agent.patchItem(agentThread.id, item.id, (current) => current.role === "tool" ? updater(current) : current);
         const note = "用户拒绝了这个生成卡片，没有生成任何内容。请根据用户意图调整提示词、参数或方式；需要时可以重新创建待确认卡片，或先询问用户。";
         // 先写入拒绝状态，避免续跑用旧快照把卡片覆盖回待确认。
-        patch((current) => ({ ...current, status: "rejected" }));
-        void agent.continueGeneration(agentThread.id, note, { references: item.references ?? [] });
+        try {
+            await patch((current) => ({ ...current, status: "rejected" }));
+            void agent.continueGeneration(agentThread.id, note, { references: item.references ?? [] });
+        } catch { toast.error("暂时无法保存生成卡片，请检查工作区连接。", workbenchMessageOptions.error); }
     };
 
     // 发送成功后输入框整体清空；本次生成使用清空前的参考图。
@@ -282,8 +300,7 @@ export default function CreatePage() {
             touched.current = true;
             const text = prompt;
             const sent = references;
-            clearComposer();
-            void agent.send(activeSessionId, text, { references: sent });
+            void agent.send(activeSessionId, text, { references: sent }, clearComposer);
             return;
         }
         void runGeneration(type, prompt, clearComposer);
@@ -500,8 +517,9 @@ export default function CreatePage() {
                                     <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
                                 </div>
                             </div>
+                            {(remoteTurn || activeMediaRun) && <p role="status" className="mb-4 text-sm text-muted-foreground">{remoteTurn ? "该对话正在其他设备上生成。" : "生成中，结果会自动更新。"}</p>}
                             {agentThread ? (
-                                <CreateAgentConversation thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
+                                <CreateAgentConversation thread={agentThread} logs={entries} actions={actions} running={agentRunning || remoteTurn} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
                             ) : (
                                 <div className="flex flex-col gap-10">
                                     {entries.map((log) => <CreateEntry key={log.id} log={log} actions={actions} />)}

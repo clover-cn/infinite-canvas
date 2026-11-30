@@ -1,0 +1,190 @@
+import stringify from "fast-json-stable-stringify";
+import { z } from "zod";
+import { canvasDocumentSchema } from "./canvas/schema/canvas.js";
+import { assetLibrarySchema, assetResources, generationResources, portableGenerationRecord } from "./sync-records.js";
+import { archiveThreadSchema, chatImageKeys } from "./chat.js";
+import { canvasNodeMedia } from "./canvas/ops/archive-resources.js";
+import { serializeCanvasDocument, serializeStorageData, StorageError } from "./storage-data.js";
+
+export const lanSyncCollections = ["projects", "library", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords"] as const;
+export const lanSyncCollectionSchema = z.enum(lanSyncCollections);
+export type LanSyncCollection = z.infer<typeof lanSyncCollectionSchema>;
+export type LanSyncRow = { collection: LanSyncCollection; key: string; revision: string; value: unknown };
+export type LanSyncMedia = { collection: "images" | "media"; key: string };
+export const lanSyncWriteSchema = z.object({ base: z.unknown(), value: z.unknown(), clientId: z.string().min(1) })
+    .strict().refine((row) => row.base !== undefined && row.value !== undefined);
+const generationFields = z.object({ generationId: z.string().optional(), sessionId: z.string().optional(), error: z.string().optional(),
+    slots: z.array(z.object({ id: z.string(), error: z.string().optional() })).optional() });
+
+export const sameLanValue = (a: unknown, b: unknown): boolean => stringify(a) === stringify(b);
+
+export function sameLanRecord(collection: LanSyncCollection, a: unknown, b: unknown) {
+    if (collection !== "chats" || !object(a) || !object(b)) return sameLanValue(a, b);
+    const { updatedAt: _a, ...first } = a, { updatedAt: _b, ...second } = b;
+    return sameLanValue(first, second);
+}
+
+function object(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function keyed(items: unknown[]): items is { id: string }[] {
+    return items.every((item) => object(item) && typeof item.id === "string")
+        && new Set(items.map((item) => (item as { id: string }).id)).size === items.length;
+}
+
+/** 同一属性冲突时采用主机已接收的值。删除优先于对同一条记录的编辑。 */
+function mergeValue(base: unknown, local: unknown, host: unknown): unknown {
+    if (sameLanValue(local, base) || sameLanValue(local, host)) return host;
+    if (sameLanValue(host, base)) return local;
+    if (base !== undefined && (local === undefined || host === undefined)) return undefined;
+    if (object(local) && object(host) && (base === undefined || object(base))) {
+        const before = base ?? {};
+        const keys = new Set([...Object.keys(before), ...Object.keys(host), ...Object.keys(local)]);
+        return Object.fromEntries([...keys].flatMap((key) => {
+            const get = (row: Record<string, unknown>) => Object.hasOwn(row, key) ? row[key] : undefined;
+            const value = mergeValue(get(before), get(local), get(host));
+            return value === undefined ? [] : [[key, value]];
+        }));
+    }
+    if (Array.isArray(local) && Array.isArray(host) && (base === undefined || Array.isArray(base))) {
+        const before = base ?? [];
+        if (keyed(before) && keyed(local) && keyed(host)) {
+            const map = (items: { id: string }[]) => new Map(items.map((item) => [item.id, item]));
+            const old = map(before), ours = map(local), theirs = map(host);
+            return [...new Set([...theirs.keys(), ...ours.keys()])].flatMap((id) => {
+                const value = mergeValue(old.get(id), ours.get(id), theirs.get(id));
+                return value === undefined ? [] : [value];
+            });
+        }
+        // 模型上下文的并行追加保留两段顺序。同一个回合的重复回执在前面的相等判断中消除。
+        if (before.every((item, index) => sameLanValue(item, local[index]) && sameLanValue(item, host[index]))) {
+            let common = before.length;
+            while (common < local.length && common < host.length && sameLanValue(local[common], host[common])) common++;
+            return [...host, ...local.slice(common)];
+        }
+    }
+    if (local === undefined) return host;
+    if (host === undefined) return local;
+    return host;
+}
+
+export function mergeLanValue(collection: LanSyncCollection, base: unknown, local: unknown, host: unknown) {
+    const value = mergeValue(base ?? undefined, local ?? undefined, host ?? undefined) ?? null;
+    if (value === null) return value;
+    if (collection === "projects" && object(value)) {
+        const document = canvasDocumentSchema.parse(value);
+        const ids = new Set(document.nodes.map(({ id }) => id));
+        document.connections = document.connections.filter(({ fromNodeId, toNodeId }) => ids.has(fromNodeId) && ids.has(toNodeId));
+        return document;
+    }
+    if (collection === "library") {
+        const library = assetLibrarySchema.parse(value);
+        const folders = library.state.folders ?? [];
+        const parentIds = new Map(folders.map(({ id, parentId }) => [id, parentId]));
+        for (const folder of folders) {
+            const visited = new Set([folder.id]);
+            let parent = folder.parentId;
+            while (parent && parent !== "default") {
+                if (visited.has(parent) || !parentIds.has(parent)) {
+                    folder.parentId = null;
+                    parentIds.set(folder.id, null);
+                    break;
+                }
+                visited.add(parent);
+                parent = parentIds.get(parent) ?? null;
+            }
+        }
+        for (const asset of library.state.assets) {
+            if (asset.folderId && asset.folderId !== "default" && !parentIds.has(asset.folderId)) delete asset.folderId;
+        }
+        return library;
+    }
+    if (collection === "chats") {
+        const thread = archiveThreadSchema.parse(value);
+        const time = (candidate: unknown) => object(candidate) && typeof candidate.updatedAt === "string" ? Date.parse(candidate.updatedAt) : 0;
+        return { ...thread, updatedAt: new Date(Math.max(time(thread), time(local), time(host))).toISOString() };
+    }
+    return value;
+}
+
+/** 发送业务数据时去掉设备自己的任务连接及调用脚本。 */
+export function portableLanValue(collection: LanSyncCollection, key: string, value: unknown): unknown {
+    if (value == null) return null;
+    if (collection === "projects") {
+        const { pluginDomains: _domains, ...doc } = canvasDocumentSchema.parse(value);
+        if (doc.id !== key) throw new StorageError("STORAGE_INVALID");
+        return serializeCanvasDocument({
+            ...doc, nodes: doc.nodes.map((node) => {
+                if (!node.metadata) return node;
+                const { webVideoTask: _task, webVideoSubmissionId: _submission, tasks: _tasks, ...metadata } = node.metadata;
+                return { ...node, metadata };
+            }),
+        });
+    }
+    if (collection === "library") {
+        if (key !== "state") throw new StorageError("STORAGE_INVALID");
+        return assetLibrarySchema.parse(value);
+    }
+    if (collection === "chats") {
+        const chat = archiveThreadSchema.parse(value);
+        if (chat.id !== key) throw new StorageError("STORAGE_INVALID");
+        return serializeStorageData(chat);
+    }
+    if (!object(value) || value.id !== key) throw new StorageError("STORAGE_INVALID");
+    if (collection === "agentRecords") return serializeStorageData(value);
+    const kind = collection === "imageRecords" ? "image" : collection === "videoRecords" ? "video" : "audio";
+    const log = portableGenerationRecord(kind, value);
+    const fields = generationFields.parse(value);
+    return { ...log, ...fields, kind, ...(kind === "image" && "images" in log && { slots: fields.slots ?? log.images.map(({ id }) => ({ id })) }) };
+}
+
+export function lanMediaReferences(collection: LanSyncCollection, value: unknown): LanSyncMedia[] {
+    if (!object(value)) return [];
+    if (collection === "projects") return canvasNodeMedia(canvasDocumentSchema.parse(value).nodes)
+        .filter((resource): resource is LanSyncMedia => resource.collection === "images" || resource.collection === "media");
+    if (collection === "library") return assetLibrarySchema.parse(value).state.assets.flatMap(assetResources);
+    if (collection === "chats") return [...chatImageKeys(archiveThreadSchema.parse(value))].map((key) => ({ collection: "images", key }));
+    if (collection === "agentRecords") {
+        const refs: LanSyncMedia[] = [];
+        const scan = (item: unknown) => {
+            if (Array.isArray(item)) item.forEach(scan);
+            else if (object(item)) {
+                if (typeof item.storageKey === "string" && item.storageKey) {
+                    const mime = String(item.mimeType ?? item.type ?? "");
+                    refs.push({ collection: /^(video|audio)\//.test(mime) ? "media" : "images", key: item.storageKey });
+                }
+                Object.values(item).forEach(scan);
+            }
+        };
+        scan(value);
+        return refs;
+    }
+    const kind = collection === "imageRecords" ? "image" : collection === "videoRecords" ? "video" : "audio";
+    return generationResources(kind, portableGenerationRecord(kind, value))
+        .filter((resource): resource is LanSyncMedia => resource.collection === "images" || resource.collection === "media");
+}
+
+export function retainLanLocalFields(collection: LanSyncCollection, merged: unknown, current: unknown): unknown {
+    if (!object(merged) || !object(current)) return merged;
+    if (collection === "projects" && Array.isArray(merged.nodes) && Array.isArray(current.nodes)) {
+        const nodes = new Map(current.nodes.filter(object).map((node) => [node.id, node]));
+        return { ...merged, ...(current.pluginDomains !== undefined && { pluginDomains: current.pluginDomains }), nodes: merged.nodes.map((node: unknown) => {
+            if (!object(node)) return node;
+            const previous = nodes.get(node.id);
+            if (!object(previous?.metadata) || previous.type !== node.type) return node;
+            const metadata = object(node.metadata) ? { ...node.metadata } : {};
+            for (const key of ["webVideoTask", "webVideoSubmissionId", "tasks"]) {
+                if (Object.hasOwn(previous.metadata, key)) metadata[key] = previous.metadata[key];
+            }
+            return { ...node, metadata };
+        }) };
+    }
+    if (collection === "imageRecords" || collection === "videoRecords" || collection === "audioRecords") {
+        if (merged.generationId !== current.generationId) return merged;
+        const { task, taskId, tasks } = current;
+        const status = merged.status === "interrupted" && current.status === "pending" ? "pending" : merged.status;
+        return { ...merged, status, ...(task !== undefined && { task }), ...(taskId !== undefined && { taskId }), ...(tasks !== undefined && { tasks }) };
+    }
+    return merged;
+}

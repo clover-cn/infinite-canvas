@@ -240,9 +240,10 @@ export function createHttpModels(): ModelAdapter {
             await channelWrites.flush();
             const headers = new Headers(init?.headers);
             const protocolHeaders = Object.fromEntries(["anthropic-version", "anthropic-beta", "openai-beta"].filter((name) => headers.has(name)).map((name) => [name, headers.get(name)!]));
+            const turnHeaders = Object.fromEntries(["x-canvas-client-id", "x-canvas-conversation-id", "x-canvas-turn"].filter((name) => headers.has(name)).map((name) => [name, headers.get(name)!]));
             try {
                 return await fetch("/api/models/agent", {
-                    method: "POST", headers: { "content-type": "application/json" }, signal: init?.signal,
+                    method: "POST", headers: { "content-type": "application/json", ...turnHeaders }, signal: init?.signal,
                     body: JSON.stringify({ groupId: config.groupId, model: config.model, protocol, protocolHeaders, stream: protocol === "gemini" ? new URL(url).searchParams.get("alt") === "sse" : Boolean(JSON.parse(init!.body as string).stream), body: JSON.parse(init!.body as string) }),
                 });
             } catch {

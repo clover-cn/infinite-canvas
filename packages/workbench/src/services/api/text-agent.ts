@@ -11,6 +11,7 @@ import { isChatImageKey } from "@infinite-canvas/shared/chat";
 import type { RunPluginArgs } from "./model-plugin";
 import { compactAgentContext } from "./agent-context";
 import { getImageBlob } from "@workbench/services/image-storage";
+import { workspaceTurnHeaders } from "@workbench/services/lan-workspace";
 
 export type TextAgentSettings = Pick<ConstructorParameters<typeof ToolLoopAgent>[0], "providerOptions" | "maxOutputTokens">;
 
@@ -85,7 +86,10 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
         apiKey: config.apiKey,
         baseURL: address.href.replace(/\/$/, ""),
         fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
-            const response = await models.fetchText(config, protocol, String(url), init);
+            const turn = workspaceTurnHeaders(signal);
+            const headers = new Headers(init?.headers);
+            if (turn) for (const [key, value] of Object.entries(turn)) headers.set(key, value);
+            const response = await models.fetchText(config, protocol, String(url), turn ? { ...init, headers } : init);
             return (protocol === "chat-completions" || protocol === "responses") && args.onReasoningDelta ? forwardReasoning(response, args.onReasoningDelta) : response;
         },
     };
