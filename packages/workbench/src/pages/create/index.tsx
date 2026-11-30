@@ -45,16 +45,19 @@ const PRESET_PROMPTS = [
     "规划一个三幕短片的故事大纲和分镜清单",
 ];
 
-import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
+import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
+import { isNativeWorkbench } from "@workbench/services/workbench-device";
 
 export default function CreatePage() {
-    const canUseAgent = !useMobileWeb();
+    const canUseAgent = useCreateAgentEnabled();
+    const nativeWorkbench = isNativeWorkbench();
+    const defaultType: CreateMode = canUseAgent ? "agent" : "image";
     const effectiveConfig = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const [logs, setLogs] = useState<CreateLog[]>([]);
     const [activeSessionId, setActiveSessionId] = useState<string>(() => createSessionId());
-    const [pickedType, setType] = useState<CreateMode>(canUseAgent ? "agent" : "image");
+    const [pickedType, setType] = useState<CreateMode>(defaultType);
     const type = !canUseAgent && pickedType === "agent" ? "image" : pickedType;
     const [prompt, setPrompt] = useState("");
     const [loaded, setLoaded] = useState(false);
@@ -189,10 +192,11 @@ export default function CreatePage() {
         if (sessionParam || promptParam || runParam) return;
         const id = createSessionId();
         setActiveSessionId(id);
+        if (nativeWorkbench) setType(defaultType);
         setSearchParams({ session: id }, { replace: true });
         // 创作页没有指定对话时始终从空白对话开始，不自动打开最近记录。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [sessionParam, promptParam, runParam]);
+    }, [sessionParam, promptParam, runParam, nativeWorkbench, defaultType]);
 
     useEffect(() => {
         if (!sessionParam || !loaded || !agent.ready || sessionParam === activeSessionId) return;
@@ -399,6 +403,7 @@ export default function CreatePage() {
         preview?.close();
         const id = createSessionId();
         setActiveSessionId(id);
+        if (nativeWorkbench) setType(defaultType);
         setPrompt("");
         setReferences([]);
         setSearchParams({ session: id }, { replace: true });

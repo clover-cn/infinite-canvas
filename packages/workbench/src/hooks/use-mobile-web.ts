@@ -21,3 +21,9 @@ function isMobileWeb() {
 export function useMobileWeb() {
     return useSyncExternalStore(subscribe, isMobileWeb, () => false);
 }
+
+/** 创作 Agent 在原生 App 单独开放，画布 Agent 继续按设备限制。 */
+export function useCreateAgentEnabled() {
+    const mobile = useMobileWeb();
+    return !mobile || isNativeWorkbench();
+}

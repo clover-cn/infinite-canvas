@@ -29,7 +29,7 @@ import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useConfigStore, useEffectiveConfig } from "@workbench/stores/use-config-store";
 import type { CreateMode } from "@workbench/services/create/logs";
 
-import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
+import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
 
 type HomeMode = "create" | "canvas";
 
@@ -44,7 +44,7 @@ export default function HomePage() {
     const projects = useCanvasStore((state) => state.projects);
     const hydrated = useCanvasStore((state) => state.hydrated);
     const [mode, setMode] = useState<HomeMode>("create");
-    const canUseAgent = !useMobileWeb();
+    const canUseAgent = useCreateAgentEnabled();
     const [pickedType, setType] = useState<CreateMode>(canUseAgent ? "agent" : "image");
     const type = !canUseAgent && pickedType === "agent" ? "image" : pickedType;
     const [prompt, setPrompt] = useState("");

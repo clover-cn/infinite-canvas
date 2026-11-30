@@ -15,14 +15,13 @@ import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeL
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 import type { ReferenceImage } from "@workbench/types/image";
 import type { CreateMode } from "@workbench/services/create/logs";
 import { CreationPromptEditor } from "./create-prompt-editor";
 
 const createTypes = [["agent", "Agent 模式", "Agent"], ["image", "图片创作", "图片"], ["video", "视频创作", "视频"], ["audio", "音频创作", "音频"]] as const;
-
-import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
@@ -46,8 +45,8 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     inline?: boolean;
 }) {
     const fileInput = useRef<HTMLInputElement>(null);
-    const mobileWeb = useMobileWeb();
-    const availableTypes = mobileWeb ? createTypes.filter(([value]) => value !== "agent") : createTypes;
+    const canUseAgent = useCreateAgentEnabled();
+    const availableTypes = canUseAgent ? createTypes : createTypes.filter(([value]) => value !== "agent");
     // 输入框会在空白页和底部之间换位，按实例区分滑动指示条，避免跨位置飞入。
     const typeIndicatorId = useId();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];

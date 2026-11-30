@@ -13,7 +13,7 @@ import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
 import { canUseCanvas } from "@workbench/services/workbench-device";
-import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
+import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
 
 const RECENT_LIMIT = 5;
 const SIDEBAR_MOTION_MS = 260;
@@ -21,10 +21,10 @@ const SIDEBAR_MOTION_SECONDS = SIDEBAR_MOTION_MS / 1000;
 const SIDEBAR_EASE = [0.22, 1, 0.36, 1] as const;
 
 export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<PluginLayoutProps, "items" | "brand"> & { collapsed?: boolean; onToggle: () => void }) {
-    const mobileWeb = useMobileWeb();
+    const canUseAgent = useCreateAgentEnabled();
     const { search } = useLocation();
     const allSessions = useCreateSessionStore((state) => state.sessions);
-    const sessions = mobileWeb ? allSessions.filter((session) => !session.agent) : allSessions;
+    const sessions = canUseAgent ? allSessions : allSessions.filter((session) => !session.agent);
     const hydrated = useCreateSessionStore((state) => state.hydrated);
     const projects = useCanvasStore((state) => state.projects);
     const projectsHydrated = useCanvasStore((state) => state.hydrated);
