@@ -7,6 +7,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { PromptDetailDialog } from "@workbench/components/prompts/prompt-detail-dialog";
+import { PromptImage } from "@workbench/components/prompts/prompt-image";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { fetchSourcePrompts, refreshSource, type Prompt } from "@workbench/services/api/prompts";
@@ -115,7 +116,7 @@ export function PromptSourceContentModal({ source, open, signal, trigger, onClos
                                     </TableHeader>
                                     <TableBody>
                                         {items.slice((page - 1) * pageSize, page * pageSize).map((item) => <TableRow key={item.id}>
-                                            <TableCell>{item.coverUrl ? <img src={item.coverUrl} alt="" className="size-12 rounded object-cover" /> : <div className="size-12 rounded bg-muted" />}</TableCell>
+                                            <TableCell><PromptImage url={item.coverUrl} alt="" className="size-12 rounded" lazy /></TableCell>
                                             <TableCell>
                                                 <div className="truncate font-medium">{item.title}</div>
                                                 <p className="mt-0.5 line-clamp-2 whitespace-normal text-xs text-muted-foreground">{item.prompt}</p>

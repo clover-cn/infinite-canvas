@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { SidePanelSearch } from "./search";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, ChevronRight, Eye, FileText, LoaderCircle, Plus } from "lucide-react";
+import { BookOpen, ChevronRight, Eye, LoaderCircle, Plus } from "lucide-react";
 import type { PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
 import { canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
@@ -12,6 +12,7 @@ import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { runPluginCallback } from "@workbench/lib/plugins/runtime";
 import { PromptDetailDialog } from "@workbench/components/prompts/prompt-detail-dialog";
+import { PromptImage } from "@workbench/components/prompts/prompt-image";
 import { fetchSourcePrompts, type Prompt } from "@workbench/services/api/prompts";
 import { usePromptSourceStore } from "@workbench/stores/use-prompt-source-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
@@ -69,7 +70,7 @@ function PromptSourceGroup({ sourceId, sourceName, keyword, open, onToggle, onIn
 function PromptRow({ item, onInsert, onView }: { item: Prompt; onInsert: () => void; onView: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     return <div className="group relative flex items-center gap-2.5 rounded-lg px-2 py-2 transition hover:bg-black/5 dark:hover:bg-white/5">
-        {item.coverUrl ? <img src={item.coverUrl} alt="" className="size-10 shrink-0 rounded-md object-cover" loading="lazy" /> : <span className="grid size-10 shrink-0 place-items-center rounded-md" style={{ background: theme.node.panel }}><FileText className="size-4 opacity-50" /></span>}
+        <PromptImage url={item.coverUrl} alt="" className="size-10 shrink-0 rounded-md" style={{ background: theme.node.panel }} lazy />
         <button type="button" onClick={onView} className="min-w-0 flex-1 text-left"><div className="truncate text-sm font-medium leading-snug">{item.title}</div><div className="mt-0.5 truncate text-xs leading-snug opacity-50">{item.prompt}</div></button>
         <div className="flex shrink-0 flex-col items-center gap-0.5">
             <button type="button" onClick={onView} className="grid size-6 place-items-center rounded-md opacity-60 transition hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10" aria-label="查看详情" title="查看详情"><Eye className="size-3.5" /></button>

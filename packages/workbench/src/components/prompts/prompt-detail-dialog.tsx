@@ -1,9 +1,10 @@
-import { Copy, FileText, FolderPlus, X } from "lucide-react";
+import { Copy, FolderPlus, X } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 
 import { formatPromptDate, type Prompt } from "@workbench/services/api/prompts";
+import { PromptImage } from "./prompt-image";
 
 type PromptDetailDialogProps = {
     prompt: Prompt | null;
@@ -50,12 +51,10 @@ export function PromptDetailDialog({ prompt: selected, onClose, onCopy, onSaveAs
                     <Dialog.Title className="mb-2 pr-8 text-base font-semibold leading-6">{prompt.title}</Dialog.Title>
                     <div className="flex h-[calc(85vh_-_55px)] min-h-0 flex-col overflow-hidden">
                         <div className="shrink-0 space-y-3 pb-4">
-                            {prompt.coverUrl
-                                ? <img src={prompt.coverUrl} alt={prompt.title} className="h-48 w-full rounded-lg object-cover sm:h-56" />
-                                : <div className="grid h-48 w-full place-items-center rounded-lg bg-stone-100 text-stone-400 dark:bg-stone-900 dark:text-stone-600 sm:h-56"><FileText className="size-9" /></div>}
+                            <PromptImage url={prompt.coverUrl} alt={prompt.title} className="h-48 w-full rounded-lg sm:h-56" />
                             {prompt.referenceImageUrls.length > 1 && <div className="grid grid-cols-6 gap-2">
                                 {prompt.referenceImageUrls.filter((url) => url !== prompt.coverUrl).slice(0, 6).map((url) => (
-                                    <img key={url} src={url} alt="" className="aspect-square w-full rounded-md object-cover" loading="lazy" />
+                                    <PromptImage key={url} url={url} alt="" className="aspect-square w-full rounded-md" lazy />
                                 ))}
                             </div>}
                         </div>
