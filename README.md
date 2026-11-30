@@ -70,10 +70,32 @@ npx -y @basketikun/infinite-canvas@latest serve --open
 git clone git@github.com:basketikun/infinite-canvas.git
 cd infinite-canvas
 pnpm install --frozen-lockfile
+```
+
+**CLI 本地工作台**默认打开 `http://localhost:17371`，数据保存在本机工作区。
+
+```bash
 pnpm dev --open
 ```
 
-默认启动 CLI 本地工作台，支持源码热更新，无需先构建。桌面版使用 `pnpm dev:desktop`，与 CLI 共用工作区和插件；纯 Web 使用 `pnpm dev:web`。CLI 选项与数据目录见 [本地开发文档](apps/docs/content/docs/development/local-development.mdx)。
+**纯 Web 版**默认打开 `http://localhost:3000`，数据保存在当前浏览器。
+
+```bash
+pnpm dev:web --open
+```
+
+两种方式都支持源码热更新。`--open` 会自动打开浏览器。桌面版使用 `pnpm dev:desktop`，与 CLI 共用工作区和插件。更多选项见 [本地开发文档](apps/docs/content/docs/development/local-development.mdx)。
+
+### 构建移动端
+
+在仓库根目录生成 Android 和鸿蒙 App 共用的工作台前端资源。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build:mobile:web
+```
+
+然后用 Android Studio 打开 `apps/mobile/android` 构建 APK，或用 DevEco Studio 打开 `apps/mobile/harmony` 构建 HAP。修改工作台前端后，先重新运行 `pnpm build:mobile:web`，再打包 App。签名和命令行打包步骤见 [移动端构建说明](apps/mobile/README.md)。
 
 ### 构建桌面版
 
