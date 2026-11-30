@@ -35,6 +35,10 @@ pnpm build:mobile:web
 
 用包含 HarmonyOS 26 SDK 的 DevEco Studio 打开 `apps/mobile/harmony`。选择 `default` 产品和 `entry` 模块，构建调试 HAP。真机安装时使用匹配 `app.wanxiang.canvas.workshop` 的调试签名配置。
 
+生成签名后，确认工程级 `build-profile.json5` 中 `app.products` 的 `default` 产品通过 `"signingConfig": "default"` 引用同名签名方案。真机部署应使用已签名的 HAP。
+
+DevEco Studio 从 26.0.1 起默认将新签名配置写到工程目录的 `.sign/sign-config.json5`，该目录已由 Git 忽略。较早版本会把签名配置写入工程级 `build-profile.json5`，在每台电脑上按需配置，并将含本机签名路径和密码字段的改动留在本地。需要在同一台设备上跨电脑覆盖安装并保留数据时，两台电脑应在 Git 之外使用同一套调试签名。
+
 ```powershell
 hvigorw --mode module -p product=default -p module=entry@default -p buildMode=debug assembleHap
 ```

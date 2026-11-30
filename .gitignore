@@ -15,6 +15,7 @@ apps/mobile/android/.gradle/
 apps/mobile/android/**/build/
 apps/mobile/android/local.properties
 apps/mobile/harmony/.hvigor/
+apps/mobile/harmony/.sign/
 apps/mobile/harmony/**/build/
 apps/mobile/harmony/**/oh_modules/
 apps/mobile/harmony/local.properties
