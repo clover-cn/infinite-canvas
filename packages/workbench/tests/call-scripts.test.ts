@@ -70,6 +70,10 @@ async function checkCase(script: CallScript, sample: Case) {
         return structuredClone(response);
     };
     const main = new Function(script.source + "\nreturn main;")();
+    const toBlob = async (source: string) => {
+        assert.ok([imageUrl, lastImageUrl, videoUrl, audioUrl].includes(source), "未知参考素材");
+        return source === videoUrl ? videoBlob : source === audioUrl ? audioBlob : imageBlob;
+    };
     let result: unknown;
     let failure: unknown;
     try {
@@ -99,9 +103,9 @@ async function checkCase(script: CallScript, sample: Case) {
                     for (const event of events) onEvent(event);
                 },
                 onDelta: (text: string) => deltas.push(text),
-                toBlob: async (source: string) => {
-                    assert.ok([imageUrl, lastImageUrl, videoUrl, audioUrl].includes(source), "未知参考素材");
-                    return source === videoUrl ? videoBlob : source === audioUrl ? audioBlob : imageBlob;
+                toBlob,
+                appendFile: async (form: FormData, field: string, source: string, name: string) => {
+                    form.append(field, await toBlob(source), name);
                 },
                 toDataUrl: async (source: string) => {
                     assert.ok([imageUrl, lastImageUrl, imageData, "blob:image", "blob:video", "blob:audio"].includes(source), "未知素材输入");

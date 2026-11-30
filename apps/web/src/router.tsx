@@ -2,10 +2,9 @@ import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/pl
 import { createBrowserRouter, createHashRouter, Navigate, Outlet } from "react-router-dom";
 
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
+import { canUseCanvas } from "@infinite-canvas/workbench/services/workbench-device";
 import UserLayout from "@infinite-canvas/workbench/layouts/user-layout";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
-import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
-import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
 import CreatePage from "@infinite-canvas/workbench/pages/create";
 import CreateHistoryPage from "@infinite-canvas/workbench/pages/create/history";
 import HomePage from "@infinite-canvas/workbench/pages/home";
@@ -24,16 +23,16 @@ export const router = createRouter([
             </UserLayout>
         ),
         children: [
-            { path: "/", element: mobilePreview ? <Navigate replace to="/canvas" /> : <HomePage /> },
-            ...(!mobilePreview ? [
-                { path: "/extensions/:pageId", element: <PluginPageView /> },
-                { path: "/create/history", element: <CreateHistoryPage /> },
-                { path: "/create", element: <CreatePage /> },
-                { path: "/prompts", element: <PromptsPage /> },
-            ] : []),
+            { path: "/", element: mobilePreview ? <Navigate replace to={canUseCanvas() ? "/canvas" : "/create"} /> : <HomePage /> },
+            { path: "/extensions/:pageId", element: <PluginPageView /> },
+            { path: "/create/history", element: <CreateHistoryPage /> },
+            { path: "/create", element: <CreatePage /> },
+            { path: "/prompts", element: <PromptsPage /> },
             { path: "/assets", element: <AssetsPage /> },
-            { path: "/canvas", element: <CanvasPage /> },
-            { path: "/canvas/:id", element: <CanvasProjectPage /> },
+            ...(canUseCanvas() ? [
+                { path: "/canvas", lazy: async () => ({ Component: (await import("@infinite-canvas/workbench/pages/canvas")).default }) },
+                { path: "/canvas/:id", lazy: async () => ({ Component: (await import("@infinite-canvas/workbench/pages/canvas/project")).default }) },
+            ] : [{ path: "/canvas/*", element: <Navigate replace to="/create" /> }]),
             { path: "*", element: <NotFound /> },
         ],
     },

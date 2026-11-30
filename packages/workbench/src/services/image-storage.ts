@@ -4,6 +4,8 @@ import { storage } from "@workbench/services/storage/runtime";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { nanoid } from "nanoid";
 import { createImageThumbnail } from "@workbench/lib/image-thumbnail";
+import { isNativeWorkbench } from "./workbench-device";
+import { downloadNativeMedia, nativeMediaInfo, nativeMediaUrl } from "./storage/mobile-media";
 
 export type UploadedImage = {
     url: string;
@@ -40,6 +42,11 @@ export async function resolveImageInput(input: string | Blob, options?: ImageRea
     if (typeof input !== "string") return { blob: input };
     const asset = storedAssetFromUrl(input);
     if (asset?.collection === "images") return { storageKey: asset.key, url: input };
+    if (isNativeWorkbench() && input.startsWith("https://")) {
+        const storageKey = "image:" + nanoid();
+        await downloadNativeMedia("images", storageKey, input, options?.signal);
+        return { storageKey, url: nativeMediaUrl("images", storageKey) };
+    }
     try {
         return { blob: await fetchImageBlob(input, options) };
     } catch (error) {
@@ -55,6 +62,15 @@ export async function uploadImage(input: string | Blob, options?: ImageReadOptio
     const result = await resolveImageInput(input, options);
     throwIfAborted(options?.signal);
     if ("external" in result) return result.external;
+    if ("storageKey" in result) {
+        const info = await nativeMediaInfo("images", result.storageKey, options?.signal);
+        if (info) {
+            const url = nativeMediaUrl("images", result.storageKey);
+            const meta = await loadImageMeta(url, options);
+            if (!meta) throw new Error("读取图片失败");
+            return { url, storageKey: result.storageKey, ...meta, bytes: info.bytes, mimeType: info.mimeType };
+        }
+    }
     const blob = "blob" in result ? result.blob : await readImageBlob(result.storageKey, undefined, options);
     const size = await imageBlobDimensions(blob, options?.signal);
     const storageKey = "storageKey" in result ? result.storageKey : await saveImageBlob(blob);
@@ -179,12 +195,15 @@ export async function loadImagePreview(storageKey?: string) {
     if (cached) return cached;
     let preview = await storage.previews.getItem<Blob>(storageKey);
     if (!preview) {
-        const original = await storage.images.getItem<Blob>(storageKey);
-        preview = original && await createImageThumbnail(original).catch(() => undefined) || null;
-        if (!preview) return undefined;
-        await storage.previews.setItem(storageKey, preview);
+        const info = await nativeMediaInfo("images", storageKey);
+        if (!info) {
+            const original = await storage.images.getItem<Blob>(storageKey);
+            preview = original && await createImageThumbnail(original).catch(() => undefined) || null;
+            if (!preview) return undefined;
+            await storage.previews.setItem(storageKey, preview);
+        }
     }
-    const url = previewUrls.get(storageKey) ?? URL.createObjectURL(preview);
+    const url = previewUrls.get(storageKey) ?? (preview ? URL.createObjectURL(preview) : nativeMediaUrl("images", storageKey));
     previewUrls.set(storageKey, url);
     previewRevision += 1;
     previewListeners.forEach((listener) => listener());

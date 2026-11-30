@@ -14,8 +14,8 @@ import java.io.OutputStream
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
-internal class NativeDownloads(private val resolver: ContentResolver, private val binarySupported: Boolean) {
-    private data class Download(val id: String, val uri: Uri, val output: OutputStream, var remaining: Long)
+internal class NativeDownloads(private val resolver: ContentResolver, private val binarySupported: Boolean, private val media: NativeMedia) {
+    private data class Download(val id: String, val output: OutputStream, var remaining: Long, val complete: () -> Unit, val discard: () -> Unit)
 
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -48,6 +48,17 @@ internal class NativeDownloads(private val resolver: ContentResolver, private va
                             finish(download)
                             "ok"
                         }
+                        "export" -> {
+                            check(current == null)
+                            val target = control.getJSONObject("target")
+                            val entry = checkNotNull(media.find(NativeMedia.Target(target.getString("collection"), target.getString("key"))))
+                            val download = openDownload(requestId, fileName(control.getString("name")), entry.mimeType, entry.bytes)
+                            current = download
+                            val written = entry.file.inputStream().use { it.copyTo(download.output) }
+                            download.remaining -= written
+                            finish(download)
+                            "ok"
+                        }
                         "cancel" -> {
                             if (current?.id == requestId) discard()
                             return@execute
@@ -69,10 +80,28 @@ internal class NativeDownloads(private val resolver: ContentResolver, private va
     }
 
     private fun start(id: String, control: JSONObject): Download {
-        val name = control.getString("name").replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").trim()
+        val name = fileName(control.getString("name"))
         val mime = control.optString("type").substringBefore(';').ifBlank { "application/octet-stream" }
         val size = control.getLong("size")
-        require(name.isNotBlank() && size >= 0)
+        require(size >= 0)
+        control.optJSONObject("target")?.let { target ->
+            val entry = NativeMedia.Target(target.getString("collection"), target.getString("key"))
+            val temp = media.temporary()
+            try {
+                return Download(id, temp.outputStream(), size, {
+                    try { media.commit(entry, temp, name, mime) } finally { temp.delete() }
+                }, { temp.delete() })
+            } catch (error: Exception) {
+                temp.delete()
+                throw error
+            }
+        }
+        return openDownload(id, name, mime, size)
+    }
+
+    private fun fileName(value: String) = value.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").trim().ifBlank { "下载文件" }
+
+    private fun openDownload(id: String, name: String, mime: String, size: Long): Download {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, mime)
@@ -81,7 +110,10 @@ internal class NativeDownloads(private val resolver: ContentResolver, private va
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
         try {
-            return Download(id, uri, checkNotNull(resolver.openOutputStream(uri)), size)
+            return Download(id, checkNotNull(resolver.openOutputStream(uri)), size, {
+                val metadata = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                check(resolver.update(uri, metadata, null, null) == 1)
+            }, { remove(uri) })
         } catch (error: Exception) {
             remove(uri)
             throw error
@@ -92,8 +124,7 @@ internal class NativeDownloads(private val resolver: ContentResolver, private va
         check(download.remaining == 0L)
         download.output.close()
         // 整个文件写完后才让系统文件管理器看到它。
-        val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-        check(resolver.update(download.uri, values, null, null) == 1)
+        download.complete()
         current = null
     }
 
@@ -109,7 +140,7 @@ internal class NativeDownloads(private val resolver: ContentResolver, private va
         try { download.output.close() } catch (_: Exception) {
             // 继续清理未完成的下载记录。
         }
-        remove(download.uri)
+        download.discard()
     }
 
     fun cancelActive() {

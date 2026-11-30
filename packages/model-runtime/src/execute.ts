@@ -22,7 +22,7 @@ export type ModelRun = Pick<ScriptArgs, "prompt" | "options" | "signal" | "onDel
 };
 export type ModelResults = {
     image: string[];
-    audio: Blob;
+    audio: Blob | string;
     text: string;
     video: { id: string } | { result: VideoScriptResult };
     "video-query": { status: "pending" } | { status: "completed"; result: VideoScriptResult } | { status: "failed"; message?: string };
@@ -111,7 +111,7 @@ async function normalizeResult(action: ModelAction, result: unknown, run: ModelR
     }
     if (action === "audio") {
         try {
-            return await audioPluginBlob(result, run.options!.format as string, host.toBlob);
+            return await audioPluginBlob(result, run.options!.format as string, host.toBlob, host.storeAudioUrl);
         } catch (error) {
             run.signal?.throwIfAborted();
             throw error instanceof ModelExecutionError || isAbort(error) ? error : new ModelExecutionError("MODEL_RESULT_MISSING");

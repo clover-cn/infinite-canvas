@@ -7,6 +7,7 @@ import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { network } from "@workbench/services/network/runtime";
+import { nativeMediaInfo, nativeMediaUrl } from "@workbench/services/storage/mobile-media";
 
 type Source = { kind: "video" | "audio"; storageKey?: string; url?: string; signal?: AbortSignal };
 type CanvasSource = { projectId: string; nodeId: string; contributionId: string };
@@ -73,7 +74,9 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
         setPhase("loading");
         try {
             let src: string;
-            if (storageKey) {
+            if (storageKey && await nativeMediaInfo("media", storageKey, signal)) {
+                src = nativeMediaUrl("media", storageKey);
+            } else if (storageKey) {
                 const blob = read ? await read(storageKey, url, signal) : await readMediaBlob(storageKey, url, { signal });
                 signal.throwIfAborted();
                 src = ownedUrl = URL.createObjectURL(blob);

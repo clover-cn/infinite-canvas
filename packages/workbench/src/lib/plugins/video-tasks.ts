@@ -7,6 +7,7 @@ import { storedAssetFromUrl } from "@workbench/lib/media-source";
 import { models } from "@workbench/services/api/models/runtime";
 import { createVideoGenerationTask, pollVideoGenerationTask, resolveGeneratedVideo, storeGeneratedVideo, videoChannelFingerprint } from "@workbench/services/api/video";
 import { mediaBlobMetadata, readMediaBlob } from "@workbench/services/file-storage";
+import { isNativeWorkbench } from "@workbench/services/workbench-device";
 import { storage } from "@workbench/services/storage/runtime";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { channelWrites, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
@@ -114,17 +115,22 @@ export async function readPluginVideoTask(owner: PluginVideoOwner, handle: Plugi
         let state: WebPluginVideoReceipt["state"] = { status: "failed" };
         let bytes: Blob | undefined;
         if (query.status === "completed") {
-            const source = await resolveGeneratedVideo(query.result, signal);
-            signal.throwIfAborted();
-            if ("external" in source) {
-                state = { status: "completed", result: { url: source.external.url, mimeType: source.external.mimeType } };
+            if (isNativeWorkbench()) {
+                const file = await storeGeneratedVideo(query.result, signal);
+                state = { status: "completed", result: { storageKey: file.storageKey, url: file.url, mimeType: file.mimeType, width: file.width, height: file.height, durationMs: file.durationMs } };
             } else {
-                const asset = typeof source.input === "string" ? storedAssetFromUrl(source.input) : undefined;
-                if (asset && asset.collection !== "media") throw new PluginError("PLUGIN_OPERATION_FAILED");
-                const blob = typeof source.input === "string" ? await readMediaBlob(asset?.key, source.input, { signal }) : source.input;
-                const metadata = await mediaBlobMetadata(blob, signal);
-                state = { status: "completed", result: { storageKey: asset?.key ?? `video:${crypto.randomUUID()}`, mimeType: blob.type || "application/octet-stream", ...metadata } };
-                if (!asset) bytes = blob;
+                const source = await resolveGeneratedVideo(query.result, signal);
+                signal.throwIfAborted();
+                if ("external" in source) {
+                    state = { status: "completed", result: { url: source.external.url, mimeType: source.external.mimeType } };
+                } else {
+                    const asset = typeof source.input === "string" ? storedAssetFromUrl(source.input) : undefined;
+                    if (asset && asset.collection !== "media") throw new PluginError("PLUGIN_OPERATION_FAILED");
+                    const blob = typeof source.input === "string" ? await readMediaBlob(asset?.key, source.input, { signal }) : source.input;
+                    const metadata = await mediaBlobMetadata(blob, signal);
+                    state = { status: "completed", result: { storageKey: asset?.key ?? `video:${crypto.randomUUID()}`, mimeType: blob.type || "application/octet-stream", ...metadata } };
+                    if (!asset) bytes = blob;
+                }
             }
         } else if (query.status !== "failed") throw new PluginError("PLUGIN_OPERATION_FAILED");
         signal.throwIfAborted();

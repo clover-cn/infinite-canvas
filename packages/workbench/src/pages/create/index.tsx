@@ -1,6 +1,6 @@
 import { History, Plus } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { saveAs } from "file-saver";
+import { saveMediaDownload } from "@workbench/services/save-download";
 import mime from "mime";
 import { toast } from "sonner";
 import { useSearchParams } from "react-router-dom";
@@ -45,19 +45,24 @@ const PRESET_PROMPTS = [
     "规划一个三幕短片的故事大纲和分镜清单",
 ];
 
+import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
+
 export default function CreatePage() {
+    const canUseAgent = !useMobileWeb();
     const effectiveConfig = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const [logs, setLogs] = useState<CreateLog[]>([]);
     const [activeSessionId, setActiveSessionId] = useState<string>(() => createSessionId());
-    const [type, setType] = useState<CreateMode>("agent");
+    const [pickedType, setType] = useState<CreateMode>(canUseAgent ? "agent" : "image");
+    const type = !canUseAgent && pickedType === "agent" ? "image" : pickedType;
     const [prompt, setPrompt] = useState("");
     const [loaded, setLoaded] = useState(false);
     const [searchParams, setSearchParams] = useSearchParams();
     const sessionParam = searchParams.get("session");
     const promptParam = searchParams.get("prompt");
     const runParam = searchParams.get("run");
+    const blockedAgentLink = !canUseAgent && searchParams.get("type") === "agent";
     const appliedPrompt = useRef<string | null>(null);
     const [referenceFilesReady, setReferenceFilesReady] = useState(true);
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
@@ -82,8 +87,11 @@ export default function CreatePage() {
     }, [updateConfig]);
     const generation = useCreateGeneration({ upsert, update, remove }, pageSignal, generationConfig);
     const agent = useCreateAgent({ config: generationConfig, openConfigDialog });
-    const agentThread = agent.threads.find((thread) => thread.id === activeSessionId);
-    const sessions = useMemo(() => mergeSessions(createSessions(logs), agent.threads.map(agentSession)), [logs, agent.threads]);
+    const agentThread = canUseAgent ? agent.threads.find((thread) => thread.id === activeSessionId) : undefined;
+    const sessions = useMemo(() => {
+        const merged = mergeSessions(createSessions(logs), agent.threads.map(agentSession));
+        return canUseAgent ? merged : merged.filter((session) => !session.agent);
+    }, [logs, agent.threads, canUseAgent]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = agent.runningSession === activeSessionId;
     const contextWindow = findGroupModel(effectiveConfig, effectiveConfig.textModel)?.model?.agentSettings?.contextWindow;
@@ -155,6 +163,10 @@ export default function CreatePage() {
     }, []);
 
     useEffect(() => {
+        if (blockedAgentLink) {
+            setSearchParams({}, { replace: true });
+            return;
+        }
         if (!promptParam) { appliedPrompt.current = null; return; }
         if (appliedPrompt.current === promptParam) return;
         appliedPrompt.current = promptParam;
@@ -171,7 +183,7 @@ export default function CreatePage() {
         setSearchParams(next, { replace: true });
         // 首页提交的提示词只消费一次，避免刷新后覆盖当前输入。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [promptParam]);
+    }, [promptParam, blockedAgentLink]);
 
     useEffect(() => {
         if (sessionParam || promptParam || runParam) return;
@@ -184,13 +196,17 @@ export default function CreatePage() {
 
     useEffect(() => {
         if (!sessionParam || !loaded || !agent.ready || sessionParam === activeSessionId) return;
+        if (!canUseAgent && agent.threads.some(({ id }) => id === sessionParam)) {
+            setSearchParams({}, { replace: true });
+            return;
+        }
         touched.current = true;
         preview?.close();
         setActiveSessionId(sessionParam);
         applySessionMode(sessionParam);
         // 侧栏切换对话时只按地址中的会话加载，不重新挑选最近记录。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [sessionParam, loaded, agent.ready, activeSessionId, applySessionMode]);
+    }, [sessionParam, loaded, agent.ready, activeSessionId, applySessionMode, canUseAgent]);
 
     const runGeneration = async (kind: CreateKind, text: string, onStarted?: () => void) => {
         touched.current = true;
@@ -280,7 +296,7 @@ export default function CreatePage() {
 
     const autoRun = useRef(false);
     useEffect(() => {
-        if (!runParam || autoRun.current || !loaded || !agent.ready || !prompt || !referenceFilesReady) return;
+        if (blockedAgentLink || !runParam || autoRun.current || !loaded || !agent.ready || !prompt || !referenceFilesReady) return;
         autoRun.current = true;
         const next = new URLSearchParams(searchParams);
         next.delete("run");
@@ -288,7 +304,7 @@ export default function CreatePage() {
         generate();
         // 首页发送后直接提交，只执行一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [runParam, loaded, agent.ready, prompt, referenceFilesReady]);
+    }, [runParam, loaded, agent.ready, prompt, referenceFilesReady, blockedAgentLink]);
 
     const saveImage = async (log: ImageLog, image: StoredOutputImage) => {
         try {
@@ -321,9 +337,9 @@ export default function CreatePage() {
     const downloadImage = async (image: StoredOutputImage) => {
         const signal = pageAbort();
         try {
-            const blob = await readImageBlob(image.storageKey, image.dataUrl, { signal });
-            signal.throwIfAborted();
-            saveAs(blob, `image-${image.id.slice(0, 8)}.png`);
+            const extension = mime.getExtension(image.mimeType) || "png";
+            await saveMediaDownload("images", image.storageKey, () => readImageBlob(image.storageKey, image.dataUrl, { signal }),
+                `image-${image.id.slice(0, 8)}.${extension}`, signal);
         } catch {
             if (!signal.aborted) toast.error("图片暂时无法下载，请重试。", workbenchMessageOptions.error);
         }
@@ -332,10 +348,9 @@ export default function CreatePage() {
     const downloadAudio = async (audio: StoredOutputAudio) => {
         const signal = pageAbort();
         try {
-            const blob = await readMediaBlob(audio.storageKey, audio.url, { signal });
-            signal.throwIfAborted();
-            const extension = mime.getExtension(blob.type || audio.mimeType) || "mp3";
-            saveAs(blob, `audio-${audio.id.slice(0, 8)}.${extension}`);
+            const extension = mime.getExtension(audio.mimeType) || "mp3";
+            await saveMediaDownload("media", audio.storageKey, () => readMediaBlob(audio.storageKey, audio.url, { signal }),
+                `audio-${audio.id.slice(0, 8)}.${extension}`, signal);
         } catch {
             if (!signal.aborted) toast.error("音频暂时无法下载，请重试。", workbenchMessageOptions.error);
         }
@@ -344,10 +359,9 @@ export default function CreatePage() {
     const downloadVideo = async (video: StoredOutputVideo) => {
         const signal = pageAbort();
         try {
-            const blob = await readMediaBlob(video.storageKey, video.url, { signal });
-            signal.throwIfAborted();
-            const extension = mime.getExtension(blob.type || video.mimeType);
-            saveAs(blob, extension ? `video-${video.id.slice(0, 8)}.${extension}` : "video");
+            const extension = mime.getExtension(video.mimeType) || "mp4";
+            await saveMediaDownload("media", video.storageKey, () => readMediaBlob(video.storageKey, video.url, { signal }),
+                `video-${video.id.slice(0, 8)}.${extension}`, signal);
         } catch {
             if (!signal.aborted) toast.error("视频暂时无法下载，请重试。", workbenchMessageOptions.error);
         }

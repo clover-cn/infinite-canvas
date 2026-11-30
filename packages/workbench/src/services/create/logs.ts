@@ -79,7 +79,7 @@ export type AudioLog = {
 
 export type CreateLog = ImageLog | VideoLog | AudioLog;
 
-export type CreateSession = { id: string; title: string; count: number; updatedAt: number };
+export type CreateSession = { id: string; title: string; count: number; updatedAt: number; agent?: true };
 
 export function createSessionId() {
     return nanoid();
@@ -107,7 +107,7 @@ export function mergeSessions(records: CreateSession[], agents: CreateSession[])
     for (const session of agents) {
         const current = merged.get(session.id);
         merged.set(session.id, current
-            ? { ...current, title: session.title || current.title, count: current.count + session.count, updatedAt: Math.max(current.updatedAt, session.updatedAt) }
+            ? { ...current, agent: session.agent, title: session.title || current.title, count: current.count + session.count, updatedAt: Math.max(current.updatedAt, session.updatedAt) }
             : session);
     }
     return [...merged.values()].sort((left, right) => right.updatedAt - left.updatedAt);

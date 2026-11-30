@@ -58,7 +58,7 @@ if (images.length) {
     }
     const field = images.length > 1 ? "image[]" : "image";
     for (const image of images) {
-        form.append(field, await utils.toBlob(image), "ref.png");
+        await utils.appendFile(form, field, image, "ref.png");
     }
     data = await utils.request({
         method: "post",
@@ -225,7 +225,7 @@ if (options.size) {
     form.set("size", options.size);
 }
 if (images.length) {
-    form.append("input_reference", await utils.toBlob(images[0]), "reference.png");
+    await utils.appendFile(form, "input_reference", images[0], "reference.png");
 }
 const created = unwrap(await utils.http.post("/videos", form));
 return { id: created.id };`),
@@ -296,16 +296,15 @@ if (ratio && ratio !== "auto") {
     form.set("ratio", ratio);
 }
 for (let i = 0; i < images.length; i++) {
-    const blob = await utils.toBlob(images[i]);
     const field = mode === "frames" ? (i === 0 ? "first_frame" : "last_frame") : "image[]";
-    form.append(field, blob, "ref.png");
-    form.append("images", blob, "ref.png");
+    await utils.appendFile(form, field, images[i], "ref.png");
+    await utils.appendFile(form, "images", images[i], "ref.png");
 }
 for (const url of videos) {
-    form.append("video[]", await utils.toBlob(url), "ref.mp4");
+    await utils.appendFile(form, "video[]", url, "ref.mp4");
 }
 for (const url of audios) {
-    form.append("audio[]", await utils.toBlob(url), "ref.mp3");
+    await utils.appendFile(form, "audio[]", url, "ref.mp3");
 }
 const created = unwrap(await utils.http.post("/videos", form));
 return { id: created.id };`),

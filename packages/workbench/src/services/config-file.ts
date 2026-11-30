@@ -1,7 +1,7 @@
 import type { ObjectStorageConfig } from "@infinite-canvas/shared/object-storage";
 import { defaultWorkspaceConfig, workspaceConfigSchema, type WorkspaceConfig } from "@infinite-canvas/shared/workspace-config";
 import { workspaceConfig } from "./workspace-config/runtime";
-import saveAs from "file-saver";
+import { saveDownload } from "./save-download";
 
 import { callScriptsSaved, updateCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
 import type { CallScript } from "@infinite-canvas/shared/models";
@@ -31,7 +31,8 @@ export async function exportAppConfig() {
     const { sources, schedule } = usePromptSourceStore.getState();
     const { scripts, removedBuiltinIds } = useCallScriptStore.getState();
     const data: AppConfigFile = { app: "infinite-canvas", version: 7, exportedAt: new Date().toISOString(), config, callScripts: { scripts, removedBuiltinIds }, syncConnections, objectStorage, promptSources: { sources, schedule } };
-    saveAs(new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" }), "infinite-canvas-config.json");
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+    await saveDownload(blob, "infinite-canvas-config.json", new AbortController().signal);
 }
 
 export async function importAppConfig(file: File) {

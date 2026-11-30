@@ -1,11 +1,18 @@
 import { common } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { webview, WebNetErrorList } from '@kit.ArkWeb';
 import { NativeHttp } from '../NativeHttp';
 import { NativeDownloads } from '../NativeDownloads';
+import { isMediaMetadataRequest, NativeMedia } from '../NativeMedia';
 
 const PREVIEW_ORIGIN = 'https://canvas-preview.invalid/';
 const NATIVE_HTTP_PATH = PREVIEW_ORIGIN + '_native/http/';
+const NATIVE_MEDIA_PATH = PREVIEW_ORIGIN + '_native/media/';
 const PLUGIN_WORKER_FILE = 'plugin-files-sw.js';
+
+interface WorkbenchDevice {
+  formFactor: string;
+}
 
 const contentTypes = new Map<string, string>()
   .set('html', 'text/html')
@@ -27,14 +34,16 @@ struct Workbench {
   private controller: webview.WebviewController = new webview.WebviewController();
   private nativeHttp: NativeHttp = new NativeHttp();
   private downloads: NativeDownloads | undefined = undefined;
+  private media: NativeMedia | undefined = undefined;
   private pluginWorkerHandler: webview.WebSchemeHandler | undefined = undefined;
 
   private attachDownloads(): void {
     const ui = this.getUIContext();
     const context = ui.getHostContext() as common.UIAbilityContext | undefined;
-    if (!context || this.downloads) return;
+    const media = this.media;
+    if (!context || !media || this.downloads) return;
     try {
-      const downloads = new NativeDownloads(context, (message: string) => {
+      const downloads = new NativeDownloads(context, media, (message: string) => {
         try { ui.getPromptAction().showToast({ message }); } catch {
           // 页面关闭后无需再显示提示。
         }
@@ -47,11 +56,23 @@ struct Workbench {
   }
 
   private attachPluginWorker(): void {
-    const manager = this.getUIContext().getHostContext()?.resourceManager;
-    if (!manager || this.pluginWorkerHandler) return;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (!context || this.pluginWorkerHandler) return;
+    const manager = context.resourceManager;
+    const media = this.media ?? new NativeMedia(context);
+    this.media = media;
+    this.nativeHttp.attachMedia(media);
     try {
       const scheme = new webview.WebSchemeHandler();
       scheme.onRequestStart((request: webview.WebSchemeHandlerRequest, handler: webview.WebResourceHandler): boolean => {
+        const url = request.getRequestUrl();
+        if (url.startsWith(NATIVE_MEDIA_PATH) && !request.isMainFrame() &&
+          (!request.getFrameUrl() || request.getFrameUrl().startsWith(PREVIEW_ORIGIN))) {
+          const path = url.slice(NATIVE_MEDIA_PATH.length).split(/[?#]/)[0];
+          if (isMediaMetadataRequest(path, request.getRequestMethod())) return false;
+          void media.handle(request, handler, path);
+          return true;
+        }
         if (request.getRequestUrl() !== PREVIEW_ORIGIN + PLUGIN_WORKER_FILE || request.getRequestMethod() !== 'GET') return false;
         let bytes: Uint8Array | undefined;
         try {
@@ -75,10 +96,11 @@ struct Workbench {
         }
         return true;
       });
+      scheme.onRequestStop((request: webview.WebSchemeHandlerRequest) => media.stop(request));
       // 页面和 Service Worker 的请求可能走不同的拦截入口，两处都提供同一个包内脚本。
-      webview.WebviewController.setServiceWorkerWebSchemeHandler('https', scheme);
-      this.pluginWorkerHandler = scheme;
       this.controller.setWebSchemeHandler('https', scheme);
+      this.pluginWorkerHandler = scheme;
+      webview.WebviewController.setServiceWorkerWebSchemeHandler('https', scheme);
     } catch (error) {
       console.error('注册包内插件加载脚本入口失败', error);
     }
@@ -87,6 +109,14 @@ struct Workbench {
   private loadAsset(requestUrl: string): WebResourceResponse {
     const response = new WebResourceResponse();
     response.setResponseEncoding('utf-8');
+    if (requestUrl === PREVIEW_ORIGIN + '_native/device') {
+      const device: WorkbenchDevice = { formFactor: deviceInfo.deviceType === 'tablet' ? 'tablet' : 'phone' };
+      response.setResponseMimeType('application/json');
+      response.setResponseData(JSON.stringify(device));
+      response.setResponseCode(200);
+      response.setReasonMessage('OK');
+      return response;
+    }
     try {
       const path = requestUrl.startsWith(PREVIEW_ORIGIN) ?
         decodeURIComponent(requestUrl.slice(PREVIEW_ORIGIN.length).split(/[?#]/)[0]) : '';
@@ -166,6 +196,14 @@ struct Workbench {
           const url = event.request.getRequestUrl();
           if (url.startsWith('blob:') || url.startsWith('data:')) return null;
           if (url.startsWith(NATIVE_HTTP_PATH)) return this.nativeHttp.load(event.request, url.slice(NATIVE_HTTP_PATH.length));
+          if (url.startsWith(NATIVE_MEDIA_PATH)) {
+            const path = url.slice(NATIVE_MEDIA_PATH.length).split(/[?#]/)[0];
+            // 元数据走普通资源响应，文件读写继续交给支持请求体与分段响应的 SchemeHandler。
+            if (isMediaMetadataRequest(path, event.request.getRequestMethod())) {
+              return this.media?.loadMetadata(event.request, path) ?? this.loadAsset(url);
+            }
+            return null;
+          }
           return this.loadAsset(url);
         })
         .width('100%')

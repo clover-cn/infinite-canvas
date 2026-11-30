@@ -3,7 +3,7 @@ import { modelCapabilityLabels } from "@workbench/constant/labels";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Check, CircleX, CodeXml, Download, Pencil, Plus, RotateCcw, Search, Trash2, Upload, X } from "lucide-react";
-import { saveAs } from "file-saver";
+import { saveDownload } from "@workbench/services/save-download";
 import { nanoid } from "nanoid";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -66,7 +66,7 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
         setTransferring(true);
         try {
             const { createCallScriptArchive } = await import("@workbench/lib/call-script-archive");
-            saveAs(await createCallScriptArchive(scripts), "call-scripts.zip");
+            await saveDownload(await createCallScriptArchive(scripts), "call-scripts.zip", new AbortController().signal);
         } catch {
             if (activeView.current) toast.error("脚本包导出失败，请检查 Logo 是否可读取后重试", workbenchMessageOptions.error);
         } finally {

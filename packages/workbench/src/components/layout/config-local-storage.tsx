@@ -70,7 +70,11 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
 
     return (
         <div className="storage-overview settings-network generation-workspace-controls space-y-4" aria-busy={loading}>
-            {error && <div role="alert" className="storage-usage-error flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><CircleAlert aria-hidden className="size-4 shrink-0" />{error}</div>}
+            {error && <div role="alert" className="storage-usage-error flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+                <CircleAlert aria-hidden className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1">{error}</span>
+                {!usage && <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}><RefreshCw aria-hidden className="size-3.5" />刷新统计</Button>}
+            </div>}
             {!usage && loading ? (
                 <div role="status" className="flex min-h-64 flex-col items-center justify-center gap-2 text-sm"><LoaderCircle aria-hidden className="size-5 animate-spin" />正在统计存储用量</div>
             ) : usage ? (

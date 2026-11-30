@@ -1,62 +1,26 @@
-import { saveAs } from "file-saver";
-import { network } from "./network/runtime";
+import saveAs from "file-saver";
+import { exportAndroidFile, transferAndroidBlob } from "./network/android-files";
+import { nativeMediaInfo, type MediaCollection } from "./storage/mobile-media";
 
-type DownloadBridge = {
-    postMessage(data: string | ArrayBuffer): void;
-    onmessage: ((event: MessageEvent<string>) => void) | null;
-};
-
-const chunkSize = 256 * 1024;
-let saving: Promise<unknown> = Promise.resolve();
-
-/** Android 预览将 WebView 素材逐块保存到下载目录。其他入口沿用浏览器下载。 */
+/** 原生尚未持有的 Blob 沿用对应平台的下载方式。 */
 export async function saveDownload(blob: Blob, name: string, signal: AbortSignal): Promise<boolean> {
     signal.throwIfAborted();
-    const bridge = network.kind === "mobile" ? (window as Window & { CanvasNativeDownload?: DownloadBridge }).CanvasNativeDownload : undefined;
-    if (!bridge) {
-        saveAs(blob, name);
-        return false;
-    }
+    if (await transferAndroidBlob(blob, name, signal)) return true;
+    saveAs(blob, name);
+    return false;
+}
 
-    const task = saving.then(async () => {
-        signal.throwIfAborted();
-        const id = crypto.randomUUID();
-        const control = (action: "start" | "finish" | "cancel") => JSON.stringify({ id, action, name, type: blob.type, size: blob.size });
-        const send = (message: string | ArrayBuffer) => new Promise<void>((resolve, reject) => {
-            signal.throwIfAborted();
-            const clear = () => {
-                bridge.onmessage = null;
-                signal.removeEventListener("abort", abort);
-            };
-            const abort = () => { clear(); reject(signal.reason); };
-            bridge.onmessage = ({ data }) => {
-                const [downloadId, result] = data.split(":");
-                if (downloadId !== id) return;
-                clear();
-                if (result === "ok") resolve();
-                else reject(new Error(result === "unsupported" ? "当前 Android WebView 不支持保存文件，请更新后重试。" : "保存文件失败，请重试。"));
-            };
-            signal.addEventListener("abort", abort, { once: true });
-            try { bridge.postMessage(message); }
-            catch (error) { clear(); reject(error); }
-        });
-
-        try {
-            await send(control("start"));
-            // 等原生层写完当前块再读下一块，避免把整个文件装进一条桥接消息。
-            for (let offset = 0; offset < blob.size; offset += chunkSize) {
-                signal.throwIfAborted();
-                await send(await blob.slice(offset, offset + chunkSize).arrayBuffer());
-            }
-            await send(control("finish"));
-            return true;
-        } catch (error) {
-            try { bridge.postMessage(control("cancel")); } catch {
-                // 页面退出时，原生容器也会回收未完成的下载。
-            }
-            throw error;
+/** 已落盘的媒体由系统直接从应用私有目录导出。 */
+export async function saveMediaDownload(collection: MediaCollection, key: string | undefined, read: () => Promise<Blob>, name: string, signal: AbortSignal): Promise<boolean> {
+    signal.throwIfAborted();
+    if (key && await nativeMediaInfo(collection, key, signal)) {
+        const target = { collection, key };
+        const harmony = (window as Window & { CanvasNativeFileExport?: { saveFile(payload: string): boolean } }).CanvasNativeFileExport;
+        if (harmony) {
+            if (!harmony.saveFile(JSON.stringify({ ...target, name }))) throw new Error("保存文件失败，请重试。");
+            return false;
         }
-    });
-    saving = task.catch(() => {});
-    return task;
+        if (await exportAndroidFile(target, name, signal)) return true;
+    }
+    return saveDownload(await read(), name, signal);
 }

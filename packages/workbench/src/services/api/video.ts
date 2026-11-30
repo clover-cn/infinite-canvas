@@ -7,6 +7,7 @@ import { readMediaBlob, uploadMediaFile, type UploadedFile } from "@workbench/se
 import { boolConfig, channelWrites, encodeGroupModel, findGroupModel, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { models } from "./models/runtime";
+import { network } from "@workbench/services/network/runtime";
 import type { ModelRequestOptions, VideoGenerationResult, VideoGenerationTask, VideoGenerationTaskState } from "./models/types";
 import type { ReferenceImage } from "@workbench/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@workbench/types/media";
@@ -91,6 +92,7 @@ export async function resolveGeneratedVideo(result: VideoGenerationResult, signa
     if (result.blob) return { input: result.blob };
     if (result.url) {
         if (!/^https?:\/\//i.test(result.url) || !URL.canParse(result.url)) return { input: result.url };
+        if (network.kind === "mobile" && result.url.startsWith("https://")) return { input: result.url };
         try {
             return { input: await readMediaBlob(undefined, result.url, { signal }) };
         } catch (error) {

@@ -2,7 +2,7 @@ import { assetKindLabels } from "@workbench/constant/labels";
 import { Check, Copy, Download, Folder, FolderPlus, ListChecks, LoaderCircle, MoreHorizontal, MoveRight, PencilLine, Search, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 import { toast } from "sonner";
-import { saveAs } from "file-saver";
+import { saveMediaDownload } from "@workbench/services/save-download";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { Button as AssetButton } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -213,10 +213,9 @@ export default function AssetsPage() {
         const signal = AbortSignal.any([pageSignal, controller.signal]);
         const unsubscribe = useAssetStore.subscribe((state) => { if (!state.assets.includes(asset)) controller.abort(); });
         try {
-            const blob = asset.kind === "image" ? await readImageBlob(asset.data.storageKey, asset.data.dataUrl, { signal }) : await readMediaBlob(asset.data.storageKey, asset.data.url, { signal });
-            signal.throwIfAborted();
+            const read = () => asset.kind === "image" ? readImageBlob(asset.data.storageKey, asset.data.dataUrl, { signal }) : readMediaBlob(asset.data.storageKey, asset.data.url, { signal });
             const ext = asset.data.mimeType?.split("/")[1]?.split("+")[0] || (asset.kind === "video" ? "mp4" : asset.kind === "audio" ? "mp3" : "png");
-            saveAs(blob, `${asset.title || "asset"}.${ext}`);
+            await saveMediaDownload(asset.kind === "image" ? "images" : "media", asset.data.storageKey, read, `${asset.title || "asset"}.${ext}`, signal);
         } catch (error) {
             if (signal.aborted) return;
             console.error("[assets] download", error);

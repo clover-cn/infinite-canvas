@@ -1,4 +1,4 @@
-import { saveAs } from "file-saver";
+import { saveDownload } from "@workbench/services/save-download";
 import { serializeStorageData } from "@infinite-canvas/shared/storage-data";
 import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { ReadonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
@@ -14,7 +14,7 @@ export async function exportCanvasProjects(projects: readonly ReadonlySnapshot<C
     signal.throwIfAborted();
     const zip = await exportProjectArchive(projects, signal);
     signal.throwIfAborted();
-    saveAs(zip, `${safeFileName(fileName)}.zip`);
+    await saveDownload(zip, `${safeFileName(fileName)}.zip`, signal);
 }
 
 export async function exportCanvasNodes(targets: readonly { node: ReadonlyCanvasNode; resource: ReturnType<typeof readNodeResource> }[], signal: AbortSignal) {
@@ -46,7 +46,7 @@ export async function exportCanvasNodes(targets: readonly { node: ReadonlyCanvas
     });
     const zip = await createZip(files);
     signal.throwIfAborted();
-    saveAs(zip, `画布元素-${targets.length}个.zip`);
+    await saveDownload(zip, `画布元素-${targets.length}个.zip`, signal);
 }
 
 function safeFileName(value: string) {

@@ -1,5 +1,5 @@
 import { network } from "@workbench/services/network/runtime";
-import { executeModel } from "@infinite-canvas/model-runtime/execute";
+import { executeModel, type ModelAction, type ModelResults, type ModelRun } from "@infinite-canvas/model-runtime/execute";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { useCallScriptStore } from "@workbench/stores/use-call-script-store";
 import { createBrowserScriptHost } from "../model-plugin";
@@ -8,18 +8,19 @@ import { observeModels } from "./observe";
 import { ModelExecutionError, modelErrorMessages, type ModelMediaInput } from "@infinite-canvas/shared/model-http";
 import { imageToDataUrl } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
+import { createMobileModelMedia } from "../mobile-model-media";
 
 type ModelReference = { kind: "image"; media: ModelMediaInput } | { kind: "media"; media: ModelMediaInput; temporaryUrls: Map<string, Blob> };
 
-async function readReferences(references: ModelReference[], signal?: AbortSignal) {
+type MobileMedia = ReturnType<typeof createMobileModelMedia>;
+
+async function readReferences(references: ModelReference[], signal?: AbortSignal, mobile?: MobileMedia) {
     signal?.throwIfAborted();
+    if (mobile) return references.map(({ media, kind }) => mobile.useReference(media, kind === "image" ? "images" : "media"));
     const results = await Promise.allSettled(references.map(async (reference) => {
         signal?.throwIfAborted();
         const { media } = reference;
         let url = media.url;
-        if (network.kind === "mobile" && (media.storageKey || (url && !url.startsWith("https://")))) {
-            throw new ModelExecutionError("MODEL_MOBILE_REFERENCE_UNAVAILABLE");
-        }
         if (media.storageKey) {
             if (reference.kind === "image") url = await imageToDataUrl(media, { signal });
             else {
@@ -43,6 +44,19 @@ async function readReferences(references: ModelReference[], signal?: AbortSignal
     return results.map((result) => (result as PromiseFulfilledResult<string>).value);
 }
 
+async function runBrowserModel<A extends ModelAction>(
+    run: ModelRun & { action: A },
+    inputs?: (signal: AbortSignal | undefined, media: MobileMedia | undefined) => ReturnType<NonNullable<ModelRun["inputs"]>>,
+): Promise<ModelResults[A]> {
+    const binary = run.action === "audio" ? "audio" : run.action === "video" || run.action === "video-query" ? "video" : undefined;
+    const media = network.kind === "mobile" ? createMobileModelMedia(run.signal, binary) : undefined;
+    try {
+        return await executeModel({ ...run, inputs: inputs ? (signal) => inputs(signal, media) : undefined }, createBrowserScriptHost(run.signal, media));
+    } finally {
+        await media?.dispose();
+    }
+}
+
 function browserRun(call: ModelCall, options?: ModelRequestOptions) {
     return { call, config: call, scripts: useCallScriptStore.getState(), signal: options?.signal, onUpstream: options?.onUpstream };
 }
@@ -58,32 +72,32 @@ export function createBrowserModels(): ModelAdapter {
             }
         },
         async generateImages({ call, images, ...request }, options) {
-            return executeModel({ ...browserRun(call, options), ...request, action: "image", inputs: async (signal) => ({
-                images: await readReferences(images.map((media) => ({ media, kind: "image" as const })), signal),
-            }) }, createBrowserScriptHost(options?.signal));
+            return runBrowserModel({ ...browserRun(call, options), ...request, action: "image" }, async (signal, native) => ({
+                images: await readReferences(images.map((media) => ({ media, kind: "image" as const })), signal, native),
+            }));
         },
         async generateText({ call, messages }, { signal, onEvent }) {
-            return executeModel({ ...browserRun(call, { signal }), action: "text", onDelta: (text) => onEvent({ type: "text", text }), inputs: async (signal) => {
-                const images = await readReferences(messages.flatMap((message) => typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image_url" ? [{ media: part.image_url, kind: "image" as const }] : [])), signal);
+            return runBrowserModel({ ...browserRun(call, { signal }), action: "text", onDelta: (text) => onEvent({ type: "text", text }) }, async (signal, native) => {
+                const images = await readReferences(messages.flatMap((message) => typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image_url" ? [{ media: part.image_url, kind: "image" as const }] : [])), signal, native);
                 let index = 0;
                 return { messages: messages.map((message) => typeof message.content === "string" ? message : { ...message, content: message.content.map((part) => part.type === "image_url" ? { ...part, image_url: { url: images[index++] } } : part) }) };
-            } }, createBrowserScriptHost(signal));
+            });
         },
         async generateAudio({ call, ...request }, options) {
-            return executeModel({ ...browserRun(call, options), ...request, action: "audio" }, createBrowserScriptHost(options?.signal));
+            return runBrowserModel({ ...browserRun(call, options), ...request, action: "audio" });
         },
         async createVideoTask({ call, images, videos, audios, ...request }, options) {
             const temporaryUrls = new Map<string, Blob>();
             try {
-                const submission = await executeModel({ ...browserRun(call, options), ...request, action: "video", inputs: async (signal) => {
+                const submission = await runBrowserModel({ ...browserRun(call, options), ...request, action: "video" }, async (signal, native) => {
                     const sources = await readReferences([
                         ...images.map((media) => ({ media, kind: "image" as const })),
                         ...(videos?.map((media) => ({ media, kind: "media" as const, temporaryUrls })) ?? []),
                         ...(audios?.map((media) => ({ media, kind: "media" as const, temporaryUrls })) ?? []),
-                    ], signal);
+                    ], signal, native);
                     const audioIndex = images.length + (videos?.length ?? 0);
                     return { images: sources.slice(0, images.length), videos: videos && sources.slice(images.length, audioIndex), audios: audios && sources.slice(audioIndex) };
-                } }, createBrowserScriptHost(options?.signal));
+                });
                 if ("id" in submission) return submission;
                 const inputBlob = submission.result.url && temporaryUrls.get(submission.result.url);
                 return inputBlob ? { result: { blob: inputBlob } } : submission;
@@ -92,7 +106,7 @@ export function createBrowserModels(): ModelAdapter {
             }
         },
         async queryVideoTask({ call, taskId }, options) {
-            const state = await executeModel({ ...browserRun(call, options), action: "video-query", taskId }, createBrowserScriptHost(options?.signal));
+            const state = await runBrowserModel({ ...browserRun(call, options), action: "video-query", taskId });
             return state.status === "failed" ? { status: "failed", error: state.message ?? modelErrorMessages.MODEL_TASK_FAILED } : state;
         },
     });

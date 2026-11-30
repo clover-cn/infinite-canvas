@@ -23,6 +23,7 @@ import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
+import { canOpenWorkbenchPath } from "@workbench/services/workbench-device";
 
 const brand = <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
     <span className="size-5 shrink-0"><img src={`${import.meta.env.BASE_URL}favicon.ico`} alt="" width={20} height={20} className="size-full object-contain" /></span>无限画布
@@ -73,7 +74,9 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         const active = extension?.params.pageId === entry.id;
         catalog.push({ id: entry.id, title: item.title, to, active, icon: item.icon ?? <Puzzle className="size-4" /> });
     }
-    const entries = (binding ? resolveNavigation(catalog, binding) : catalog).map(({ icon, ...item }) => ({ ...item, label: <>{icon}<span>{item.title}</span></> }));
+    const entries = (binding ? resolveNavigation(catalog, binding) : catalog)
+        .filter(({ to }) => canOpenWorkbenchPath(to))
+        .map(({ icon, ...item }) => ({ ...item, label: <>{icon}<span>{item.title}</span></> }));
     const items = entries.filter((item) => !item.hidden);
     const actions = <UserStatusActions />;
     const navigation = <AppTopNav items={items} brand={brand} actions={actions} />;

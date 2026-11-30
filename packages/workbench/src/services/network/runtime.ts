@@ -1,3 +1,7 @@
+export type NativeMediaKey = { collection: "images" | "media"; key: string };
+export type NativeBodyPart = { text: string } | { file: NativeMediaKey; base64?: boolean };
+export type NativeTransfer = { parts?: NativeBodyPart[]; destination?: NativeMediaKey };
+
 export type NetworkAdapter = {
     /**
      * 决定当前入口是否展示浏览器专用代理设置。
@@ -7,7 +11,7 @@ export type NetworkAdapter = {
      * 将外部地址映射到当前入口的请求路径，本地素材地址保持不变。
      */
     url: (url: string, mode?: "sync") => string;
-    request?: (url: string, init?: RequestInit, purpose?: "model" | "download") => Promise<Response>;
+    request?: (url: string, init?: RequestInit, purpose?: "model" | "download" | "media" | "object-upload", transfer?: NativeTransfer) => Promise<Response>;
 };
 
 export let network: NetworkAdapter;

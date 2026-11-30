@@ -1,6 +1,8 @@
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { url } from '@kit.ArkTS';
+import { url, util } from '@kit.ArkTS';
 import { rcp } from '@kit.RemoteCommunicationKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { MediaTarget, NativeMedia, validMediaTarget } from './NativeMedia';
 
 const modelHeaders: string[] = [
   'accept', 'content-type', 'authorization', 'api-key', 'x-api-key', 'x-goog-api-key',
@@ -14,6 +16,14 @@ interface RequestDescriptor {
   method: string;
   headers: string[][];
   body: string | null;
+  parts?: BodyPart[];
+  destination?: MediaTarget;
+}
+
+interface BodyPart {
+  text?: string;
+  file?: MediaTarget;
+  base64?: boolean;
 }
 
 function respond(response: WebResourceResponse, status: number, body: string | ArrayBuffer,
@@ -45,12 +55,14 @@ class RequestTicket {
   private failed: boolean = false;
   private cancelled: boolean = false;
   private request: RequestDescriptor;
+  private media: NativeMedia;
   private remove: () => void;
 
   private started: boolean = false;
 
-  constructor(request: RequestDescriptor, remove: () => void) {
+  constructor(request: RequestDescriptor, media: NativeMedia, remove: () => void) {
     this.request = request;
+    this.media = media;
     this.remove = remove;
   }
 
@@ -133,16 +145,75 @@ class RequestTicket {
     }
   }
 
-  private async run(): Promise<void> {
+  private async writeBody(parts: BodyPart[], path: string): Promise<void> {
+    const output = await fileIo.open(path, fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+    const encoder = new util.Base64Helper();
+    // 每块长度可被 3 整除，仅最后一块写 Base64 填充。
+    const blockSize = 3 * Math.floor(256 * 1024 / 3);
     try {
+      for (const part of parts) {
+        if (this.cancelled) throw new Error('请求已取消');
+        if (part.text !== undefined) {
+          if (part.text.length > 0) await fileIo.write(output.fd, part.text);
+          continue;
+        }
+        const entry = part.file ? await this.media.find(part.file) : undefined;
+        if (!entry) throw new Error('参考素材不存在');
+        const source = await fileIo.open(entry.path, fileIo.OpenMode.READ_ONLY);
+        try {
+          let remaining = entry.info.bytes;
+          while (remaining > 0) {
+            if (this.cancelled) throw new Error('请求已取消');
+            const buffer = new ArrayBuffer(Math.min(blockSize, remaining));
+            let filled = 0;
+            while (filled < buffer.byteLength) {
+              const chunk = new ArrayBuffer(buffer.byteLength - filled);
+              const count = await fileIo.read(source.fd, chunk);
+              if (count <= 0) throw new Error('参考素材读取未完成');
+              new Uint8Array(buffer).set(new Uint8Array(chunk, 0, count), filled);
+              filled += count;
+            }
+            if (part.base64) await fileIo.write(output.fd, encoder.encodeToStringSync(new Uint8Array(buffer)));
+            else if (await fileIo.write(output.fd, buffer) !== buffer.byteLength) throw new Error('请求写入未完成');
+            remaining -= filled;
+          }
+        } finally {
+          await fileIo.close(source);
+        }
+      }
+    } finally {
+      await fileIo.close(output);
+    }
+  }
+
+  private async run(): Promise<void> {
+    let upload: string | undefined = undefined;
+    let download: string | undefined = undefined;
+    try {
+      if (this.request.parts || this.request.destination) await this.media.ready();
       const headers: rcp.RequestHeaders = { 'accept': '*/*' };
       for (const field of this.request.headers) {
-        if (modelHeaders.includes(field[0])) headers[field[0]] = field[1];
+        if (this.request.purpose === 'object-upload' ? field[0] === 'content-type' : modelHeaders.includes(field[0])) headers[field[0]] = field[1];
       }
-      const method: rcp.HttpMethod = this.request.method === 'POST' ? 'POST' : 'GET';
+      const method: rcp.HttpMethod = this.request.method === 'POST' ? 'POST' : this.request.method === 'PUT' ? 'PUT' : 'GET';
+      let content: rcp.RequestContent | undefined = this.request.body ?? undefined;
+      const parts = this.request.parts;
+      if (parts) {
+        const single = parts.length === 1 ? parts[0] : undefined;
+        if (single?.file && !single.base64) {
+          const entry = await this.media.find(single.file);
+          if (!entry) throw new Error('参考素材不存在');
+          content = new rcp.UploadFromFile(entry.path);
+        } else {
+          upload = this.media.temporary();
+          await this.writeBody(parts, upload);
+          content = new rcp.UploadFromFile(upload);
+        }
+      }
+      if (this.cancelled) return;
       const configuration: rcp.Configuration = { transfer: { autoRedirect: false } };
       // RCP 从 API 20 起提供独立的响应状态回调，低版本使用完整响应。
-      if (deviceInfo.sdkApiVersion >= 20) {
+      if (!this.request.destination && this.request.purpose !== 'object-upload' && deviceInfo.sdkApiVersion >= 20) {
         configuration.tracing = {
           httpEventsHandler: {
             onStatusCodeReceive: (status: number) => {
@@ -160,9 +231,26 @@ class RequestTicket {
       const session = rcp.createSession({ requestConfiguration: configuration });
       this.session = session;
       try {
-        const result = await session.fetch(new rcp.Request(this.request.url, method, headers, this.request.body ?? undefined));
+        const request = new rcp.Request(this.request.url, method, headers, content);
+        const destination = this.request.destination;
+        if (destination) {
+          download = this.media.temporary();
+          const output: rcp.DownloadToFile = { kind: 'file', file: download };
+          request.destination = output;
+        }
+        const result = await session.fetch(request);
         if (this.head) {
-          respond(this.head, result.statusCode, result.body ?? '', result.headers['content-type']);
+          const mime = result.headers['content-type']?.split(';')[0] ?? 'application/octet-stream';
+          const isMedia = /^(image|audio|video)\//.test(mime) || mime === 'application/octet-stream';
+          if (destination && download && isMedia && result.statusCode >= 200 && result.statusCode < 300 &&
+            result.statusCode !== 204 && result.statusCode !== 205 && !this.cancelled) {
+            const info = await this.media.commit(destination, download, destination.key, result.headers['content-type'] ?? '');
+            if (this.head) respond(this.head, 200, JSON.stringify(info), 'application/json', 'x-canvas-native-stored');
+          } else {
+            const detail = result.body ?? (destination && download && /^(text\/|application\/json)/.test(mime)
+              ? await fileIo.readText(download).catch(() => '') : '');
+            if (this.head) respond(this.head, result.statusCode, detail, result.headers['content-type']);
+          }
           this.head = undefined;
           this.remove();
         }
@@ -173,24 +261,43 @@ class RequestTicket {
       }
     } catch {
       this.end(true);
+    } finally {
+      if (upload) await this.media.discard(upload);
+      if (download) await this.media.discard(download);
     }
   }
 }
 
 export class NativeHttp {
   private tickets: Map<string, RequestTicket> = new Map<string, RequestTicket>();
+  private media: NativeMedia | undefined = undefined;
+
+  attachMedia(media: NativeMedia): void {
+    this.media = media;
+  }
 
   stage(payload: string): boolean {
     try {
       const request = JSON.parse(payload) as RequestDescriptor;
+      const media = this.media;
+      if (!media) return false;
       const endpoint = url.URL.parseURL(request.url);
       if (!/^[0-9a-f-]{36}$/.test(request.id) || this.tickets.has(request.id) || endpoint.protocol !== 'https:' ||
         !endpoint.hostname || endpoint.username || endpoint.password || endpoint.hash ||
         !Array.isArray(request.headers) || (request.body !== null && (request.method !== 'POST' || typeof request.body !== 'string'))) return false;
-      const supported = request.purpose === 'model' && (request.method === 'GET' || request.method === 'POST') ||
-        request.purpose === 'download' && request.method === 'GET' && request.headers.length === 0;
+      const parts = request.parts;
+      if (parts && (request.body !== null || !Array.isArray(parts) ||
+        parts.some((part: BodyPart) => part.file ? !validMediaTarget(part.file) || part.text !== undefined : typeof part.text !== 'string'))) return false;
+      const destination = request.destination;
+      if (destination && !validMediaTarget(destination)) return false;
+      const supported = request.purpose === 'model' && (!destination || destination.collection === 'media') &&
+        (request.method === 'POST' || request.method === 'GET' && !parts) ||
+        (request.purpose === 'download' || request.purpose === 'media') && request.method === 'GET' && !parts &&
+          request.headers.length === 0 && (request.purpose === 'media') === Boolean(destination) ||
+        request.purpose === 'object-upload' && request.method === 'PUT' && !destination &&
+          parts?.length === 1 && parts[0].file !== undefined && !parts[0].base64;
       if (!supported) return false;
-      this.tickets.set(request.id, new RequestTicket(request, () => { this.tickets.delete(request.id); }));
+      this.tickets.set(request.id, new RequestTicket(request, media, () => { this.tickets.delete(request.id); }));
       return true;
     } catch {
       return false;

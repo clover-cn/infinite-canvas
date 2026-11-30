@@ -16,12 +16,7 @@ export function isPublicMediaUrl(source: string) {
     return host.includes(".") && !/(^|\.)(localhost|local|localdomain|internal|lan|test|invalid)\.?$/.test(host);
 }
 
-/**
- * 已有公开链接原样返回；仅上传不能被模型服务直接读取的本地素材。
- */
-export async function uploadPublicMedia(source: string | Blob, storage: ObjectStorageConfig, toBlob: (source: string | Blob) => Promise<Blob>, mapUrl: (url: string) => string, signal?: AbortSignal) {
-    signal?.throwIfAborted();
-    if (typeof source === "string" && isPublicMediaUrl(source)) return source;
+function validateStorage(storage: ObjectStorageConfig) {
     if (!storage.endpoint || !storage.region || !storage.bucket || !storage.accessKeyId || !storage.secretAccessKey || !storage.publicBaseUrl) {
         throw new Error("SCRIPT_STORAGE_REQUIRED");
     }
@@ -29,23 +24,44 @@ export async function uploadPublicMedia(source: string | Blob, storage: ObjectSt
     if (!URL.canParse(storage.endpoint) || !["http:", "https:"].includes(new URL(storage.endpoint).protocol)) {
         throw new Error("SCRIPT_STORAGE_UPLOAD_FAILED");
     }
+}
+
+function uploadTarget(storage: ObjectStorageConfig, type: string) {
+    const extension = type === "audio/mpeg" ? "mp3" : mime.getExtension(type);
+    const key = "references/" + nanoid() + (extension ? "." + extension : "");
+    const target = new URL(storage.endpoint);
+    if (storage.forcePathStyle) {
+        target.pathname = target.pathname.replace(/\/$/, "") + "/" + encodeURIComponent(storage.bucket) + "/" + key;
+    } else {
+        target.hostname = storage.bucket + "." + target.hostname;
+        target.pathname = target.pathname.replace(/\/$/, "") + "/" + key;
+    }
+    const client = new AwsClient({ accessKeyId: storage.accessKeyId, secretAccessKey: storage.secretAccessKey, service: "s3", region: storage.region });
+    const publicUrl = new URL(storage.publicBaseUrl);
+    publicUrl.pathname = publicUrl.pathname.replace(/\/$/, "") + "/" + key;
+    return { target, client, publicUrl: publicUrl.href };
+}
+
+/** 仅签名上传地址，交给持有原件的原生层使用。 */
+export async function signPublicMediaUpload(storage: ObjectStorageConfig, type: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    validateStorage(storage);
+    const { target, client, publicUrl } = uploadTarget(storage, type);
+    if (target.protocol !== "https:" || new URL(publicUrl).protocol !== "https:") throw new Error("SCRIPT_STORAGE_UPLOAD_FAILED");
+    const signed = await client.sign(target, { method: "PUT", headers: { "Content-Type": type }, aws: { signQuery: true }, signal });
+    return { url: signed.url, publicUrl };
+}
+
+/**
+ * 已有公开链接原样返回；仅上传不能被模型服务直接读取的本地素材。
+ */
+export async function uploadPublicMedia(source: string | Blob, storage: ObjectStorageConfig, toBlob: (source: string | Blob) => Promise<Blob>, mapUrl: (url: string) => string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (typeof source === "string" && isPublicMediaUrl(source)) return source;
+    validateStorage(storage);
     try {
         const blob = await toBlob(source);
-        const extension = blob.type === "audio/mpeg" ? "mp3" : mime.getExtension(blob.type);
-        const key = "references/" + nanoid() + (extension ? "." + extension : "");
-        const target = new URL(storage.endpoint);
-        if (storage.forcePathStyle) {
-            target.pathname = target.pathname.replace(/\/$/, "") + "/" + encodeURIComponent(storage.bucket) + "/" + key;
-        } else {
-            target.hostname = storage.bucket + "." + target.hostname;
-            target.pathname = target.pathname.replace(/\/$/, "") + "/" + key;
-        }
-        const client = new AwsClient({
-            accessKeyId: storage.accessKeyId,
-            secretAccessKey: storage.secretAccessKey,
-            service: "s3",
-            region: storage.region,
-        });
+        const { target, client, publicUrl } = uploadTarget(storage, blob.type);
         const body = await blob.arrayBuffer();
         const signed = await client.sign(target.href, {
             method: "PUT",
@@ -60,9 +76,7 @@ export async function uploadPublicMedia(source: string | Blob, storage: ObjectSt
             signal,
         });
         if (!response.ok) throw new Error("Object upload failed");
-        const publicUrl = new URL(storage.publicBaseUrl);
-        publicUrl.pathname = publicUrl.pathname.replace(/\/$/, "") + "/" + key;
-        return publicUrl.href;
+        return publicUrl;
     } catch (error) {
         signal?.throwIfAborted();
         throw new Error("SCRIPT_STORAGE_UPLOAD_FAILED", { cause: error });

@@ -1,4 +1,4 @@
-import { saveAs } from "file-saver";
+import { saveDownload } from "@workbench/services/save-download";
 import { strFromU8, unzipSync } from "fflate";
 import { nanoid } from "nanoid";
 import { z } from "zod";
@@ -47,7 +47,7 @@ export async function exportAssets(assets: Asset[], filename: string, signal?: A
     const data = { app: "infinite-canvas", version: 2, exportedAt: new Date().toISOString(), assets: snapshot, folders: structuredClone(folders), files: files.map(({ file }) => file) };
     const zip = await createZip([{ name: "assets.json", data: JSON.stringify(data, null, 2) }, ...files.map(({ file, blob }) => ({ name: file.path, data: blob }))]);
     signal?.throwIfAborted();
-    saveAs(zip, filename);
+    await saveDownload(zip, filename, signal ?? new AbortController().signal);
 }
 
 function decodeAssetPackage(bytes: Uint8Array) {

@@ -60,7 +60,7 @@ export function deleteAgentThread(id: string) {
 }
 
 export function agentSession(thread: CreateAgentThread): CreateSession {
-    return { id: thread.id, title: thread.title || "新对话", count: thread.items.filter((item) => item.role === "user").length, updatedAt: thread.updatedAt };
+    return { id: thread.id, title: thread.title || "新对话", count: thread.items.filter((item) => item.role === "user").length, updatedAt: thread.updatedAt, agent: true };
 }
 
 /** 会话标题取首条用户消息，保持和生成记录一致。 */

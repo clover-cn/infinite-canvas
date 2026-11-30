@@ -45,7 +45,7 @@ export function createMobileNetwork(): NetworkAdapter {
     return {
         kind: "mobile",
         url: (url) => url,
-        async request(url, init, purpose = "download") {
+        async request(url, init, purpose = "download", transfer) {
             if (!/^https?:/i.test(url) || new URL(url).origin === location.origin) return fetch(url, init);
             if (!url.startsWith("https://")) throw new TypeError("移动端网络请求需要使用 HTTPS。");
             if (init?.body != null && typeof init.body !== "string") throw new TypeError(modelErrorMessages.MODEL_MOBILE_REFERENCE_UNAVAILABLE);
@@ -53,8 +53,8 @@ export function createMobileNetwork(): NetworkAdapter {
             signal?.throwIfAborted();
             const id = crypto.randomUUID();
             const route = "/_native/http/" + id;
-            const headers = purpose === "model" ? [...new Headers(init?.headers)] : [];
-            const payload = JSON.stringify({ id, url, purpose, method: init?.method ?? "GET", headers, body: init?.body ?? null });
+            const headers = purpose === "model" || purpose === "object-upload" ? [...new Headers(init?.headers)] : [];
+            const payload = JSON.stringify({ id, url, purpose, method: init?.method ?? "GET", headers, body: init?.body ?? null, ...transfer });
             const abort = () => cancel(id);
             const finish = () => signal?.removeEventListener("abort", abort);
             signal?.addEventListener("abort", abort, { once: true });
@@ -65,7 +65,7 @@ export function createMobileNetwork(): NetworkAdapter {
                 const response = await fetch(route, { cache: "no-store", signal });
                 if (response.headers.has("x-canvas-native-network-error")) throw new TypeError("Network Error");
                 const chunked = response.headers.has("x-canvas-native-stream");
-                if (purpose === "download" && !response.ok) {
+                if ((purpose === "download" || purpose === "media") && !response.ok) {
                     finish();
                     cancel(id);
                     await response.body?.cancel().catch(() => {});

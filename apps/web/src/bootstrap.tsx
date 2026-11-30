@@ -9,11 +9,12 @@ import { initAnalytics } from "@/lib/analytics";
 import { router } from "./router";
 
 import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
+import { canUseCanvas } from "@infinite-canvas/workbench/services/workbench-device";
 import { navigationTools } from "./navigation";
 
 const mobilePreview = import.meta.env.MODE === "mobile-preview";
 if (!mobilePreview) initAnalytics();
-const tools = mobilePreview ? navigationTools.filter(({ slug }) => slug === "canvas" || slug === "assets") : navigationTools;
+const tools = canUseCanvas() ? navigationTools : navigationTools.filter(({ slug }) => slug !== "canvas");
 document.body.style.fontFamily = '"SF Pro Display","SF Pro Text","PingFang SC","Microsoft YaHei","Helvetica Neue",sans-serif';
 
 createRoot(document.getElementById("root")!).render(

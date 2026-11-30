@@ -1,13 +1,19 @@
 package best.canvas.preview
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Point
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
 import android.view.WindowInsets
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.window.OnBackInvokedDispatcher
@@ -23,17 +29,23 @@ import java.io.IOException
 class MainActivity : Activity() {
     private lateinit var workbench: WebView
     private lateinit var downloads: NativeDownloads
-    private val nativeHttp = NativeHttp()
+    private lateinit var media: NativeMedia
+    private lateinit var formFactor: String
+    private lateinit var nativeHttp: NativeHttp
+    private var fileSelection: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        formFactor = savedInstanceState?.getString("formFactor") ?: detectFormFactor()
         val title = TextView(this).apply {
             text = "移动端预览 · 请使用测试作品"
             setTextColor(Color.WHITE)
             setPadding(16, 12, 16, 12)
         }
         workbench = WebView(this)
-        downloads = NativeDownloads(contentResolver, WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER))
+        media = NativeMedia.get(applicationContext)
+        nativeHttp = NativeHttp(media)
+        downloads = NativeDownloads(contentResolver, WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER), media)
         val assets = WebViewAssetLoader.Builder()
             .setDomain(PREVIEW_HOST)
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -59,6 +71,19 @@ class MainActivity : Activity() {
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
+        }
+        workbench.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileSelection?.onReceiveValue(null)
+                fileSelection = callback
+                try {
+                    startActivityForResult(params.createIntent(), PICK_WEB_FILES)
+                } catch (_: ActivityNotFoundException) {
+                    fileSelection = null
+                    callback.onReceiveValue(null)
+                }
+                return true
+            }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(workbench, "CanvasNativeDownload", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
@@ -86,6 +111,10 @@ class MainActivity : Activity() {
                 if (scheme == "blob" || scheme == "data") return null
                 val nativePath = "https://$PREVIEW_HOST/_native/http/"
                 val url = request.url.toString()
+                if (url == "https://$PREVIEW_HOST/_native/device" && request.method == "GET") {
+                    return WebResourceResponse("application/json", "utf-8", """{"formFactor":"$formFactor"}""".byteInputStream())
+                }
+                if (url.startsWith("https://$PREVIEW_HOST/_native/media/")) return media.handle(request)
                 if (url.startsWith(nativePath)) return nativeHttp.load(request, url.removePrefix(nativePath))
                 return assets.shouldInterceptRequest(request.url)
                     ?: WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "资源未找到".byteInputStream())
@@ -112,8 +141,31 @@ class MainActivity : Activity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("formFactor", formFactor)
         workbench.saveState(outState)
         super.onSaveInstanceState(outState)
+    }
+
+    @Deprecated("WebView 文件选择器使用系统返回的文件授权")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_WEB_FILES) return
+        val selection = fileSelection
+        fileSelection = null
+        selection?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun detectFormFactor(): String {
+        val shortSide = if (Build.VERSION.SDK_INT >= 30) {
+            val bounds = windowManager.maximumWindowMetrics.bounds
+            minOf(bounds.width(), bounds.height())
+        } else {
+            val size = Point()
+            windowManager.defaultDisplay.getRealSize(size)
+            minOf(size.x, size.y)
+        }
+        return if (shortSide / resources.displayMetrics.density >= 600) "tablet" else "phone"
     }
 
     @Deprecated("预览应用通过此回调处理网页历史")
@@ -126,6 +178,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        fileSelection?.onReceiveValue(null)
+        fileSelection = null
         nativeHttp.close()
         downloads.close()
         (workbench.parent as? LinearLayout)?.removeView(workbench)
@@ -135,5 +189,6 @@ class MainActivity : Activity() {
 
     private companion object {
         const val PREVIEW_HOST = "canvas-preview.invalid"
+        const val PICK_WEB_FILES = 1
     }
 }

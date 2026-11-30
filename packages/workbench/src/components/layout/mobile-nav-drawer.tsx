@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { History, Menu, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
@@ -39,6 +39,11 @@ export function MobileNavDrawer({ items }: { items: PluginLayoutProps["items"] }
                         {item.label}
                     </Link>
                 </SheetClose>)}
+                <SheetClose asChild>
+                    <Link to="/create/history" className="flex items-center gap-3 rounded-lg px-3 py-3 text-base hover:bg-muted">
+                        <History className="size-5" />创作历史
+                    </Link>
+                </SheetClose>
             </nav>
         </SheetContent>
     </Sheet>;

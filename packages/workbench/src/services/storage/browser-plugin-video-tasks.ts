@@ -3,6 +3,7 @@ import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { VideoTaskIdentity } from "@infinite-canvas/shared/model-execution";
 import { appDatabase, openDatabase } from "@workbench/utils/indexed-db";
 import { browserStores, pluginVideoTaskStore } from "./browser-stores";
+import { nativeMediaInfo } from "./mobile-media";
 
 export async function readPluginVideoReceipt(id: string, target: PluginTaskTarget) {
     const db = await openDatabase(appDatabase);
@@ -23,11 +24,12 @@ export async function readPluginVideoReceipt(id: string, target: PluginTaskTarge
 export async function savePluginVideoReceipt(next: WebPluginVideoReceipt, previous?: VideoTaskIdentity, blob?: Blob) {
     const receipt = storedPluginVideoReceipt(next, next.id, next.target);
     if (!previous && receipt.state.status !== "pending") throw new ModelExecutionError("MODEL_TASK_CONFLICT");
+    const key = receipt.state.status === "completed" ? receipt.state.result.storageKey : undefined;
+    const mediaKey = key && !await nativeMediaInfo("media", key) ? key : undefined;
     const db = await openDatabase(appDatabase);
     if (!db) throw new StorageError("STORAGE_UNAVAILABLE");
     try {
         return await new Promise<WebPluginVideoReceipt>((resolve, reject) => {
-            const mediaKey = receipt.state.status === "completed" ? receipt.state.result.storageKey : undefined;
             const tx = db.transaction(mediaKey ? [pluginVideoTaskStore, browserStores.media] : pluginVideoTaskStore, "readwrite");
             const records = tx.objectStore(pluginVideoTaskStore);
             let result = receipt, failure: unknown;

@@ -6,6 +6,8 @@ import { storageCategoryInfo, type StorageCategoryUsage, type StorageEntry } fro
 import type { StorageInspectionAdapter } from "./runtime";
 import { browserStores as stores, localforageBlobProbe, pluginVideoTaskStore } from "../storage/browser-stores";
 import { browserResourceReferences } from "../storage/browser-references";
+import { nativeMediaEntries, removeNativeMedia } from "../storage/mobile-media";
+import { storage } from "../storage/runtime";
 
 const unreferencedStores = ["images", "previews", "media", "promptCache"];
 
@@ -13,7 +15,7 @@ export function createBrowserStorageInspection(): StorageInspectionAdapter {
     return {
         async usage() {
             const [application, plugins, pluginFiles, estimate] = await Promise.all([
-                readDatabaseUsage(appDatabase), readDatabaseUsage(pluginDataDatabase), readDatabaseUsage(pluginFilesDatabase), navigator.storage?.estimate?.().catch(() => null),
+                readDatabaseUsage(appDatabase), readDatabaseUsage(pluginDataDatabase), readDatabaseUsage(pluginFilesDatabase), readStorageEstimate(),
             ]);
             const categories: StorageCategoryUsage[] = [];
             for (const [contents, pluginData] of [[application, false], [plugins, true], [pluginFiles, true]] as const) {
@@ -28,6 +30,16 @@ export function createBrowserStorageInspection(): StorageInspectionAdapter {
                     category.records += store.records;
                 }
             }
+            for (const id of ["images", "media"] as const) {
+                const native = await nativeMediaEntries(id);
+                if (!native.length) continue;
+                const category = categories.find((item) => item.id === id);
+                const bytes = native.reduce((total, row) => total + row.bytes, 0);
+                if (category) {
+                    category.bytes += bytes;
+                    category.records += native.length;
+                } else categories.push({ id, ...storageCategoryInfo[id], bytes, records: native.length });
+            }
             return {
                 scope: "browser", categories, contentBytes: categories.reduce((sum, category) => sum + category.bytes, 0),
                 usedBytes: estimate?.usage ?? null, totalBytes: estimate?.quota ?? null,
@@ -40,7 +52,9 @@ export function createBrowserStorageInspection(): StorageInspectionAdapter {
             const database = await openDatabase(appDatabase);
             if (!database) return [];
             try {
-                return database.objectStoreNames.contains(store) ? await scanStore(database.transaction(store, "readonly").objectStore(store)) : [];
+                const native = category === "images" || category === "media" ? await nativeMediaEntries(category) : [];
+                const legacy = database.objectStoreNames.contains(store) ? await scanStore(database.transaction(store, "readonly").objectStore(store)) : [];
+                return [...native, ...legacy];
             } finally {
                 database.close();
             }
@@ -49,7 +63,7 @@ export function createBrowserStorageInspection(): StorageInspectionAdapter {
         async read(category, key) {
             const store = stores[category];
             if (!store) throw new StorageError("STORAGE_INVALID");
-            const value = await open(appDatabase, store).getItem<unknown>(key);
+            const value = await (category === "images" || category === "media" ? storage[category] : open(appDatabase, store)).getItem<unknown>(key);
             if (value === null) throw new StorageError("STORAGE_UNAVAILABLE");
             return category === "state" && typeof value === "string" ? JSON.parse(value) : value;
         },
@@ -78,6 +92,15 @@ export function createBrowserStorageInspection(): StorageInspectionAdapter {
             }
             await sweep(appDatabase, stores.images, true);
             await sweep(appDatabase, stores.media);
+            for (const collection of ["images", "media"] as const) {
+                for (const row of await nativeMediaEntries(collection)) {
+                    if (used.has(row.key)) continue;
+                    await removeNativeMedia(collection, row.key);
+                    await open(appDatabase, stores.previews).removeItem(row.key);
+                    result.files += 1;
+                    result.bytes += row.bytes;
+                }
+            }
             for (const name of await storeNames(pluginFilesDatabase)) await sweep(pluginFilesDatabase, name);
             return result;
         },
@@ -86,6 +109,11 @@ export function createBrowserStorageInspection(): StorageInspectionAdapter {
 
 function open(database: string, storeName: string) {
     return localforage.createInstance({ name: database, storeName, driver: localforage.INDEXEDDB });
+}
+
+async function readStorageEstimate() {
+    try { return await navigator.storage?.estimate?.(); }
+    catch { return null; }
 }
 
 async function storeNames(name: string) {

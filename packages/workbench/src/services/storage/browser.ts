@@ -9,6 +9,8 @@ import { createBrowserChats } from "./browser-chats";
 import { browserStores, pluginOwnerStore, pluginVideoTaskStore, prepareBrowserStorage } from "./browser-stores";
 import { readPluginVideoReceipt, savePluginVideoReceipt } from "./browser-plugin-video-tasks";
 import { installBrowserArchive } from "./browser-archive";
+import { createMobileMediaCollection } from "./mobile-media";
+import { isNativeWorkbench } from "../workbench-device";
 
 type StoredWork = PluginStandaloneWork & { updatedAt?: string };
 function businessWork({ updatedAt, ...work }: StoredWork): PluginStandaloneWork { return work; }
@@ -30,7 +32,9 @@ export function createBrowserStorage(): StorageAdapter {
     const pluginData = (owner: string) => open(pluginDataDatabase, pluginOwnerStore(owner));
     const pluginFiles = (owner: string) => open(pluginFilesDatabase, pluginOwnerStore(owner));
     const projects = app("projects"), works = app("works"), state = app("state"), preferences = app("preferences");
-    const images = app("images"), media = app("media"), chats = app("chats");
+    const chats = app("chats");
+    const images = isNativeWorkbench() ? createMobileMediaCollection("images", app("images")) : app("images");
+    const media = isNativeWorkbench() ? createMobileMediaCollection("media", app("media")) : app("media");
 
     async function writeWork(key: string, value: unknown, operation: "create" | "save" | { expected: Parameters<typeof canCompareWorkSync>[1]; updatedAt: string }) {
         const work = serializeStandaloneWork(key, value);

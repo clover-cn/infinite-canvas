@@ -93,6 +93,8 @@ export function PluginSettingsView({ pluginId, entryId, signal }: { pluginId: st
     return transport ? <SyncConnectionSettings entry={transport} scope={scope} /> : null;
 }
 
+import { canUseCanvas } from "@workbench/services/workbench-device";
+
 export function PluginPageView() {
     const { pageId } = useParams();
     const navigation = useContext(NavigationCatalogContext);
@@ -102,7 +104,7 @@ export function PluginPageView() {
     const status = usePluginStore((state) => state.states[plugin?.package.infiniteCanvas.id ?? ""]?.status);
     const entry = binding ? getPluginContributions(pages, binding).find(({ entry }) => entry.id === pageId) : undefined;
     if (!entry && plugin?.enabled && !plugin.startupSkipped && (status === undefined || status === "starting")) return <p className="p-8">正在打开插件页面…</p>;
-    if (!entry) return <div className="p-8"><h1 className="text-xl font-medium">此页面暂不可用</h1><p className="mt-3 opacity-60">请在设置中启用对应插件。</p><Link to="/canvas" className="mt-6 inline-block underline">返回画布</Link></div>;
+    if (!entry) return <div className="p-8"><h1 className="text-xl font-medium">此页面暂不可用</h1><p className="mt-3 opacity-60">请在设置中启用对应插件。</p><Link to={canUseCanvas() ? "/canvas" : "/create"} className="mt-6 inline-block underline">{canUseCanvas() ? "返回画布" : "返回创作"}</Link></div>;
     const Content = entry.item.Content;
     return <div className="h-full min-h-0 overflow-y-auto"><PluginBoundary resetKey={entry.ctx} pluginId={entry.ctx.id} contributionId={`${entry.entry.point}/${entry.entry.id}`} callbackName="Content"><Content ctx={entry.ctx} navigation={navigation} /></PluginBoundary></div>;
 }

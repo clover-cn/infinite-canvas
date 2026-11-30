@@ -24,7 +24,7 @@ export function videoPluginResult(result: unknown): VideoScriptResult {
     throw new ModelExecutionError("MODEL_RESULT_MISSING");
 }
 
-export async function audioPluginBlob(result: unknown, format: string, toBlob: (url: string) => Promise<Blob>): Promise<Blob> {
+export async function audioPluginBlob(result: unknown, format: string, toBlob: (url: string) => Promise<Blob>, storeUrl?: (url: string) => Promise<string>): Promise<Blob | string> {
     if (result instanceof Blob && (result.type.includes("json") || !result.size)) throw new ModelExecutionError("MODEL_RESULT_MISSING");
     if (result instanceof Blob) return result.type.startsWith("audio/") ? result : new Blob([result], { type: audioMimeType(format) });
     let source = "";
@@ -34,6 +34,7 @@ export async function audioPluginBlob(result: unknown, format: string, toBlob: (
         source = typeof record.b64_json === "string" ? record.b64_json : typeof record.data === "string" ? record.data : typeof record.url === "string" ? record.url : "";
     }
     if (!source) throw new ModelExecutionError("SCRIPT_AUDIO_RESULT_MISSING");
+    if (storeUrl && (/^https:\/\//i.test(source) || source.startsWith("/_native/media/"))) return storeUrl(source);
     const url = source.startsWith("data:") || /^https?:/i.test(source) ? source : `data:${audioMimeType(format)};base64,${source}`;
     const blob = await toBlob(url);
     if (!blob.size || blob.type.startsWith("text/") || blob.type.includes("json")) throw new ModelExecutionError("MODEL_RESULT_MISSING");

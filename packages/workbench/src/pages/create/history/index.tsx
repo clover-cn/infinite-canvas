@@ -6,11 +6,14 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
+import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { SessionCard } from "./components/session-card";
 
 export default function CreateHistoryPage() {
     const navigate = useNavigate();
-    const sessions = useCreateSessionStore((state) => state.sessions);
+    const mobileWeb = useMobileWeb();
+    const allSessions = useCreateSessionStore((state) => state.sessions);
+    const sessions = mobileWeb ? allSessions.filter((session) => !session.agent) : allSessions;
     const hydrated = useCreateSessionStore((state) => state.hydrated);
     const renameSession = useCreateSessionStore((state) => state.renameSession);
     const removeSessions = useCreateSessionStore((state) => state.removeSessions);

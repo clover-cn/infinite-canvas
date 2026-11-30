@@ -10,15 +10,16 @@ import { createBrowserWorkspaceConfig } from "../services/workspace-config/brows
 import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createBrowserStorageInspection } from "../services/storage-inspection/browser";
+import { isNativeWorkbench, loadWorkbenchDevice } from "../services/workbench-device";
 
 export async function startBrowser() {
-    await prepareBrowserStorage();
+    await Promise.all([prepareBrowserStorage(), loadWorkbenchDevice()]);
     const storage = createBrowserStorage();
     initializeStorage(storage);
     initializeStorageInspection(createBrowserStorageInspection());
     initializeWorkspaceConfig(createBrowserWorkspaceConfig());
     await loadWorkspaceConfig();
-    if (import.meta.env.MODE === "mobile-preview" && location.origin === "https://canvas-preview.invalid") {
+    if (isNativeWorkbench()) {
         const { createMobileNetwork } = await import("../services/network/mobile");
         initializeNetwork(createMobileNetwork());
     } else {

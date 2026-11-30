@@ -5,6 +5,8 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { storage } from "@workbench/services/storage/runtime";
 import { nanoid } from "nanoid";
 import { getThumbnailDimensions } from "@workbench/lib/image-thumbnail";
+import { isNativeWorkbench } from "./workbench-device";
+import { downloadNativeMedia, nativeMediaInfo, nativeMediaUrl } from "./storage/mobile-media";
 
 
 export type UploadedFile = { url?: string; storageKey?: string; bytes: number; mimeType: string; width?: number; height?: number; durationMs?: number };
@@ -15,6 +17,19 @@ const store = storage.media;
 export async function uploadMediaFile(input: string | Blob, prefix = "file", signal?: AbortSignal): Promise<UploadedFile & { storageKey: string }> {
     signal?.throwIfAborted();
     const asset = typeof input === "string" ? storedAssetFromUrl(input) : undefined;
+    if (isNativeWorkbench() && typeof input === "string") {
+        const key = asset?.collection === "media" ? asset.key : undefined;
+        const info = key ? await nativeMediaInfo("media", key, signal)
+            : input.startsWith("https://") ? await downloadNativeMedia("media", prefix + ":" + nanoid(), input, signal) : null;
+        if (info) {
+            const url = nativeMediaUrl("media", info.key);
+            const video = info.mimeType.startsWith("video/") || prefix === "video";
+            const audio = info.mimeType.startsWith("audio/") || prefix === "audio";
+            const { poster, ...meta } = video ? await readVideoMeta(url, signal) : audio ? { ...await readAudioMeta(url, signal), poster: undefined } : {};
+            if (poster) await storage.previews.setItem(info.key, poster).catch((error) => console.error("[media] poster", error));
+            return { storageKey: info.key, bytes: info.bytes, mimeType: info.mimeType, ...meta };
+        }
+    }
     let blob: Blob;
     if (typeof input === "string") {
         try { blob = await readMediaBlob(undefined, input, { signal }); }

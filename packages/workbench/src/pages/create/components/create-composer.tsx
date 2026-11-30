@@ -22,6 +22,8 @@ import { CreationPromptEditor } from "./create-prompt-editor";
 
 const createTypes = [["agent", "Agent 模式", "Agent"], ["image", "图片创作", "图片"], ["video", "视频创作", "视频"], ["audio", "音频创作", "音频"]] as const;
 
+import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
+
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
 export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
@@ -44,6 +46,8 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     inline?: boolean;
 }) {
     const fileInput = useRef<HTMLInputElement>(null);
+    const mobileWeb = useMobileWeb();
+    const availableTypes = mobileWeb ? createTypes.filter(([value]) => value !== "agent") : createTypes;
     // 输入框会在空白页和底部之间换位，按实例区分滑动指示条，避免跨位置飞入。
     const typeIndicatorId = useId();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -111,10 +115,10 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                 <div className="mt-1.5 flex items-center gap-1.5 sm:flex-wrap sm:gap-2">
                     <Select value={type} onValueChange={(value) => onTypeChange(value as CreateMode)}>
                         <SelectTrigger size="sm" aria-label="创作类型" className="shrink-0 rounded-full sm:hidden"><SelectValue /></SelectTrigger>
-                        <SelectContent>{createTypes.map(([value, , short]) => <SelectItem key={value} value={value}>{short}</SelectItem>)}</SelectContent>
+                        <SelectContent>{availableTypes.map(([value, , short]) => <SelectItem key={value} value={value}>{short}</SelectItem>)}</SelectContent>
                     </Select>
                     <div className="relative hidden shrink-0 sm:flex items-center rounded-full border bg-muted/60 p-0.5" role="tablist" aria-label="创作类型">
-                        {createTypes.map(([value, label]) => (
+                        {availableTypes.map(([value, label]) => (
                             <button
                                 key={value}
                                 type="button"

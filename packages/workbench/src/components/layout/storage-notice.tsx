@@ -11,6 +11,8 @@ import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-act
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import "./storage-notice.css";
 
+import { canUseCanvas } from "@workbench/services/workbench-device";
+
 export function StorageNotice({ children }: { children: (open: boolean) => ReactNode }) {
     const customColors = useThemeStore((state) => Boolean(state.appearance && !state.appearance.useDefaultColors));
     const [ownsFocus, setOwnsFocus] = useState(false);
@@ -41,17 +43,18 @@ export function StorageNotice({ children }: { children: (open: boolean) => React
         document.addEventListener("visibilitychange", flush);
         return () => { window.removeEventListener("beforeunload", beforeUnload); document.removeEventListener("visibilitychange", flush); };
     }, []);
-    const projectId = match?.params.id ?? Object.keys(deletions).find((id) => deletions[id] === "error") ?? Object.keys(statuses).find((id) => statuses[id] === "error");
+    const projectId = canUseCanvas() ? match?.params.id ?? Object.keys(deletions).find((id) => deletions[id] === "error") ?? Object.keys(statuses).find((id) => statuses[id] === "error") : undefined;
     const status = projectId ? statuses[projectId] : undefined;
     const deletion = projectId ? deletions[projectId] : undefined;
     const deletionIssue = deletion === "error";
     const projectIssue = !deletion && status === "error";
-    const noticeKey = deletion ? deletionIssue ? `${projectId}:delete:error` : "" : projectIssue ? `${projectId}:${status}` : loadError || error?.code || "";
+    const messageFromStorage = (canUseCanvas() ? loadError : "") || error?.message;
+    const noticeKey = deletion ? deletionIssue ? `${projectId}:delete:error` : "" : projectIssue ? `${projectId}:${status}` : messageFromStorage || "";
     const open = Boolean(noticeKey) && dismissedNotice !== noticeKey;
     const { scope, copyProject, deleteProjects, creating } = useCanvasProjectActions(`storage-notice:${projectId ?? ""}:${noticeKey}:${open}`);
     useEffect(() => setDismissedNotice(""), [noticeKey]);
     const title = deletionIssue ? "画布尚未删除完成" : projectIssue ? "画布尚未保存" : "暂时无法读取或保存";
-    const message = deletionIssue ? "画布尚未删除完成，请确认保存位置可用后重试删除。" : projectIssue ? "画布尚未保存，请确认保存位置可用后重试。" : loadError || error?.message;
+    const message = deletionIssue ? "画布尚未删除完成，请确认保存位置可用后重试删除。" : projectIssue ? "画布尚未保存，请确认保存位置可用后重试。" : messageFromStorage;
     return <>
         {children(open || ownsFocus)}
         <Dialog.Root open={open} onOpenChange={(next) => { if (!next) setDismissedNotice(noticeKey); }}>

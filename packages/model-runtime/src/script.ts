@@ -42,9 +42,11 @@ export type ScriptArgs = {
 
 export type ScriptHost = {
     mapUrl: (url: string) => string;
-    request?: (url: string, init: RequestInit) => Promise<Response>;
+    request?: (url: string, init: RequestInit, binary?: boolean) => Promise<Response>;
     toBlob: (source: string | Blob) => Promise<Blob>;
     toReferenceBlob?: (source: string | Blob) => Promise<Blob>;
+    appendFile?: (form: FormData, field: string, source: string | Blob, filename: string) => Promise<void>;
+    storeAudioUrl?: (url: string) => Promise<string>;
     toDataUrl: (source: string | Blob) => Promise<string>;
     toPublicUrl: (source: string | Blob) => Promise<string>;
     runTextAgent?: (protocol: string, settings?: Record<string, unknown>) => Promise<unknown>;
@@ -136,7 +138,8 @@ function createPluginHttp(config: ModelExecutionConfig, host: ScriptHost, option
             ...(host.request && { adapter: createFetchAxiosAdapter(host.request) }),
         }, options?.onUpstream);
         if (response.data?.error) throw new axios.AxiosError("Model request failed", undefined, response.config, response.request, response);
-        return opts?.responseType === "blob" && !(response.data instanceof Blob) ? new Blob([response.data], { type: response.headers["content-type"] as string }) : response.data;
+        return opts?.responseType === "blob" && !response.headers["x-canvas-stored-media"] && !(response.data instanceof Blob)
+            ? new Blob([response.data], { type: response.headers["content-type"] as string }) : response.data;
     };
     return {
         url: (path) => pluginUrl(config, path, host),
@@ -157,7 +160,8 @@ function createPluginRequest(config: ModelExecutionConfig, host: ScriptHost, opt
             ...(host.request && { adapter: createFetchAxiosAdapter(host.request) }),
         }, options?.onUpstream);
         if (response.data?.error) throw new axios.AxiosError("Model request failed", undefined, response.config, response.request, response);
-        return requestConfig.responseType === "blob" && !(response.data instanceof Blob) ? new Blob([response.data], { type: response.headers["content-type"] as string }) : response.data;
+        return requestConfig.responseType === "blob" && !response.headers["x-canvas-stored-media"] && !(response.data instanceof Blob)
+            ? new Blob([response.data], { type: response.headers["content-type"] as string }) : response.data;
     };
 }
 
@@ -267,6 +271,9 @@ export async function runScript<T = unknown>(args: ScriptArgs, host: ScriptHost)
             poll: createPoll(signal),
             sleep: (ms: number) => sleep(ms, signal),
             toBlob: host.toReferenceBlob ?? host.toBlob,
+            appendFile: host.appendFile ?? (async (form: FormData, field: string, source: string | Blob, filename: string) => {
+                form.append(field, await (host.toReferenceBlob ?? host.toBlob)(source), filename);
+            }),
             toDataUrl: host.toDataUrl,
             toPublicUrl: host.toPublicUrl,
             markdownImages: async (source: string) => {

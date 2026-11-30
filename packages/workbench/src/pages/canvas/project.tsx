@@ -39,7 +39,8 @@ import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canv
 import { builtinPlugin, pluginRegistry, workspaceBinding } from "@workbench/lib/plugins/registry";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
-import { saveDownload } from "@workbench/services/save-download";
+import { saveMediaDownload } from "@workbench/services/save-download";
+import { nativeMediaInfo } from "@workbench/services/storage/mobile-media";
 import { readVideoPlayhead } from "@workbench/components/media-player";
 import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
 import { useAgentBridge } from "@workbench/pages/canvas/hooks/use-agent-bridge";
@@ -319,12 +320,15 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
             const access = capture(input, context);
             try {
                 const { node, media, signal } = access;
-                const blob = media.kind === "image" ? await readImageBlob(media.storageKey, media.url, { signal }) : await readMediaBlob(media.storageKey, media.url, { signal });
+                const collection = media.kind === "image" ? "images" : "media";
+                const read = () => media.kind === "image" ? readImageBlob(media.storageKey, media.url, { signal }) : readMediaBlob(media.storageKey, media.url, { signal });
+                const native = media.storageKey ? await nativeMediaInfo(collection, media.storageKey, signal) : null;
+                const blob = native ? undefined : await read();
                 signal.throwIfAborted();
-                const mimeType = blob.type || node.metadata?.mimeType;
-                const extension = mime.getExtension(mimeType || "") || (media.kind === "video" ? "mp4" : media.kind === "audio" ? audioExtension(mimeType) : imageExtension(blob.type));
+                const mimeType = native?.mimeType || blob?.type || node.metadata?.mimeType;
+                const extension = mime.getExtension(mimeType || "") || (media.kind === "video" ? "mp4" : media.kind === "audio" ? audioExtension(mimeType) : imageExtension(mimeType || ""));
                 const name = `canvas-${media.kind}-${node.id}${input.slotId !== undefined ? `-${input.slotId}` : ""}.${extension}`;
-                if (await saveDownload(blob, name, signal)) toast.success("文件已保存到下载目录的无限画布文件夹。", workbenchMessageOptions.success);
+                if (await saveMediaDownload(collection, media.storageKey, () => blob ? Promise.resolve(blob) : read(), name, signal)) toast.success("文件已保存到下载目录的无限画布文件夹。", workbenchMessageOptions.success);
             } finally { access.close(); }
         } })];
         const release = () => { for (const dispose of disposers) dispose(); for (const close of [...reads]) close(); imagePreviewRef.current?.close(); };

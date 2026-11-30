@@ -10,6 +10,7 @@ import type { ModelCapability } from "@infinite-canvas/shared/models";
 import type { ModelCall, ModelExecutionConfig } from "@infinite-canvas/shared/model-execution";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { isPublicMediaUrl } from "@infinite-canvas/model-runtime/object-storage";
+import type { createMobileModelMedia } from "./mobile-model-media";
 
 import type { GenerateTextOnStepEndCallback, LanguageModelUsage, ModelMessage, StopCondition, TextStreamPart, ToolSet } from "ai";
 import type { TextAgentProtocol } from "@infinite-canvas/shared/model-execution";
@@ -56,7 +57,7 @@ export async function runModelCall<T = unknown>(args: RunPluginArgs & { config: 
 }
 
 /** 浏览器读取素材、上传公开链接和识别本地代理的方式。 */
-export function createBrowserScriptHost(signal?: AbortSignal): ScriptHost {
+export function createBrowserScriptHost(signal?: AbortSignal, media?: ReturnType<typeof createMobileModelMedia>): ScriptHost {
     const mobile = network.kind === "mobile";
     const rejectReference = async () => { throw new ModelExecutionError("MODEL_MOBILE_REFERENCE_UNAVAILABLE"); };
     const toBlob = async (source: string | Blob) => {
@@ -73,10 +74,12 @@ export function createBrowserScriptHost(signal?: AbortSignal): ScriptHost {
     };
     return {
         mapUrl: network.url,
-        request: network.request ? (url, init) => network.request!(url, init, "model") : undefined,
+        request: media?.request ?? (network.request ? (url, init) => network.request!(url, init, "model") : undefined),
         toBlob,
         toReferenceBlob: mobile ? rejectReference : undefined,
-        toDataUrl: mobile ? rejectReference : async (source) => {
+        appendFile: media?.appendFile,
+        storeAudioUrl: media?.storeAudioUrl,
+        toDataUrl: media?.toDataUrl ?? (mobile ? rejectReference : async (source) => {
             if (typeof source === "string" && source.startsWith("data:")) return source;
             const blob = await toBlob(source);
             return new Promise<string>((resolve, reject) => {
@@ -90,14 +93,14 @@ export function createBrowserScriptHost(signal?: AbortSignal): ScriptHost {
                 signal?.addEventListener("abort", abort, { once: true });
                 reader.readAsDataURL(blob);
             });
-        },
-        toPublicUrl: async (source) => {
+        }),
+        toPublicUrl: media?.toPublicUrl ?? (async (source) => {
             if (mobile && (typeof source !== "string" || !isPublicMediaUrl(source))) {
                 throw new ModelExecutionError("MODEL_MOBILE_REFERENCE_UNAVAILABLE");
             }
             const { toPublicMediaUrl } = await import("@workbench/services/object-storage");
             return toPublicMediaUrl(source, signal);
-        },
+        }),
         proxied: (url) => {
             const proxyBase = normalizeLocalProxyUrl(useConfigStore.getState().config.proxyUrl);
             return network.kind === "browser" && Boolean(proxyBase) && url.startsWith(`${proxyBase}/`);

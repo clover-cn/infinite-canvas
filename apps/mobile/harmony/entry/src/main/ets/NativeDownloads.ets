@@ -1,6 +1,11 @@
 import { common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
 import { fileIo, picker } from '@kit.CoreFileKit';
+import { MediaTarget, NativeMedia, validMediaTarget } from './NativeMedia';
+
+interface ExportRequest extends MediaTarget {
+  name: string;
+}
 
 interface Download {
   item: webview.WebDownloadItem;
@@ -15,9 +20,11 @@ export class NativeDownloads {
   private closed: boolean = false;
   private context: common.UIAbilityContext;
   private notify: (message: string) => void;
+  private media: NativeMedia;
 
-  constructor(context: common.UIAbilityContext, notify: (message: string) => void) {
+  constructor(context: common.UIAbilityContext, media: NativeMedia, notify: (message: string) => void) {
     this.context = context;
+    this.media = media;
     this.notify = notify;
   }
 
@@ -47,7 +54,10 @@ export class NativeDownloads {
       const download = this.pending.get(id);
       if (!download) return;
       this.pending.delete(id);
-      this.saving = this.saving.then(() => this.save(download));
+      this.saving = this.saving.then(async () => {
+        try { await this.save(download.path, download.name); }
+        finally { await this.remove(download.path); }
+      });
     });
     this.delegate.onDownloadFailed((item: webview.WebDownloadItem) => {
       const id = item.getGuid();
@@ -59,6 +69,28 @@ export class NativeDownloads {
       if (!this.closed) this.notify('下载失败，请重试');
     });
     controller.setDownloadDelegate(this.delegate);
+    controller.registerJavaScriptProxy(this, 'CanvasNativeFileExport', ['saveFile']);
+  }
+
+  saveFile(payload: string): boolean {
+    try {
+      const request = JSON.parse(payload) as ExportRequest;
+      if (this.closed || !validMediaTarget(request) || typeof request.name !== 'string') return false;
+      const name = request.name.replace(/[\\/:*?"<>|]/g, '_').trim() || '下载文件';
+      this.saving = this.saving.then(async () => {
+        try {
+          if (this.closed) return;
+          const entry = await this.media.find(request);
+          if (!entry) throw new Error('素材已不存在');
+          await this.save(entry.path, name);
+        } catch {
+          if (!this.closed) this.notify('保存失败，请重试');
+        }
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   close(): void {
@@ -76,16 +108,16 @@ export class NativeDownloads {
     }
   }
 
-  private async save(download: Download): Promise<void> {
+  private async save(path: string, name: string): Promise<void> {
     try {
       if (this.closed) return;
       const options = new picker.DocumentSaveOptions();
-      options.newFileNames = [download.name];
+      options.newFileNames = [name];
       const destinations = await new picker.DocumentViewPicker(this.context).save(options);
       if (!destinations[0]) return;
       const file = await fileIo.open(destinations[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
       try {
-        await fileIo.copyFile(download.path, file.fd);
+        await fileIo.copyFile(path, file.fd);
       } finally {
         await fileIo.close(file);
       }
@@ -93,8 +125,6 @@ export class NativeDownloads {
     } catch (error) {
       console.error('保存下载文件失败', error);
       if (!this.closed) this.notify('保存失败，请重试');
-    } finally {
-      await this.remove(download.path);
     }
   }
 
