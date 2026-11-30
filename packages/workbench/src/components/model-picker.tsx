@@ -7,6 +7,7 @@ import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
+import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { findGroupModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
 
 type ModelPickerProps = {
@@ -23,7 +24,9 @@ type ModelPickerProps = {
 
 export function ModelPicker({ id, config, value, onChange, capability, className, fullWidth = false, placeholder, onMissingConfig }: ModelPickerProps) {
     const pickerId = useId();
+    const mobile = useMobileWeb();
     const triggerRef = useRef<HTMLButtonElement>(null);
+    const popup = useRef<HTMLDivElement>(null);
     const searchInput = useRef<HTMLInputElement>(null);
     const list = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState(false);
@@ -98,6 +101,9 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                 </button>
             </PopoverTrigger>
             <PopoverContent
+                ref={popup}
+                tabIndex={-1}
+                aria-label="选择模型"
                 data-canvas-no-zoom
                 className="z-[1200] max-w-[calc(100vw-24px)] overflow-hidden rounded-md border bg-popover p-0 shadow-md"
                 style={{ width: "max(20rem, var(--radix-popover-trigger-width))" }}
@@ -107,7 +113,7 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                 avoidCollisions={false}
                 onOpenAutoFocus={(event) => {
                     event.preventDefault();
-                    searchInput.current?.focus();
+                    (mobile ? popup : searchInput).current?.focus({ preventScroll: true });
                 }}
                 onPointerDown={(event) => event.stopPropagation()}
                 onMouseDown={(event) => event.stopPropagation()}
