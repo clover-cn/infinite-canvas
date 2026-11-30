@@ -11,17 +11,28 @@ import { router } from "./router";
 import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
 import { canUseCanvas } from "@infinite-canvas/workbench/services/workbench-device";
 import { navigationTools } from "./navigation";
+import { showStartupError } from "./startup-screen";
 
 const mobilePreview = import.meta.env.MODE === "mobile-preview";
 if (!mobilePreview) initAnalytics();
 const tools = canUseCanvas() ? navigationTools : navigationTools.filter(({ slug }) => slug !== "canvas");
 document.body.style.fontFamily = '"SF Pro Display","SF Pro Text","PingFang SC","Microsoft YaHei","Helvetica Neue",sans-serif';
 
-createRoot(document.getElementById("root")!).render(
+function handleRouteError(error: unknown) {
+    showStartupError();
+    console.error("[web] route failed", error);
+}
+
+createRoot(document.getElementById("root")!, mobilePreview ? undefined : {
+    onUncaughtError(error) {
+        showStartupError();
+        reportError(error);
+    },
+}).render(
     <React.StrictMode>
         <NavigationContext.Provider value={tools}>
             <AppProviders>
-                <RouterProvider router={router} />
+                <RouterProvider router={router} onError={mobilePreview ? undefined : handleRouteError} />
             </AppProviders>
         </NavigationContext.Provider>
     </React.StrictMode>,
