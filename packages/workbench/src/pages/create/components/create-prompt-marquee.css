@@ -35,7 +35,7 @@
         animation-delay: -7s;
     }
 
-    .create-prompt-marquee:is([data-paused], :active) .create-prompt-track {
+    .create-prompt-marquee:active .create-prompt-track {
         animation-play-state: paused;
     }
 
