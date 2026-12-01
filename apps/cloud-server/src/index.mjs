@@ -139,7 +139,7 @@ syncSettings.subscribe((current, previous) => {
 });
 
 void runSweep();
-const server = app.listen(Number(process.env.PORT ?? 8080), process.env.HOST ?? "127.0.0.1");
+const server = app.listen(Number(process.env.PORT ?? 8180), process.env.HOST ?? "127.0.0.1");
 server.once("listening", () => {
     console.log("云服务已启动", server.address(), `协同存储=${syncStorage.type}`);
     console.log(`管理后台：http://localhost:${server.address().port}/admin/`);

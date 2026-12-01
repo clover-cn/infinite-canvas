@@ -15,7 +15,7 @@
 | `CLOUD_WEB_ORIGINS` | 逗号分隔的 Web 来源白名单，如 `https://app.example.com,http://localhost:3000` |
 | `CLOUD_USAGE_REQUESTS_PER_MINUTE` | 统计入口单个来源每分钟的请求上限，由部署者显式填写，超额返回 429 |
 | `CLOUD_TRUST_PROXY` | 可选，可信反向代理的 IP 或网段。直接连接时留空 |
-| `HOST` / `PORT` | 监听地址与端口，默认 `127.0.0.1` 和 `8080` |
+| `HOST` / `PORT` | 监听地址与端口，默认 `127.0.0.1` 和 `8180` |
 
 `GET /health` 检查数据库连通性。`POST /v1/usage` 只接收平台、版本、当日安装标识和云同步状态。统计按上海自然日划分，同一安装归入该日最后上报的平台版本和云同步状态。服务保存当日标识的 HMAC，跨天将去重记录归并为计数并删除标识。反向代理也应限制匿名入口的全局流量，并避免记录统计请求正文和管理令牌。服务内的来源限流按进程计数，多实例部署时由入口代理执行全站限流。
 
@@ -23,7 +23,7 @@
 
 ## 网页后台
 
-运行 `pnpm start:cloud`，打开服务地址的 `/admin/`，输入 `.env` 中的 `CLOUD_ADMIN_TOKEN`。默认本机入口为 [云服务管理](http://localhost:8080/admin/)。访问服务根路径会进入后台。管理令牌仅保存在当前页面内存中，退出或刷新后需重新输入。
+运行 `pnpm start:cloud`，打开服务地址的 `/admin/`，输入 `.env` 中的 `CLOUD_ADMIN_TOKEN`。默认本机入口为 [云服务管理](http://localhost:8180/admin/)。访问服务根路径会进入后台。管理令牌仅保存在当前页面内存中，退出或刷新后需重新输入。
 
 「使用统计」可选择起止日期，查看 Web、Android、鸿蒙的活跃安装数、版本与云同步状态。跨天的平台卡片显示每日活跃安装数之和，同一安装连续几天活跃会计入相应天数。
 
@@ -33,7 +33,7 @@
 
 Vite Web 和移动端包内工作台读取 `VITE_CLOUD_SERVICE_URL` 和 `VITE_CLOUD_RELEASE_CHANNEL`。发行环境使用 HTTPS，渠道默认为 `stable`，也可使用 `preview`。Web 额外设置 `VITE_CLOUD_WEB_BUILD_ID`，填此次部署的唯一构建 ID。静态 Web Docker 运行时使用同名变量去掉 `VITE_` 前缀。启用后官方统计使用本服务，在「设置 → 偏好设置」可关闭「匿名使用统计」。
 
-本机联调时，在 `apps/web/.env.development.local` 设置 `VITE_CLOUD_SERVICE_URL=http://127.0.0.1:8080`，将 `http://localhost:3000` 加入服务端的 `CLOUD_WEB_ORIGINS`，运行 `pnpm start:cloud` 和 `pnpm dev:web`，再打开 `http://localhost:3000`。点击页面右上角的齿轮进入设置。开发模式允许本机页面访问本机 HTTP 云服务，局域网地址仍要求 HTTPS。
+本机联调时，在 `apps/web/.env.development.local` 设置 `VITE_CLOUD_SERVICE_URL=http://127.0.0.1:8180`，将 `http://localhost:3000` 加入服务端的 `CLOUD_WEB_ORIGINS`，运行 `pnpm start:cloud` 和 `pnpm dev:web`，再打开 `http://localhost:3000`。点击页面右上角的齿轮进入设置。开发模式允许本机页面访问本机 HTTP 云服务，局域网地址仍要求 HTTPS。
 
 移动安装包在 `mobile-preview` 模式下读取配置。配置真机可访问的 HTTPS 地址并重新打包，详见 [Android 和鸿蒙打包说明](../mobile/README.md#匿名使用统计与版本更新)。
 
