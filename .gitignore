@@ -4,6 +4,8 @@ node_modules/
 .pnpm-store/
 .env*
 !.env*.example
+!apps/web/.env.development.local
+!apps/web/.env.mobile-preview.local
 data/
 *.log
 *.tsbuildinfo
