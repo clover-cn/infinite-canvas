@@ -49,7 +49,7 @@ test("上传与软件源安装解压到插件目录，同名替换保留启用�
     const directory = await mkdtemp(path.join(tmpdir(), "canvas-plugin-install-"));
     const storage = await FsStorage.open(path.join(directory, "workspace"));
     const manager = new PluginManager(storage);
-    let version = "1.0.0", css = ".fixture { color: red }";
+    let version = "1.0.0", css = ".fixture { color: red }", disconnectedPath: string | undefined;
     const bundle = () => archiveOf({
         "package.json": JSON.stringify({ name: "canvas-plugin-fixture", version, description: "测试" }),
         "dist/client.js": "export default {};", "dist/client.js.files.json": JSON.stringify({ files: ["dist/client.js", "dist/plugin.css"], styles: ["dist/plugin.css"] }),
@@ -57,6 +57,7 @@ test("上传与软件源安装解压到插件目录，同名替换保留启用�
     });
     let origin = "";
     const registry = createServer(async (req, res) => {
+        if (disconnectedPath && req.url === disconnectedPath) { req.socket.destroy(); return; }
         const bytes = await bundle();
         if (req.url === "/fixture.tgz") { res.end(bytes); return; }
         if (req.url === "/index.json") {
@@ -114,4 +115,9 @@ test("上传与软件源安装解压到插件目录，同名替换保留启用�
     await manager.remove("fixture");
     await assert.rejects(manager.readClientFile("fixture", "2.0.0", updated.clientFiles!.generation, "dist/plugin.css"), { code: "PLUGIN_NOT_FOUND" });
     assert.equal(await readFile(path.join(directory, "workspace", "plugins", "upload-fixture", "client.js"), "utf8"), "export default {};");
+    disconnectedPath = "/index.json";
+    const unavailable = await fetch(`${api}/api/plugins/index`);
+    assert.deepEqual(await unavailable.json(), { code: "PLUGIN_DOWNLOAD_FAILED" });
+    disconnectedPath = "/fixture.tgz";
+    await assert.rejects(manager.install({ name: "canvas-plugin-fixture", version: "latest", host: "1.0.0" }), { code: "PLUGIN_DOWNLOAD_FAILED" });
 });

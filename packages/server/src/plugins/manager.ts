@@ -18,8 +18,16 @@ function isPluginFolder(name: string) {
 }
 
 async function fetchResource(url: string, signal?: AbortSignal) {
-    const response = await fetch(url, { signal });
-    if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
+    const response = await fetch(url, { signal }).catch((error: unknown) => {
+        signal?.throwIfAborted();
+        const cause = error instanceof Error ? error.cause as NodeJS.ErrnoException | undefined : undefined;
+        logger.warn("插件下载源连接失败", { host: new URL(url).hostname, code: cause?.code ?? (error instanceof Error ? error.name : undefined) });
+        throw new PluginError("PLUGIN_DOWNLOAD_FAILED", { cause: error });
+    });
+    if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
+    }
     return response;
 }
 
