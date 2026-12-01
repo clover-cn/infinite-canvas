@@ -20,7 +20,8 @@ import { createCanvasMcpServer } from "./mcp.js";
 import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
 import type { WorkspaceRuns } from "./workspace-runs.js";
 
-type HostOptions = { storage: FsStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager; runs?: WorkspaceRuns; sharing?: () => boolean; admin?: (app: express.Express) => void };
+type HostOptions = { storage: FsStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager; runs?: WorkspaceRuns; sharing?: () => boolean; syncing?: () => boolean; admin?: (app: express.Express) => void };
+type LanStateSource = { snapshot: () => unknown; subscribe: (listener: (state: unknown) => void) => () => void };
 
 export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: HostOptions) {
     const app = express();
@@ -41,10 +42,10 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         if (req.method === "OPTIONS" && (req.headers["access-control-request-method"] || !/^\/api\/network\/sync\/?$/i.test(req.path))) return void res.sendStatus(204);
         const protectedRoute = storageRequest || /^\/(?:mcp|api\/tools(?:\/list)?)\/?$/i.test(req.path) || ["/canvas/state", "/canvas/activate", "/canvas/result"].includes(req.path) && req.method === "POST";
         if (protectedRoute && !sameOrigin) return void res.sendStatus(403);
-        if (req.path.startsWith("/api/lan/admin") && !["GET", "HEAD"].includes(req.method) && !origin) return void res.sendStatus(403);
+        if (/^\/api\/lan\/(?:admin|client)(?:\/|$)/.test(req.path) && !["GET", "HEAD"].includes(req.method) && !origin) return void res.sendStatus(403);
         next();
     });
-    if (options) mountStorage(app, options.storage, options.sharing);
+    if (options) mountStorage(app, options.storage, options.syncing ?? options.sharing);
     if (options) mountNetwork(app);
     app.get("/api/lan/session", (_req, res) => res.json({ remote: false, enabled: Boolean(options?.sharing?.()) }));
     app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
@@ -128,7 +129,7 @@ function workspaceOwner(clientId: unknown) {
 }
 
 // 推送改用 WebSocket：浏览器对同一地址最多 6 个普通连接，长连接会让多开的页面卡住，WebSocket 不占这部分名额。
-export function mountEventSockets(http: Server, session: CanvasSession, storage: FsStorage, runs?: WorkspaceRuns) {
+export function mountEventSockets(http: Server, session: CanvasSession, storage: FsStorage, runs?: WorkspaceRuns, lanState?: LanStateSource) {
     const sockets = new WebSocketServer({ noServer: true });
     http.on("upgrade", (req, socket, head) => {
         const url = new URL(req.url!, "http://127.0.0.1");
@@ -142,11 +143,15 @@ export function mountEventSockets(http: Server, session: CanvasSession, storage:
                 const unsubscribe = runs?.subscribe((run) => {
                     if (client.readyState === 1) client.send(JSON.stringify({ type: "run", data: run }));
                 });
+                const unsubscribeLan = lanState?.subscribe((state) => {
+                    if (client.readyState === 1) client.send(JSON.stringify({ type: "lan", data: state }));
+                });
                 client.on("close", () => {
                     unsubscribe?.();
+                    unsubscribeLan?.();
                     disconnect?.();
                 });
-                return watchStorage(client, storage, undefined, runs?.snapshot());
+                return watchStorage(client, storage, undefined, runs?.snapshot(), lanState?.snapshot());
             }
             const clientId = url.searchParams.get("clientId");
             if (!clientId) return void client.close(1008);

@@ -18,12 +18,20 @@ import { CloudSyncError, createCloudClient, pairCloud, type CloudConnection, typ
 
 type LanConnection = { kind?: "lan"; address: string; fingerprint: string; workspace: string; token: string; id: string };
 type Connection = LanConnection | CloudConnection;
+export type LocalLanState = {
+    sharing: boolean;
+    hostAddress?: string;
+    client: { phase: "idle" | "connecting" | "online" | "offline" | "unauthorized"; address?: string; error?: string; saved: boolean };
+};
 type Status = {
     kind?: "lan" | "cloud";
     address?: string;
     phase: "idle" | "connecting" | "online" | "offline" | "unauthorized" | "expired" | "stale";
     error?: string;
     cloud?: CloudStatus;
+    hostSharing?: boolean;
+    hostAddress?: string;
+    savedLan?: boolean;
 };
 type ManifestRow = Pick<LanSyncRow, "collection" | "key" | "revision">;
 type Entry = Pick<LanSyncRow, "collection" | "key" | "value">;
@@ -32,6 +40,7 @@ const basePath = "/api/lan/sync";
 const tabId = nanoid();
 const observers = new Set<() => void>();
 let status: Status = { phase: "idle" };
+let localMode = false;
 let current: Connection | undefined;
 let controller: AbortController | undefined;
 let useStorage: StorageAdapter | undefined;
@@ -45,6 +54,49 @@ export function getLanSyncStatus() { return status; }
 export function subscribeLanSyncStatus(listener: () => void) {
     observers.add(listener);
     return () => { observers.delete(listener); };
+}
+
+/** 启用本地服务代理模式，由本机服务端执行局域网客户端同步并与主机共享互斥。 */
+export function enableLocalLanSync() {
+    localMode = true;
+}
+
+/** 接收本地服务通过 WebSocket 或 HTTP 返回的最新局域网共享与客户端同步状态。 */
+export function receiveLocalLanState(state: LocalLanState) {
+    localMode = true;
+    const active = state.client.phase !== "idle" || Boolean(state.client.address);
+    const next: Status = {
+        kind: active ? "lan" : undefined,
+        address: state.client.address,
+        phase: state.client.phase,
+        error: state.client.error,
+        hostSharing: state.sharing,
+        hostAddress: state.hostAddress,
+        savedLan: state.client.saved,
+    };
+    if (
+        status.kind === next.kind &&
+        status.address === next.address &&
+        status.phase === next.phase &&
+        status.error === next.error &&
+        status.hostSharing === next.hostSharing &&
+        status.hostAddress === next.hostAddress &&
+        status.savedLan === next.savedLan
+    ) return;
+    status = next;
+    observers.forEach((listener) => listener());
+}
+
+async function requestLocalLan(path: string, init?: RequestInit) {
+    const response = await fetch("/api/lan/client" + path, init);
+    const data = await response.json().catch(() => null) as (LocalLanState & { message?: string }) | null;
+    if (!response.ok) throw new Error(data?.message || "操作失败，请重试。");
+    if (data) receiveLocalLanState(data);
+    return data as LocalLanState;
+}
+
+export function refreshLocalLanState() {
+    return requestLocalLan("", { cache: "no-store" });
 }
 
 function publish(phase: Status["phase"], error?: string) {
@@ -79,6 +131,14 @@ function lanAddress(address: string) {
 }
 
 export async function pairLanSync(address: string, code: string, fingerprint = "") {
+    if (localMode) {
+        await requestLocalLan("/pair", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ address, code, fingerprint }),
+        });
+        return;
+    }
     const target = { address: lanAddress(address), fingerprint: fingerprint.replace(/:/g, "").trim().toLowerCase() };
     if (isNativeWorkbench() && !/^[0-9a-f]{64}$/.test(target.fingerprint)) throw new Error("证书指纹格式无效。");
     let response: Response;
@@ -112,6 +172,10 @@ export async function useLanSyncConnection(connection: LanConnection) {
 }
 
 export async function disconnectLanSync() {
+    if (localMode) {
+        await requestLocalLan("", { method: "DELETE" });
+        return;
+    }
     await directory.removeItem("connection");
     controller?.abort();
     setLanRunTransport();
@@ -175,11 +239,21 @@ export function currentCloudRecoveryCode() {
 }
 
 export async function canSwitchSync(kind: "lan" | "cloud") {
+    if (localMode) {
+        if (kind !== "lan") return false;
+        const state = await refreshLocalLanState();
+        return state.client.saved;
+    }
     const saved = await directory.getItem<Connection>(`${kind}-pairing`);
     return !!saved && (saved.kind !== "cloud" || saved.address === cloudServerAddress());
 }
 
 export async function switchSync(kind: "lan" | "cloud") {
+    if (localMode) {
+        if (kind !== "lan") throw new Error("此设备没有已保存的配对。");
+        await requestLocalLan("/reconnect", { method: "POST" });
+        return;
+    }
     const saved = await directory.getItem<Connection>(`${kind}-pairing`);
     if (!saved || saved.kind === "cloud" && saved.address !== cloudServerAddress()) throw new Error("此设备没有已保存的配对。");
     await directory.setItem("connection", saved);

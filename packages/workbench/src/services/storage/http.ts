@@ -12,8 +12,10 @@ import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
 import { callScriptDirectoryKey } from "@infinite-canvas/shared/models";
 import { openLocalSocket } from "@workbench/lib/local-socket";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, workspaceClientId } from "../lan-workspace";
+import { enableLocalLanSync, receiveLocalLanState, type LocalLanState } from "./lan-sync";
 
 export function createHttpStorage(): StorageAdapter & { subscribeChannels(listener: () => void): () => void } {
+    enableLocalLanSync();
     const clientId = workspaceClientId || crypto.randomUUID();
     const listeners = new Map<string, Set<(key: string | null) => void>>();
     const channelListeners = new Set<() => void>();
@@ -30,8 +32,10 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
     const closeSocket = openLocalSocket(`/api/storage/events?clientId=${clientId}`, (type, data) => {
         if (type === "ready") {
             listeners.forEach((callbacks) => callbacks.forEach((listener) => listener(null)));
+            if (data?.lan) receiveLocalLanState(data.lan as LocalLanState);
             return receiveWorkspaceRuns(data?.runs ?? []);
         }
+        if (type === "lan") return receiveLocalLanState(data as LocalLanState);
         if (type === "run") return receiveWorkspaceRun(data);
         const change = data as StorageChange;
         if (change.clientId === clientId) return;

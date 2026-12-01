@@ -40,7 +40,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     const actions = binding ? resolveApplicationActions({ variant, region, showConfig, canvasScope }, binding) : [];
 
     return <div data-slot="user-status-actions" data-region={region} className={region === "canvas-leading" ? "flex min-w-0 items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
-        {region === "status" && storage.kind === "browser" && <LanSyncDialog className={applicationActionClassName} style={style} />}
+        {region === "status" && <LanSyncDialog className={applicationActionClassName} style={style} />}
         {region === "status" && storage.kind === "browser" && hasCloudService() && <CloudSyncDialog className={applicationActionClassName} style={style} />}
         {actions.filter(({ item }) => (!mobileWeb || item.id !== "builtin:agent") && (item.type !== "route" || canOpenWorkbenchPath(item.to))).map(({ item, ctx, entry, assertActive }) => {
             const failed = (error: unknown) => {

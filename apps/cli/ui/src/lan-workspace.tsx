@@ -1,32 +1,46 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Network } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import {
+    disconnectLanSync, getLanSyncStatus, receiveLocalLanState, subscribeLanSyncStatus, type LocalLanState,
+} from "@infinite-canvas/workbench/services/storage/lan-sync";
 
-type LanHost = { addresses: string[]; address?: string; devices: { id: string; name: string }[] };
+type LanHost = { addresses: string[]; address?: string; devices: { id: string; name: string }[]; client?: LocalLanState["client"] };
 type Pairing = { address: string; code: string; fingerprint: string; qr: string };
 const endpoint = "/api/lan/admin";
 
 async function request<T>(path = "", options?: RequestInit): Promise<T> {
     const response = await fetch(endpoint + path, options);
-    if (!response.ok) throw new Error("暂时无法更改局域网共享，请检查网卡和端口后重试。");
-    return response.json();
+    const data = await response.json().catch(() => null) as (T & { message?: string }) | null;
+    if (!response.ok) throw new Error(data?.message || "暂时无法更改局域网共享，请检查网卡和端口后重试。");
+    return data as T;
 }
 
 export default function LanWorkspacePage() {
+    const syncStatus = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const [host, setHost] = useState<LanHost>();
     const [selected, setSelected] = useState("");
     const [pairing, setPairing] = useState<Pairing>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
+    const clientActive = syncStatus.kind === "lan" && (syncStatus.phase !== "idle" || Boolean(syncStatus.address));
+
+    function applyHost(value: LanHost) {
+        setHost(value);
+        if (value.client) {
+            receiveLocalLanState({ sharing: Boolean(value.address), hostAddress: value.address, client: value.client });
+        }
+    }
+
     useEffect(() => {
         const controller = new AbortController();
         void request<LanHost>("", { signal: controller.signal }).then((value) => {
             if (controller.signal.aborted) return;
-            setHost(value);
-            setSelected(value.addresses[0] ?? "");
+            applyHost(value);
+            setSelected((prev) => prev && value.addresses.includes(prev) ? prev : (value.addresses[0] ?? ""));
         }).catch((reason) => { if (!controller.signal.aborted) setError(reason.message); });
         return () => controller.abort();
-    }, []);
+    }, [syncStatus.hostSharing, syncStatus.hostAddress]);
 
     async function update(action: () => Promise<void>) {
         setBusy(true);
@@ -38,7 +52,7 @@ export default function LanWorkspacePage() {
 
     const share = (address: string | null) => update(async () => {
         setPairing(undefined);
-        setHost(await request<LanHost>("", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ address }) }));
+        applyHost(await request<LanHost>("", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ address }) }));
     });
 
     return <main className="h-full overflow-auto px-6 py-10 text-foreground sm:px-10">
@@ -47,6 +61,13 @@ export default function LanWorkspacePage() {
                 <Network aria-hidden className="size-6" /><h1 className="text-2xl font-semibold">局域网工作区</h1>
             </header>
             {error && <p role="alert" className="mb-4 text-sm text-destructive">{error}</p>}
+            {clientActive && !host?.address && <section role="status" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-4 text-sm">
+                <div className="min-w-0 space-y-1">
+                    <p className="font-medium text-foreground">当前正在同步其他局域网主机{syncStatus.address ? `（${syncStatus.address}）` : ""}</p>
+                    <p className="text-muted-foreground">为防止套娃同步，请先断开当前局域网同步，再将本机开启为局域网主机。</p>
+                </div>
+                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void update(() => disconnectLanSync())}>断开同步</Button>
+            </section>}
             {host && <>
                 <p className="mb-4 text-sm text-muted-foreground">已配对设备可同步模型渠道、API Key 和自定义调用脚本。</p>
                 <div className="flex flex-wrap items-center gap-3">
@@ -56,10 +77,10 @@ export default function LanWorkspacePage() {
                         <Button type="button" variant="outline" disabled={busy} onClick={() => void share(null)}>关闭共享</Button>
                     </> : <>
                         <label htmlFor="lan-address" className="text-sm font-medium">局域网地址</label>
-                        <select id="lan-address" value={selected} onChange={(event) => setSelected(event.target.value)} className="rounded-md border bg-background px-3 py-2 text-sm">
+                        <select id="lan-address" value={selected} disabled={busy || clientActive} onChange={(event) => setSelected(event.target.value)} className="rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-50">
                             {host.addresses.length ? host.addresses.map((address) => <option key={address}>{address}</option>) : <option value="">没有可用的局域网地址</option>}
                         </select>
-                        <Button type="button" disabled={busy || !selected} onClick={() => void share(selected)}>开启共享</Button>
+                        <Button type="button" disabled={busy || clientActive || !selected} onClick={() => void share(selected)}>开启共享</Button>
                     </>}
                 </div>
                 {pairing && <section className="mt-7 grid items-start gap-5 rounded-lg border p-5 sm:grid-cols-[160px_1fr]">
@@ -73,12 +94,12 @@ export default function LanWorkspacePage() {
                 {host.address && <section className="mt-8">
                     <div className="flex items-center justify-between border-b pb-2">
                         <h2 className="font-semibold">已配对设备</h2>
-                        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void update(async () => setHost(await request<LanHost>()))}>刷新</Button>
+                        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void update(async () => applyHost(await request<LanHost>()))}>刷新</Button>
                     </div>
                     {host.devices.length ? <ul className="divide-y">
                         {host.devices.map(({ id, name }) => <li className="flex items-center justify-between gap-3 py-2" key={id}>
                             <span className="min-w-0 truncate text-sm">{name}</span>
-                            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void update(async () => setHost(await request<LanHost>(`/devices/${id}`, { method: "DELETE" })))}>撤销</Button>
+                            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void update(async () => applyHost(await request<LanHost>(`/devices/${id}`, { method: "DELETE" })))}>撤销</Button>
                         </li>)}
                     </ul> : <p className="py-3 text-sm text-muted-foreground">还没有设备配对。</p>}
                 </section>}

@@ -1,9 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { Link } from "react-router-dom";
 import { Network, ScanLine } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { canSwitchSync, disconnectLanSync, getLanSyncStatus, pairLanSync, subscribeLanSyncStatus, switchSync } from "@workbench/services/storage/lan-sync";
+import { storage } from "@workbench/services/storage/runtime";
 import { isNativeWorkbench } from "@workbench/services/workbench-device";
 
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
@@ -18,6 +20,9 @@ const phaseText = {
 export function LanSyncDialog({ className, style }: { className: string; style?: React.CSSProperties }) {
     const status = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const native = isNativeWorkbench();
+    const serverMode = storage.kind === "server";
+    const needsFingerprint = native || serverMode;
+    const hostSharing = serverMode && Boolean(status.hostSharing);
     const scanner = native ? (window as Window & { CanvasLanScan?: Scanner }).CanvasLanScan : undefined;
     const [open, setOpen] = useState(false);
     const [address, setAddress] = useState("");
@@ -29,7 +34,10 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
 
     function changeOpen(next: boolean) {
         setOpen(next);
-        if (next) void canSwitchSync("lan").then(setSaved, () => setSaved(false));
+        if (next) {
+            setError("");
+            void canSwitchSync("lan").then(setSaved, () => setSaved(false));
+        }
     }
 
     useEffect(() => {
@@ -62,9 +70,25 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
         } finally { setBusy(false); }
     }
 
+    async function disconnect() {
+        setBusy(true);
+        setError("");
+        try {
+            await disconnectLanSync();
+        } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "断开同步失败，请重试。");
+        } finally { setBusy(false); }
+    }
+
+    const triggerTitle = hostSharing
+        ? "局域网同步（本机正在共享）"
+        : status.kind === "lan" && status.phase === "online"
+            ? "局域网同步（已连接）"
+            : "局域网同步";
+
     return <Dialog.Root open={open} onOpenChange={changeOpen}>
         <Dialog.Trigger asChild>
-            <button type="button" className={className} style={style} title="局域网同步" aria-label="局域网同步">
+            <button type="button" className={className} style={style} title={triggerTitle} aria-label={triggerTitle}>
                 <Network className="size-4" />
             </button>
         </Dialog.Trigger>
@@ -73,35 +97,55 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
             <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(440px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg">
                 <Dialog.Title className="text-base font-semibold">局域网同步</Dialog.Title>
                 <Dialog.Description className="mt-2 text-sm text-muted-foreground">连接后，画布、创作记录、资产、模型渠道（含 API Key）和自定义调用脚本会与共享工作区合并。</Dialog.Description>
-                <div role="status" className="my-3 text-sm">{status.kind === "cloud" ? "正在使用云端同步。连接局域网主机后会切换同步方式。" : status.error ?? phaseText[status.phase]}</div>
-                {status.kind === "lan" && status.address && status.phase !== "unauthorized" ? <div className="space-y-3">
-                    <p className="break-all font-mono text-sm">{status.address}</p>
-                    <Button type="button" variant="outline" onClick={() => void disconnectLanSync()}>断开同步</Button>
-                    <Dialog.Close asChild><Button type="button" variant="ghost" className="ml-2">关闭</Button></Dialog.Close>
-                </div> : <form onSubmit={submit} className="space-y-3">
-                    {saved && status.kind !== "lan" && <Button type="button" variant="outline" disabled={busy} onClick={() => {
-                        setBusy(true);
-                        void switchSync("lan").then(() => setError(""), (reason) => setError(reason instanceof Error ? reason.message : "无法切换同步方式。")).finally(() => setBusy(false));
-                    }}>连接已配对的主机</Button>}
-                    {scanner && <Button type="button" variant="outline" onClick={() => {
-                        if (scanner.scan) scanner.scan();
-                        else scanner.postMessage?.("scan");
-                    }}><ScanLine className="size-4" />扫描配对二维码</Button>}
-                    <label className="block space-y-1 text-sm"><span>主机 HTTPS 地址</span>
-                        <Input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="https://192.168.1.20:17371" required />
-                    </label>
-                    <label className="block space-y-1 text-sm"><span>一次性配对码</span>
-                        <Input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" required />
-                    </label>
-                    {native && <label className="block space-y-1 text-sm"><span>证书 SHA-256 指纹</span>
-                        <Input value={fingerprint} onChange={(event) => setFingerprint(event.target.value)} autoComplete="off" required />
-                    </label>}
-                    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                {hostSharing ? <div className="mt-4 space-y-4">
+                    <div role="status" className="rounded-lg border bg-muted/40 p-3 text-sm text-foreground">
+                        <p>本机已开启局域网共享{status.hostAddress ? `（${status.hostAddress}）` : ""}，不能同时连接其他局域网主机。</p>
+                        <p className="mt-1 text-muted-foreground">如需连接其他主机，请先前往「局域网工作区」关闭本机共享。</p>
+                    </div>
                     <div className="flex justify-end gap-2">
                         <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
-                        <Button type="submit" disabled={busy}>{busy ? "正在连接…" : "配对并同步"}</Button>
+                        <Button asChild variant="outline">
+                            <Link to="/lan" onClick={() => setOpen(false)}>前往局域网工作区</Link>
+                        </Button>
                     </div>
-                </form>}
+                </div> : <>
+                    <div role="status" className="my-3 text-sm">{status.kind === "cloud" ? "正在使用云端同步。连接局域网主机后会切换同步方式。" : status.error ?? phaseText[status.phase]}</div>
+                    {status.kind === "lan" && status.address && status.phase !== "unauthorized" ? <div className="space-y-3">
+                        <p className="break-all font-mono text-sm">{status.address}</p>
+                        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                        <div className="flex items-center gap-2">
+                            <Button type="button" variant="outline" disabled={busy} onClick={() => void disconnect()}>断开同步</Button>
+                            <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
+                        </div>
+                    </div> : <form onSubmit={submit} className="space-y-3">
+                        {saved && status.kind !== "lan" && <Button type="button" variant="outline" disabled={busy} onClick={() => {
+                            setBusy(true);
+                            setError("");
+                            void switchSync("lan").catch((reason) => setError(reason instanceof Error ? reason.message : "无法切换同步方式。")).finally(() => setBusy(false));
+                        }}>连接已配对的主机</Button>}
+                        {scanner && <Button type="button" variant="outline" onClick={() => {
+                            if (scanner.scan) scanner.scan();
+                            else scanner.postMessage?.("scan");
+                        }}><ScanLine className="size-4" />扫描配对二维码</Button>}
+                        <label className="block space-y-1 text-sm"><span>主机 HTTPS 地址</span>
+                            <Input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="https://192.168.1.20:17371" required />
+                        </label>
+                        <label className="block space-y-1 text-sm"><span>一次性配对码</span>
+                            <Input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" required />
+                        </label>
+                        {needsFingerprint && <label className="block space-y-1 text-sm"><span>证书 SHA-256 指纹</span>
+                            <Input value={fingerprint} onChange={(event) => setFingerprint(event.target.value)} autoComplete="off" required />
+                        </label>}
+                        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                        <div className="flex justify-end gap-2">
+                            {status.kind === "lan" && status.phase === "unauthorized" && (
+                                <Button type="button" variant="outline" disabled={busy} onClick={() => void disconnect()}>断开同步</Button>
+                            )}
+                            <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
+                            <Button type="submit" disabled={busy}>{busy ? "正在连接…" : "配对并同步"}</Button>
+                        </div>
+                    </form>}
+                </>}
             </Dialog.Content>
         </Dialog.Portal>
     </Dialog.Root>;

@@ -167,7 +167,7 @@ export function mountStorage(app: Express, storage: FsStorage, shared = () => fa
     });
 }
 
-export function watchStorage(socket: WebSocket, storage: FsStorage, allow?: (collection: string) => boolean, runs?: unknown) {
+export function watchStorage(socket: WebSocket, storage: FsStorage, allow?: (collection: string) => boolean, runs?: unknown, lan?: unknown) {
     const unsubscribe = storage.subscribe((event) => {
         if (!allow && event.collection === "privateChannels" && event.key === "channels") {
             socket.send(JSON.stringify({ type: "change", data: { collection: "channels", key: event.key, clientId: event.clientId } }));
@@ -176,5 +176,5 @@ export function watchStorage(socket: WebSocket, storage: FsStorage, allow?: (col
         if (allow ? allow(event.collection) : publicStorageCollections.some((name) => name === event.collection) || event.collection.startsWith("plugin:") || event.collection.startsWith("plugin-files:")) socket.send(JSON.stringify({ type: "change", data: event }));
     });
     socket.on("close", unsubscribe);
-    socket.send(JSON.stringify({ type: "ready", data: { runs } }));
+    socket.send(JSON.stringify({ type: "ready", data: { runs, ...(lan !== undefined && { lan }) } }));
 }
