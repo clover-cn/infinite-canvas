@@ -48,6 +48,19 @@ function canvasFixture(id: string, nodes: CanvasNodeData[] = [], selected: strin
     return session;
 }
 
+test("本地服务的插件文件请求使用不同的 UUID 实例标识", async (t) => {
+    const { openClientFiles } = await import("../src/lib/plugins/client-files");
+    adapter.clientBase = (_record, instance) => `https://localhost/files/${z.string().uuid().parse(instance)}/`;
+    t.after(() => { delete adapter.clientBase; });
+    const record: InstalledPlugin = { package: pkg, enabled: true, installedAt: "", registry: "",
+        clientFiles: { generation: "abc", files: ["dist/client.js"], styles: [] } };
+    const first = await openClientFiles(record, new PluginScope());
+    const second = await openClientFiles(record, new PluginScope());
+    assert.ok(first.endsWith("/dist/client.js"));
+    assert.ok(second.endsWith("/dist/client.js"));
+    assert.notEqual(first, second);
+});
+
 test("构建后的插件共享宿主 React、Hooks 和标准 JSX 运行时", async (t) => {
     const { mkdtemp, writeFile, readFile, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");

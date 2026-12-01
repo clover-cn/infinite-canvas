@@ -66,15 +66,14 @@ export function developmentFilesBase(record: InstalledPlugin, instance: string) 
 }
 
 export async function openClientFiles(record: InstalledPlugin, scope: PluginScope) {
-    const instance = nanoid();
     let base: string;
-    if (record.local) base = developmentFilesBase(record, instance);
-    else if (plugins.clientBase) base = plugins.clientBase(record, instance);
+    if (record.local) base = developmentFilesBase(record, nanoid());
+    else if (plugins.clientBase) base = plugins.clientBase(record, crypto.randomUUID());
     else {
         const app = new URL(import.meta.env.BASE_URL, location.origin);
         await workerReady(app, scope.signal);
         scope.assertActive();
-        base = new URL(`__plugin_modules__/${encodeURIComponent(record.package.infiniteCanvas.id)}/${encodeURIComponent(record.package.version)}/${record.clientFiles!.generation}/${instance}/`, app).href;
+        base = new URL(`__plugin_modules__/${encodeURIComponent(record.package.infiniteCanvas.id)}/${encodeURIComponent(record.package.version)}/${record.clientFiles!.generation}/${nanoid()}/`, app).href;
         mounts.set(base, { record, scope });
         scope.signal.addEventListener("abort", () => {
             mounts.delete(base);
