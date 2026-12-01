@@ -7,10 +7,15 @@ import android.util.Base64OutputStream
 import java.io.File
 import java.io.FilterInputStream
 import java.io.OutputStream
-import java.net.URI
+import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.Proxy
+import java.net.SocketTimeoutException
+import java.net.URI
 import java.security.MessageDigest
 import java.security.cert.CertificateException
+import java.security.cert.CertificateExpiredException
+import java.security.cert.CertificateNotYetValidException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,7 +35,9 @@ private fun localSyncEndpoint(endpoint: URI): Boolean {
         endpoint.normalize() == endpoint && (parts[0] == 10 || parts[0] == 172 && parts[1] in 16..31 || parts[0] == 192 && parts[1] == 168)
 }
 
-/** 仅对已配对的同步请求使用主机证书指纹。 */
+private class SyncFingerprintException : CertificateException()
+
+/** 配对与后续同步均校验主机证书的有效期和指纹。 */
 private fun pinnedTls(fingerprint: String): SSLContext {
     val expected = fingerprint.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     val trust = object : X509TrustManager {
@@ -38,15 +45,26 @@ private fun pinnedTls(fingerprint: String): SSLContext {
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {
             val leaf = chain.firstOrNull() ?: throw CertificateException()
+            if (!MessageDigest.isEqual(expected, MessageDigest.getInstance("SHA-256").digest(leaf.encoded))) throw SyncFingerprintException()
             leaf.checkValidity()
-            if (!MessageDigest.isEqual(expected, MessageDigest.getInstance("SHA-256").digest(leaf.encoded))) throw CertificateException()
         }
     }
     return SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
 }
 
-private fun responseError(status: Int, reason: String, networkError: Boolean = false): WebResourceResponse {
-    val headers = if (networkError) responseHeaders + ("X-Canvas-Native-Network-Error" to "1") else responseHeaders
+private fun syncNetworkError(error: Exception): String {
+    for (cause in generateSequence<Throwable>(error) { it.cause }) {
+        when (cause) {
+            is CertificateNotYetValidException, is CertificateExpiredException -> return "lan-certificate-time"
+            is SyncFingerprintException -> return "lan-certificate-fingerprint"
+            is ConnectException, is NoRouteToHostException, is SocketTimeoutException -> return "lan-connection"
+        }
+    }
+    return "1"
+}
+
+private fun responseError(status: Int, reason: String, networkError: String? = null): WebResourceResponse {
+    val headers = if (networkError != null) responseHeaders + ("X-Canvas-Native-Network-Error" to networkError) else responseHeaders
     return WebResourceResponse("application/json", "utf-8", status, reason, headers, "{}".byteInputStream())
 }
 
@@ -205,9 +223,9 @@ internal class NativeHttp(private val media: NativeMedia) {
                 }
             }
             return WebResourceResponse(mimeType, encoding, status, if (status < 300) "OK" else "Upstream Error", responseHeaders, body)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             cancel(id)
-            return responseError(502, "Bad Gateway", networkError = true)
+            return responseError(502, "Bad Gateway", if (ticket.fingerprint != null) syncNetworkError(error) else "1")
         }
     }
 }

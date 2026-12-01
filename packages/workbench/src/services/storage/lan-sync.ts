@@ -68,7 +68,12 @@ export async function pairLanSync(address: string, code: string, fingerprint = "
             method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ code: code.trim(), name: isNativeWorkbench() ? "移动工作台" : "Web 工作台" }),
         });
-    } catch {
+    } catch (error) {
+        switch (isNativeWorkbench() && error instanceof TypeError ? error.cause : undefined) {
+            case "lan-connection": throw new Error("无法连接局域网主机，请检查 Wi-Fi、共享地址和主机端口。");
+            case "lan-certificate-time": throw new Error("主机证书尚未生效或已过期，请检查 Android 设备与主机的日期和时间。");
+            case "lan-certificate-fingerprint": throw new Error("主机证书指纹不匹配，请重新扫描主机上的配对二维码或核对指纹。");
+        }
         throw new Error(isNativeWorkbench() ? "无法验证主机，请检查共享地址、证书指纹和网络。" : "无法连接主机，请确认浏览器已信任该 HTTPS 地址并允许访问局域网。");
     }
     if (!response.ok) throw new Error("配对失败，请核对配对码。");

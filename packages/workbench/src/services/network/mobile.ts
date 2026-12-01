@@ -63,7 +63,10 @@ export function createMobileNetwork(): NetworkAdapter {
                 signal?.throwIfAborted();
                 if (!accepted) throw new TypeError("原生层拒绝了该网络请求。");
                 const response = await fetch(route, { cache: "no-store", signal });
-                if (response.headers.has("x-canvas-native-network-error")) throw new TypeError("Network Error");
+                const networkError = response.headers.get("x-canvas-native-network-error");
+                if (networkError !== null) {
+                    throw new TypeError("Network Error", purpose === "lan-sync" ? { cause: networkError } : undefined);
+                }
                 const chunked = response.headers.has("x-canvas-native-stream");
                 if ((purpose === "download" || purpose === "media") && !response.ok) {
                     finish();
