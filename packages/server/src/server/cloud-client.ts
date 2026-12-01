@@ -403,6 +403,10 @@ export class CloudSyncClient {
 
     private suspend(phase: "unauthorized" | "expired" | "stale", error: string) {
         this.controller?.abort();
+        if (phase !== "expired") {
+            this.savedPairing = undefined;
+            void this.storage.save("privateConfig", pairingKey, null, syncClientId).catch(() => {});
+        }
         this.publish(phase, error);
     }
 

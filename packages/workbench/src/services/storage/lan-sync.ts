@@ -310,6 +310,7 @@ export async function switchSync(kind: "lan" | "cloud") {
 function suspendCloud(phase: "unauthorized" | "expired" | "stale", error: string) {
     controller?.abort();
     setCloudUsageSyncEnabled(false);
+    if (phase !== "expired") void directory.removeItem("cloud-pairing").catch(() => {});
     publish(phase, error);
 }
 

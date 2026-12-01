@@ -39,7 +39,8 @@ export function CloudSyncDialog({ className, style }: { className: string; style
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState("");
     const check = useRef<AbortController | null>(null);
-    const connected = status.kind === "cloud";
+    const needsRepair = status.kind === "cloud" && (status.phase === "unauthorized" || status.phase === "stale");
+    const connected = status.kind === "cloud" && !needsRepair;
     const canReveal = connected && status.cloud && !status.cloud.expired && (status.phase === "online" || status.phase === "connecting");
 
     function changeOpen(next: boolean) {
@@ -125,6 +126,7 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                     </div>
                 </div> : <>
                     {status.kind === "lan" && <p className="text-sm">正在使用局域网同步。连接云端工作区后会切换同步方式。</p>}
+                    {needsRepair && <p role="status" className="text-sm">{status.error ?? descriptions[status.phase]}</p>}
                     {connected ? <>
                         <p role="status" className="text-sm">{status.error ?? descriptions[status.phase]}</p>
                         {status.cloud?.expiresAt && status.phase !== "expired" && <p className="text-sm text-muted-foreground">云副本到期时间 {new Date(status.cloud.expiresAt).toLocaleString("zh-CN")}</p>}
@@ -147,7 +149,7 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                         <div><Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => { await disconnectLanSync(); setSaved(true); })}>暂停云端同步</Button></div>
                     </> : available ? <div className="space-y-3">
                         <div className="flex flex-wrap gap-2">
-                            {saved && <Button type="button" disabled={busy} onClick={() => void run(() => switchSync("cloud"))}>连接已配对工作区</Button>}
+                            {saved && !needsRepair && <Button type="button" disabled={busy} onClick={() => void run(() => switchSync("cloud"))}>连接已配对工作区</Button>}
                             <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
                                 const created = await openCloudSync(true);
                                 setRecoveryText(created);
@@ -168,7 +170,10 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                         </form>
                     </div> : <p className="text-sm" role="status">{available === undefined ? "正在检查云服务…" : "云服务当前未开放协同。"}</p>}
                     {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
-                    <div className="flex justify-end"><Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close></div>
+                    <div className="flex justify-end gap-2">
+                        {needsRepair && <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => { await disconnectLanSync(); setSaved(false); })}>清除失效配对</Button>}
+                        <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
+                    </div>
                 </>}
             </Dialog.Content>
         </Dialog.Portal>
