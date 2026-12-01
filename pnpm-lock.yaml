@@ -294,6 +294,9 @@ importers:
       '@infinite-canvas/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      aws4fetch:
+        specifier: 1.0.20
+        version: 1.0.20
       express:
         specifier: ^5.1.0
         version: 5.2.1(supports-color@7.2.0)

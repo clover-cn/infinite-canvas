@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@infinite-canvas/shared": "workspace:*",
+    "aws4fetch": "1.0.20",
     "express": "^5.1.0",
     "pg": "^8.16.3"
   }

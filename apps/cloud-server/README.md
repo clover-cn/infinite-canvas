@@ -1,6 +1,6 @@
 # 万象工坊云服务
 
-负责 Web、Android 和鸿蒙的匿名使用统计与版本发布。Node.js 24 运行服务，PostgreSQL 保存统计与发布信息。公网通过 HTTPS 反向代理访问。
+负责 Web、Android 和鸿蒙的匿名使用统计、版本发布与云端协同。Node.js 24 运行服务，PostgreSQL 保存统计与协同状态，私有 S3 存储加密素材。公网通过 HTTPS 反向代理访问。
 
 ## 本地启动
 
@@ -42,3 +42,18 @@ Vite Web 和移动端包内工作台读取 `VITE_CLOUD_SERVICE_URL` 和 `VITE_CL
 - Web 先部署网站，再更新清单的 `buildId`。清单与该次部署注入的构建 ID 使用相同值。旧页面发现不同 ID 时显示刷新按钮。
 - Android 正式构建使用 `CANVAS_ANDROID_KEYSTORE`、`CANVAS_ANDROID_STORE_PASSWORD`、`CANVAS_ANDROID_KEY_ALIAS`、`CANVAS_ANDROID_KEY_PASSWORD`、`CANVAS_ANDROID_VERSION_CODE` 和 `CANVAS_ANDROID_VERSION_NAME`。完成包内工作台构建后，用 Gradle 的 `:app:assembleRelease` 产出 APK。先将 APK 上传到直接返回文件的 HTTPS 地址，用 `Get-FileHash -Algorithm SHA256` 计算文件摘要，将小写摘要和递增的 `versionCode` 写入清单。系统安装前还会核对包名和当前安装签名。
 - 鸿蒙先通过华为应用市场审核并上架，再更新清单里的版本说明。AppGallery Kit 负责查询。在与市场版签名一致的旧版真机上点击版本入口验证，随后用系统更新弹窗升级。 [华为应用市场更新指南](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/store-update/)
+
+## 二期云端协同
+
+工作台顶部可分别打开「局域网同步」和「云端同步」。选择连接时会切换当前同步方式。云端新建工作区后保存恢复码，其他设备在相同云服务下用恢复码加入。服务只保存恢复凭据的摘要和设备令牌的摘要，实际的恢复码和加密密钥由客户端持有。可在设备列表中解除配对。
+
+在 [环境变量模板](./.env.example) 中填写二期配置后设 `CLOUD_SYNC_ENABLED=true`。除默认 1 GiB 加密数据、200 MiB 单素材明文、5 台设备外，请根据部署预算填写全站字节上限、来源限流、单条密文上限、限时链接寿命和清理巡检间隔。限额包含尚未完成的上传预留。多实例共用 PostgreSQL 统计配额和来源限流。
+
+S3 使用私有桶，关闭版本控制，配置 Web 来源的 `GET`、`PUT` CORS 和 `If-None-Match` 请求头。服务凭据需要读取对象大小、签发下载与条件上传以及写入清理标记的权限。请选择支持签名 `Content-Length`、`If-None-Match: *` 和对象标签的后端。清理会用带有 `canvas-expired=true` 标签的零字节对象覆盖数据，并阻止仍在途的过期上传。为该标签配置生命周期清理，保留时间需覆盖后端允许的在途请求寿命。桶中不应保留旧版本或开启对象锁。
+
+- 素材采用 Tink AES-GCM-HKDF Streaming 格式，特定参数为 32 字节派生密钥、SHA-256、1 MiB 密文块。Web 按块读写浏览器私有临时文件。Android 和鸿蒙原生层使用本机素材键、密钥和 S3 限时地址加解密并传输，桥接只传控制信息和写入回执。
+- 仅实际写入更新有效期。72 小时未更新后服务端立即拒绝旧云副本的读写，巡检清空密文和素材。已配对且仍有本机数据的设备可手动建立新副本，服务端递增 `epoch` 并直接拒绝旧代际写入。
+- 恢复码仅在云副本有效时可用于加入。过期后无法用它找回已删除的云副本。恢复后其他设备明确重新配对才能参与新代际。
+- Android 自更新由原生核对 APK SHA-256、签名、包名和版本代码后才调起安装。鸿蒙继续走华为应用市场。
+
+[Tink 流式加密格式](https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming) · [Amazon S3 条件写入](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)

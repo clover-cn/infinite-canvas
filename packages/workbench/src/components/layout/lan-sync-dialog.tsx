@@ -3,7 +3,7 @@ import { Network, ScanLine } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
-import { disconnectLanSync, getLanSyncStatus, pairLanSync, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { canSwitchSync, disconnectLanSync, getLanSyncStatus, pairLanSync, subscribeLanSyncStatus, switchSync } from "@workbench/services/storage/lan-sync";
 import { isNativeWorkbench } from "@workbench/services/workbench-device";
 
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
@@ -12,6 +12,7 @@ const phaseText = {
     idle: "未连接", connecting: "正在同步", online: "同步已连接",
     offline: "暂时离线。修改会保存在此设备，重连后继续同步。",
     unauthorized: "配对已失效，请在主机生成新配对码。",
+    expired: "云副本已过期。", stale: "云端配对已失效。",
 };
 
 export function LanSyncDialog({ className, style }: { className: string; style?: React.CSSProperties }) {
@@ -24,6 +25,12 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
     const [fingerprint, setFingerprint] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
+    const [saved, setSaved] = useState(false);
+
+    function changeOpen(next: boolean) {
+        setOpen(next);
+        if (next) void canSwitchSync("lan").then(setSaved, () => setSaved(false));
+    }
 
     useEffect(() => {
         if (!open || !scanner) return;
@@ -55,7 +62,7 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
         } finally { setBusy(false); }
     }
 
-    return <Dialog.Root open={open} onOpenChange={setOpen}>
+    return <Dialog.Root open={open} onOpenChange={changeOpen}>
         <Dialog.Trigger asChild>
             <button type="button" className={className} style={style} title="局域网同步" aria-label="局域网同步">
                 <Network className="size-4" />
@@ -66,12 +73,16 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
             <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(440px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg">
                 <Dialog.Title className="text-base font-semibold">局域网同步</Dialog.Title>
                 <Dialog.Description className="mt-2 text-sm text-muted-foreground">连接后，画布、创作记录、资产、模型渠道（含 API Key）和自定义调用脚本会与共享工作区合并。</Dialog.Description>
-                <div role="status" className="my-3 text-sm">{status.error ?? phaseText[status.phase]}</div>
-                {status.address && status.phase !== "unauthorized" ? <div className="space-y-3">
+                <div role="status" className="my-3 text-sm">{status.kind === "cloud" ? "正在使用云端同步。连接局域网主机后会切换同步方式。" : status.error ?? phaseText[status.phase]}</div>
+                {status.kind === "lan" && status.address && status.phase !== "unauthorized" ? <div className="space-y-3">
                     <p className="break-all font-mono text-sm">{status.address}</p>
                     <Button type="button" variant="outline" onClick={() => void disconnectLanSync()}>断开同步</Button>
                     <Dialog.Close asChild><Button type="button" variant="ghost" className="ml-2">关闭</Button></Dialog.Close>
                 </div> : <form onSubmit={submit} className="space-y-3">
+                    {saved && status.kind !== "lan" && <Button type="button" variant="outline" disabled={busy} onClick={() => {
+                        setBusy(true);
+                        void switchSync("lan").then(() => setError(""), (reason) => setError(reason instanceof Error ? reason.message : "无法切换同步方式。")).finally(() => setBusy(false));
+                    }}>连接已配对的主机</Button>}
                     {scanner && <Button type="button" variant="outline" onClick={() => {
                         if (scanner.scan) scanner.scan();
                         else scanner.postMessage?.("scan");

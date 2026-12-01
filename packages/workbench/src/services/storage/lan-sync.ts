@@ -13,9 +13,18 @@ import { importNativeMedia, nativeMediaInfo } from "./mobile-media";
 import { isNativeWorkbench } from "../workbench-device";
 import { nanoid } from "nanoid";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, setLanRunTransport, type WorkspaceRun } from "../lan-workspace";
+import { cloudServerAddress, setCloudUsageSyncEnabled } from "../cloud-runtime";
+import { CloudSyncError, createCloudClient, pairCloud, type CloudConnection, type CloudStatus } from "../cloud-collaboration";
 
-type Connection = { address: string; fingerprint: string; workspace: string; token: string; id: string };
-type Status = { address?: string; phase: "idle" | "connecting" | "online" | "offline" | "unauthorized"; error?: string };
+type LanConnection = { kind?: "lan"; address: string; fingerprint: string; workspace: string; token: string; id: string };
+type Connection = LanConnection | CloudConnection;
+type Status = {
+    kind?: "lan" | "cloud";
+    address?: string;
+    phase: "idle" | "connecting" | "online" | "offline" | "unauthorized" | "expired" | "stale";
+    error?: string;
+    cloud?: CloudStatus;
+};
 type ManifestRow = Pick<LanSyncRow, "collection" | "key" | "revision">;
 type Entry = Pick<LanSyncRow, "collection" | "key" | "value">;
 const directory = localforage.createInstance({ name: appDatabase + "-lan", storeName: "sync", driver: localforage.INDEXEDDB });
@@ -28,7 +37,9 @@ let controller: AbortController | undefined;
 let useStorage: StorageAdapter | undefined;
 let change: () => void = () => {};
 let reconnect: (() => void) | undefined;
-let syncConversation: ((connection: Connection, signal: AbortSignal, id: string) => Promise<void>) | undefined;
+let syncConversation: ((connection: LanConnection, signal: AbortSignal, id: string) => Promise<void>) | undefined;
+let cloudSession: Promise<Awaited<ReturnType<typeof createCloudClient>>> | undefined;
+let cloudStatus: CloudStatus | undefined;
 
 export function getLanSyncStatus() { return status; }
 export function subscribeLanSyncStatus(listener: () => void) {
@@ -37,11 +48,11 @@ export function subscribeLanSyncStatus(listener: () => void) {
 }
 
 function publish(phase: Status["phase"], error?: string) {
-    status = { address: current?.address, phase, error };
+    status = { kind: current ? current.kind ?? "lan" : undefined, address: current?.address, phase, error, cloud: cloudStatus };
     observers.forEach((listener) => listener());
 }
 
-function request(target: Pick<Connection, "address" | "fingerprint"> & { token?: string }, path: string, init: RequestInit = {}, transfer?: NativeTransfer) {
+function request(target: Pick<LanConnection, "address" | "fingerprint"> & { token?: string }, path: string, init: RequestInit = {}, transfer?: NativeTransfer) {
     const headers = new Headers(init.headers);
     if (target.token) headers.set("Authorization", "Bearer " + target.token);
     const url = target.address + basePath + path;
@@ -90,11 +101,12 @@ export async function pairLanSync(address: string, code: string, fingerprint = "
     await useLanSyncConnection({ ...target, ...paired });
 }
 
-export async function useLanSyncConnection(connection: Connection) {
+export async function useLanSyncConnection(connection: LanConnection) {
     if (!/^[0-9a-f]{64}$/.test(connection.token) || !connection.workspace || !connection.id) {
         throw new Error("配对回执无效，请重新配对。");
     }
     const target = { ...connection, address: lanAddress(connection.address) };
+    await directory.setItem("lan-pairing", target);
     await directory.setItem("connection", target);
     connect(target);
 }
@@ -104,22 +116,94 @@ export async function disconnectLanSync() {
     controller?.abort();
     setLanRunTransport();
     current = undefined;
+    cloudStatus = undefined;
+    cloudSession = undefined;
+    setCloudUsageSyncEnabled(false);
     publish("idle");
 }
 
 export async function resumeLanSync() {
     const saved = await directory.getItem<Connection>("connection");
-    if (saved) connect({ ...saved, address: lanAddress(saved.address) });
+    if (saved && saved.kind !== "cloud") {
+        const target = { ...saved, address: lanAddress(saved.address) };
+        await directory.setItem("lan-pairing", target);
+        connect(target);
+    }
+}
+
+export async function resumeCloudSync() {
+    const saved = await directory.getItem<Connection>("connection");
+    if (saved?.kind === "cloud" && saved.address === cloudServerAddress()) connect(saved);
+}
+
+export async function openCloudSync(create: boolean, code?: string) {
+    const connection = await pairCloud(create, code);
+    await directory.setItem("cloud-pairing", connection);
+    await directory.setItem("connection", connection);
+    connect(connection);
+    return connection.code;
+}
+
+export async function restoreCloudSync() {
+    const connection = current;
+    if (connection?.kind !== "cloud" || !cloudSession || status.phase !== "expired") throw new Error("当前没有需要恢复的云端工作区。");
+    const { epoch } = await (await cloudSession).restore();
+    if (current !== connection) throw new Error("同步方式已切换。");
+    const restored = { ...connection, epoch };
+    await directory.setItem("cloud-pairing", restored);
+    await directory.setItem("connection", restored);
+    connect(restored);
+}
+
+export async function revokeCloudDevice(id: string) {
+    const connection = current;
+    if (connection?.kind !== "cloud" || !cloudSession) return;
+    await (await cloudSession).revoke(id);
+    if (current !== connection) return;
+    if (id === connection.id) {
+        await directory.removeItem("cloud-pairing");
+        await disconnectLanSync();
+    }
+    else if (cloudStatus) {
+        cloudStatus = { ...cloudStatus, devices: cloudStatus.devices.filter((device) => device.id !== id) };
+        publish(status.phase, status.error);
+    }
+}
+
+export function currentCloudRecoveryCode() {
+    return current?.kind === "cloud" ? current.code : "";
+}
+
+export async function canSwitchSync(kind: "lan" | "cloud") {
+    const saved = await directory.getItem<Connection>(`${kind}-pairing`);
+    return !!saved && (saved.kind !== "cloud" || saved.address === cloudServerAddress());
+}
+
+export async function switchSync(kind: "lan" | "cloud") {
+    const saved = await directory.getItem<Connection>(`${kind}-pairing`);
+    if (!saved || saved.kind === "cloud" && saved.address !== cloudServerAddress()) throw new Error("此设备没有已保存的配对。");
+    await directory.setItem("connection", saved);
+    connect(saved);
+}
+
+function suspendCloud(phase: "unauthorized" | "expired" | "stale", error: string) {
+    controller?.abort();
+    setCloudUsageSyncEnabled(false);
+    publish(phase, error);
 }
 
 function connect(connection: Connection) {
     controller?.abort();
     setLanRunTransport();
     current = connection;
+    cloudStatus = undefined;
+    cloudSession = connection.kind === "cloud" ? createCloudClient(connection) : undefined;
+    setCloudUsageSyncEnabled(connection.kind === "cloud");
     controller = new AbortController();
     const { signal } = controller;
     publish("connecting");
-    void watch(connection, signal);
+    if (connection.kind === "cloud") void watchCloud(connection, cloudSession!, signal);
+    else void watch(connection, signal);
 }
 
 function waitForReconnect(signal: AbortSignal) {
@@ -135,7 +219,7 @@ function waitForReconnect(signal: AbortSignal) {
     });
 }
 
-async function watch(connection: Connection, signal: AbortSignal) {
+async function watch(connection: LanConnection, signal: AbortSignal) {
     for (; !signal.aborted; await waitForReconnect(signal)) {
         const stream = new AbortController();
         const retry = () => stream.abort();
@@ -194,13 +278,55 @@ async function watch(connection: Connection, signal: AbortSignal) {
     }
 }
 
+async function watchCloud(connection: CloudConnection, client: NonNullable<typeof cloudSession>, signal: AbortSignal) {
+    let known = "";
+    const retry = () => { known = ""; };
+    reconnect = retry;
+    try {
+        const api = await client;
+        for (; !signal.aborted; await waitForReconnect(signal)) {
+            try {
+                const remote = await api.status(signal);
+                if (signal.aborted) return;
+                const previous = JSON.stringify(cloudStatus);
+                cloudStatus = remote;
+                if (remote.epoch !== connection.epoch) {
+                    suspendCloud("stale", "云端工作区已恢复到新代际。旧设备队列已暂停，请确认本机数据后重新配对。");
+                    return;
+                }
+                if (remote.expired) {
+                    suspendCloud("expired", "云副本已经过期。可从仍保有数据的设备手动恢复。");
+                    return;
+                }
+                if (previous !== JSON.stringify(remote)) publish(status.phase, status.error);
+                if (known !== remote.expiresAt) {
+                    known = remote.expiresAt;
+                    change();
+                }
+            } catch (error) {
+                if (signal.aborted) return;
+                if (error instanceof CloudSyncError && error.status === 401) {
+                    suspendCloud("unauthorized", error.message);
+                    return;
+                }
+                known = "";
+                publish("offline", error instanceof Error ? error.message : undefined);
+            }
+        }
+    } catch {
+        if (!signal.aborted) suspendCloud("unauthorized", "无法读取此工作区的本地密钥，请重新配对。");
+    } finally {
+        if (reconnect === retry) reconnect = undefined;
+    }
+}
+
 function recordPath({ collection, key }: Pick<Entry, "collection" | "key">) {
     return "/records/" + collection + "/" + encodeURIComponent(key);
 }
 
 function entryId({ collection, key }: Pick<Entry, "collection" | "key">) { return JSON.stringify([collection, key]); }
 
-async function transferMedia(base: StorageAdapter, connection: Connection, entry: Entry, direction: "push" | "pull", signal: AbortSignal, seen: Set<string>) {
+async function transferMedia(base: StorageAdapter, connection: LanConnection, entry: Entry, direction: "push" | "pull", signal: AbortSignal, seen: Set<string>) {
     for (const target of lanMediaReferences(entry.collection, entry.value)) {
         const id = JSON.stringify([direction, target.collection, target.key]);
         if (seen.has(id)) continue;
@@ -229,7 +355,7 @@ async function transferMedia(base: StorageAdapter, connection: Connection, entry
     }
 }
 
-async function uploadMedia(storage: StorageCollection, connection: Connection, target: LanSyncMedia, route: string, signal: AbortSignal) {
+async function uploadMedia(storage: StorageCollection, connection: LanConnection, target: LanSyncMedia, route: string, signal: AbortSignal) {
     const headers = new Headers({ "x-canvas-client-id": connection.id });
     const native = isNativeWorkbench();
     let info = native ? await nativeMediaInfo(target.collection, target.key, signal) : null;
@@ -302,7 +428,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         return entries;
     }
 
-    async function reconcile(connection: Connection, signal: AbortSignal, only?: Pick<Entry, "collection" | "key">) {
+    async function reconcile(connection: LanConnection, signal: AbortSignal, only?: Pick<Entry, "collection" | "key">) {
         const prefix = "base:" + connection.workspace + ":";
         const [local, remote, bases] = await Promise.all([
             queue(async () => {
@@ -356,10 +482,70 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         }
     }
 
+    async function reconcileCloud(connection: CloudConnection, client: NonNullable<typeof cloudSession>, signal: AbortSignal) {
+        const api = await client;
+        const prefix = `cloud:${connection.workspace}:${connection.epoch}:`;
+        const [local, manifest, keys] = await Promise.all([queue(localEntries), api.manifest(signal), directory.keys()]);
+        const indexed = new Map(manifest.map((row) => [row.slot, row.revision]));
+        const baselines = new Map<string, LanSyncRow>();
+        const entries = new Map<string, Entry>();
+        for (const key of keys) {
+            if (!key.startsWith(prefix)) continue;
+            const baseline = await directory.getItem<LanSyncRow>(key);
+            if (baseline) baselines.set(key.slice(prefix.length), baseline);
+        }
+        for (const entry of local.values()) entries.set(await api.recordSlot(entry.collection, entry.key), entry);
+        for (const [slot, baseline] of baselines) if (!entries.has(slot)) entries.set(slot, { collection: baseline.collection, key: baseline.key, value: null });
+        for (const slot of indexed.keys()) {
+            if (entries.has(slot)) continue;
+            const remote = await api.getRecord(slot, signal);
+            entries.set(slot, { ...remote, value: null });
+        }
+        const transferred = new Set<string>();
+        for (const collection of lanSyncCollections) {
+            for (const [slot, entry] of entries) {
+                if (entry.collection !== collection) continue;
+                signal.throwIfAborted();
+                const baseline = baselines.get(slot);
+                const revision = indexed.get(slot);
+                if (revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) continue;
+                const remote = revision ? revision === baseline?.revision ? baseline : await api.getRecord(slot, signal) : undefined;
+                const merged = mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
+                let received = remote;
+                if (!sameLanRecord(collection, merged, remote?.value ?? null)) {
+                    await files(merged, "push");
+                    received = await api.putRecord(slot, { ...entry, value: merged }, remote?.revision ?? null, signal);
+                }
+                if (!received) continue;
+                await files(received.value, "pull");
+                const result = received;
+                await queue(async () => {
+                    signal.throwIfAborted();
+                    const raw = await read(collection, entry.key);
+                    const modified = portableLanValue(collection, entry.key, raw);
+                    const value = mergeLanValue(collection, entry.value, modified, result.value);
+                    if (!sameLanRecord(collection, modified, value)) await write(result, retainLanLocalFields(collection, value, raw));
+                    await directory.setItem(prefix + slot, result);
+                    if (!sameLanRecord(collection, value, result.value)) pending = true;
+                });
+
+                async function files(value: unknown, direction: "push" | "pull") {
+                    for (const target of lanMediaReferences(collection, value)) {
+                        const key = JSON.stringify([direction, target.collection, target.key]);
+                        if (transferred.has(key)) continue;
+                        await api.asset(base[target.collection], target, direction, signal);
+                        transferred.add(key);
+                    }
+                }
+            }
+        }
+    }
+
     function synchronize(connection: Connection, signal: AbortSignal, only?: Pick<Entry, "collection" | "key">) {
         const run = syncQueue.then(() => {
             signal.throwIfAborted();
-            const apply = () => reconcile(connection, signal, only);
+            const session = cloudSession;
+            const apply = () => connection.kind === "cloud" ? reconcileCloud(connection, session!, signal) : reconcile(connection, signal, only);
             return navigator.locks ? navigator.locks.request("infinite-canvas-lan-sync", { signal }, apply) : apply();
         });
         syncQueue = run.catch(() => {});
@@ -371,6 +557,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
     change = () => {
         pending = true;
         if (syncing || !current || !controller || controller.signal.aborted) return;
+        if (current.kind === "cloud" && (status.phase === "expired" || status.phase === "stale" || status.phase === "unauthorized")) return;
         const connection = current, { signal } = controller;
         syncing = true;
         const run = async () => {
@@ -384,6 +571,15 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             if (!signal.aborted) {
                 pending = false;
                 const reason = error instanceof Error ? error.message : "";
+                if (connection.kind === "cloud") {
+                    if (error instanceof CloudSyncError && error.status === 410) {
+                        suspendCloud("expired", reason);
+                    } else {
+                        reconnect?.();
+                        publish("offline", reason || "有记录暂未同步，修改已保存在此设备。");
+                    }
+                    return;
+                }
                 if (!/^LAN_HTTP_4/.test(reason)) reconnect?.();
                 publish(reason === "LAN_UNAUTHORIZED" ? "unauthorized" : "offline",
                     /^LAN_HTTP_[45]/.test(reason) ? "有记录暂未同步，修改已保存在此设备。" : undefined);

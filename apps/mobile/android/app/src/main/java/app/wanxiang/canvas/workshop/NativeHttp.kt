@@ -31,6 +31,7 @@ private val responseHeaders = mapOf("Cache-Control" to "no-store", "X-Content-Ty
 private val modelHeaders = setOf("accept", "content-type", "authorization", "api-key", "x-api-key", "x-goog-api-key",
     "anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access", "x-dashscope-async")
 private val syncHeaders = setOf("authorization", "content-type", "x-canvas-client-id")
+private val cloudSyncHeaders = setOf("authorization", "content-type", "x-canvas-epoch")
 private const val syncEventsPath = "/api/lan/sync/events"
 
 private fun localSyncEndpoint(endpoint: URI): Boolean {
@@ -79,7 +80,7 @@ internal class NativeHttp(private val media: NativeMedia) {
     }
 
     private class Ticket(val endpoint: URI, val method: String, val headers: Map<String, String>,
-        val parts: List<BodyPart>, val destination: NativeMedia.Target?, val fingerprint: String?) {
+        val parts: List<BodyPart>, val destination: NativeMedia.Target?, val fingerprint: String?, val cipher: CloudCipher?) {
         val started = AtomicBoolean(false)
         val readingEvents = AtomicBoolean(false)
         @Volatile var connection: HttpsURLConnection? = null
@@ -112,12 +113,19 @@ internal class NativeHttp(private val media: NativeMedia) {
             } ?: body?.let { listOf(BodyPart.Text(it)) }.orEmpty()
             val headers = message.getJSONArray("headers")
             val fingerprint = message.optString("lanFingerprint").takeIf { purpose == "lan-sync" && it.matches(Regex("[0-9a-f]{64}")) }
+            val cipher = message.optJSONObject("cloudCipher")?.let(::CloudCipher)
+            require(cipher == null || purpose == "cloud-asset")
             val supported = endpoint.scheme == "https" && !endpoint.host.isNullOrEmpty() && endpoint.userInfo == null &&
                 endpoint.fragment == null && when (purpose) {
                     "model" -> (method == "POST" || method == "GET" && parts.isEmpty()) && (destination == null || destination.collection == "media")
                     "download", "media" -> method == "GET" && headers.length() == 0 && parts.isEmpty() && (purpose == "media") == (destination != null)
                     "object-upload" -> method == "PUT" && destination == null && (parts.singleOrNull() as? BodyPart.Media)?.base64 == false
                     "usage" -> method == "POST" && destination == null && body != null && endpoint.rawPath.endsWith("/v1/usage")
+                    "cloud-sync" -> endpoint.rawPath.contains("/v1/sync/") && endpoint.rawQuery == null && destination == null &&
+                        parts.none { it is BodyPart.Media } && method in setOf("GET", "POST", "PUT") && (method != "GET" || parts.isEmpty())
+                    "cloud-asset" -> cipher != null && endpoint.rawQuery?.contains("X-Amz-Signature=") == true && headers.length() == 0 && body == null &&
+                        (method == "PUT" && destination == null && (parts.singleOrNull() as? BodyPart.Media)?.base64 == false ||
+                            method == "GET" && destination != null && parts.isEmpty())
                     "lan-sync" -> fingerprint != null && localSyncEndpoint(endpoint) && when (method) {
                         "GET" -> parts.isEmpty() && (destination == null || endpoint.path.startsWith("/api/lan/sync/media/"))
                         "HEAD" -> parts.isEmpty() && destination == null
@@ -134,11 +142,12 @@ internal class NativeHttp(private val media: NativeMedia) {
                     val allow = when (purpose) {
                         "object-upload", "usage" -> name == "content-type"
                         "lan-sync" -> name in syncHeaders
+                        "cloud-sync" -> name in cloudSyncHeaders
                         else -> name in modelHeaders
                     }
                     if (allow) acceptedHeaders[name] = field.getString(1)
                 }
-                tickets.putIfAbsent(id, Ticket(endpoint, method, acceptedHeaders, parts, destination, fingerprint)) == null
+                tickets.putIfAbsent(id, Ticket(endpoint, method, acceptedHeaders, parts, destination, fingerprint, cipher)) == null
             }
         } catch (_: Exception) { false }
         return "$id:${if (accepted) "ok" else "rejected"}"
@@ -220,7 +229,18 @@ internal class NativeHttp(private val media: NativeMedia) {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
             ticket.headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
-            if (ticket.parts.isNotEmpty()) writeBody(connection, ticket.parts)
+            val cipher = ticket.cipher
+            if (cipher != null && ticket.method == "PUT") {
+                val part = ticket.parts.single() as BodyPart.Media
+                val mediaFile = checkNotNull(media.find(part.target))
+                require(mediaFile.bytes == cipher.bytes)
+                connection.setRequestProperty("If-None-Match", "*")
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(cipher.encryptedBytes)
+                mediaFile.file.inputStream().use { input ->
+                    connection.outputStream.use { cipher.copy(input, it, true) { tickets[id] === ticket } }
+                }
+            } else if (ticket.parts.isNotEmpty()) writeBody(connection, ticket.parts)
             val status = connection.responseCode
             if (status !in 200..299 && status !in 400..599) {
                 cancel(id)
@@ -232,9 +252,11 @@ internal class NativeHttp(private val media: NativeMedia) {
                 (mimeType.startsWith("image/") || mimeType.startsWith("video/") || mimeType.startsWith("audio/") || mimeType == "application/octet-stream")) {
                 val temp = media.temporary()
                 try {
-                    connection.inputStream.use { input -> temp.outputStream().use { input.copyTo(it) } }
+                    connection.inputStream.use { input -> temp.outputStream().use { output ->
+                        if (cipher == null) input.copyTo(output) else cipher.copy(input, output, false) { tickets[id] === ticket }
+                    } }
                     check(tickets[id] === ticket)
-                    val row = media.commit(ticket.destination, temp, ticket.destination.key, contentType)
+                    val row = media.commit(ticket.destination, temp, ticket.destination.key, cipher?.mime ?: contentType)
                     val json = row.json().toString()
                     return WebResourceResponse("application/json", "utf-8", 200, "OK", responseHeaders + ("X-Canvas-Native-Stored" to "1"), json.byteInputStream())
                 } finally {

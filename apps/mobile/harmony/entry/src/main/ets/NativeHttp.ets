@@ -4,12 +4,14 @@ import { rcp } from '@kit.RemoteCommunicationKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { MediaTarget, NativeMedia, validMediaTarget } from './NativeMedia';
+import { CloudCipherSpec, copyCloudCipher, validCloudCipher } from './CloudCipher';
 
 const modelHeaders: string[] = [
   'accept', 'content-type', 'authorization', 'api-key', 'x-api-key', 'x-goog-api-key',
   'anthropic-version', 'anthropic-beta', 'anthropic-dangerous-direct-browser-access', 'x-dashscope-async'
 ];
 const syncHeaders: string[] = ['authorization', 'content-type', 'x-canvas-client-id'];
+const cloudSyncHeaders: string[] = ['authorization', 'content-type', 'x-canvas-epoch'];
 
 function responseHeader(headers: rcp.ResponseHeaders, name: string): string | undefined {
   const value: string | string[] | undefined = headers[name];
@@ -45,6 +47,7 @@ interface RequestDescriptor {
   parts?: BodyPart[];
   destination?: MediaTarget;
   lanFingerprint?: string;
+  cloudCipher?: CloudCipherSpec;
 }
 
 interface BodyPart {
@@ -216,23 +219,31 @@ class RequestTicket {
   private async run(): Promise<void> {
     let upload: string | undefined = undefined;
     let download: string | undefined = undefined;
+    let decrypted: string | undefined = undefined;
     try {
       if (this.request.parts || this.request.destination) await this.media.ready();
       const headers: rcp.RequestHeaders = { 'accept': '*/*' };
       for (const field of this.request.headers) {
         const name = field[0];
         if (this.request.purpose === 'lan-sync' ? syncHeaders.includes(name)
+          : this.request.purpose === 'cloud-sync' ? cloudSyncHeaders.includes(name)
           : this.request.purpose === 'object-upload' || this.request.purpose === 'usage' ? name === 'content-type' : modelHeaders.includes(name)) headers[name] = field[1];
       }
       const method: rcp.HttpMethod = this.request.method === 'POST' ? 'POST' : this.request.method === 'PUT' ? 'PUT' : this.request.method === 'HEAD' ? 'HEAD' : 'GET';
       let content: rcp.RequestContent | undefined = this.request.body ?? undefined;
       const parts = this.request.parts;
+      const cipher = this.request.cloudCipher;
       if (parts) {
         const single = parts.length === 1 ? parts[0] : undefined;
         if (single?.file && !single.base64) {
           const entry = await this.media.find(single.file);
           if (!entry) throw new Error('参考素材不存在');
-          content = new rcp.UploadFromFile(entry.path);
+          if (cipher) {
+            upload = this.media.temporary();
+            await copyCloudCipher(entry.path, upload, cipher, true, () => !this.cancelled);
+            headers['if-none-match'] = '*';
+            content = new rcp.UploadFromFile(upload);
+          } else content = new rcp.UploadFromFile(entry.path);
         } else {
           upload = this.media.temporary();
           await this.writeBody(parts, upload);
@@ -255,7 +266,7 @@ class RequestTicket {
         this.remove();
         return;
       }
-      if (!this.request.destination && this.request.purpose !== 'object-upload' && this.request.purpose !== 'usage' &&
+      if (!this.request.destination && this.request.purpose !== 'object-upload' && this.request.purpose !== 'usage' && this.request.purpose !== 'cloud-asset' &&
         (!lan || syncEvents) && deviceInfo.sdkApiVersion >= 20) {
         configuration.tracing = {
           httpEventsHandler: {
@@ -288,7 +299,14 @@ class RequestTicket {
           const isMedia = /^(image|audio|video)\//.test(mime) || mime === 'application/octet-stream';
           if (destination && download && isMedia && result.statusCode >= 200 && result.statusCode < 300 &&
             result.statusCode !== 204 && result.statusCode !== 205 && !this.cancelled) {
-            const info = await this.media.commit(destination, download, destination.key, contentType);
+            let file = download;
+            if (cipher) {
+              decrypted = this.media.temporary();
+              await copyCloudCipher(download, decrypted, cipher, false, () => !this.cancelled);
+              if (this.cancelled) return;
+              file = decrypted;
+            }
+            const info = await this.media.commit(destination, file, destination.key, cipher?.mime ?? contentType);
             if (this.head) respond(this.head, 200, JSON.stringify(info), 'application/json', 'x-canvas-native-stored');
           } else {
             const detail = result.body ?? (destination && download && /^(text\/|application\/json)/.test(mime)
@@ -308,6 +326,7 @@ class RequestTicket {
     } finally {
       if (upload) await this.media.discard(upload);
       if (download) await this.media.discard(download);
+      if (decrypted) await this.media.discard(decrypted);
     }
   }
 }
@@ -329,12 +348,14 @@ export class NativeHttp {
       if (!/^[0-9a-f-]{36}$/.test(request.id) || this.tickets.has(request.id) || endpoint.protocol !== 'https:' ||
         !endpoint.hostname || endpoint.username || endpoint.password || endpoint.hash ||
         !Array.isArray(request.headers) || (request.body !== null && (typeof request.body !== 'string' ||
-          (request.method !== 'POST' && !(request.purpose === 'lan-sync' && request.method === 'PUT'))))) return false;
+          (request.method !== 'POST' && !((request.purpose === 'lan-sync' || request.purpose === 'cloud-sync') && request.method === 'PUT'))))) return false;
       const parts = request.parts;
       if (parts && (request.body !== null || !Array.isArray(parts) ||
         parts.some((part: BodyPart) => part.file ? !validMediaTarget(part.file) || part.text !== undefined : typeof part.text !== 'string'))) return false;
       const destination = request.destination;
       if (destination && !validMediaTarget(destination)) return false;
+      const cipher = request.cloudCipher;
+      if (cipher && (request.purpose !== 'cloud-asset' || !validCloudCipher(cipher))) return false;
       const supported = request.purpose === 'model' && (!destination || destination.collection === 'media') &&
         (request.method === 'POST' || request.method === 'GET' && !parts) ||
         (request.purpose === 'download' || request.purpose === 'media') && request.method === 'GET' && !parts &&
@@ -343,6 +364,11 @@ export class NativeHttp {
           parts?.length === 1 && parts[0].file !== undefined && !parts[0].base64 ||
         request.purpose === 'usage' && request.method === 'POST' && !destination && request.body !== null &&
           endpoint.pathname.endsWith('/v1/usage') ||
+        request.purpose === 'cloud-sync' && endpoint.pathname.includes('/v1/sync/') && !endpoint.search && !destination && !parts &&
+          (request.method === 'GET' || request.method === 'POST' || request.method === 'PUT') ||
+        request.purpose === 'cloud-asset' && cipher !== undefined && endpoint.search.includes('X-Amz-Signature=') && request.headers.length === 0 && request.body === null &&
+          (request.method === 'GET' && !parts && destination !== undefined || request.method === 'PUT' && !destination &&
+            parts?.length === 1 && parts[0].file !== undefined && !parts[0].base64) ||
         request.purpose === 'lan-sync' && isSyncHost(endpoint.hostname) && endpoint.pathname.startsWith('/api/lan/sync/') &&
           /^[a-f0-9]{64}$/.test(request.lanFingerprint ?? '') &&
           (request.method === 'GET' && !parts && (!destination || endpoint.pathname.startsWith('/api/lan/sync/media/')) ||

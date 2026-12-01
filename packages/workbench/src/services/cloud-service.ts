@@ -2,6 +2,7 @@ import { cloudReleaseSchema, cloudUsageDay, releaseChannelSchema, releaseVersion
 import { APP_VERSION } from "@workbench/constant/env";
 import { CONFIG_STORE_KEY, useConfigStore } from "@workbench/stores/use-config-store";
 import { network } from "./network/runtime";
+import { isCloudSyncEnabled, onCloudSyncChange, setCloudServerAddress } from "./cloud-runtime";
 import { isNativeWorkbench, nativeAppVersion } from "./workbench-device";
 
 type NativeUpdateBridge = {
@@ -25,10 +26,12 @@ export function initializeCloudService(base: string, channel: string, webBuildId
         && loopbackHosts.includes(location.hostname) && loopbackHosts.includes(url.hostname);
     if (!selected.success || (url.protocol !== "https:" && !localDevelopment) || url.username || url.password || url.search || url.hash) return;
     configuration = { base: url.href.replace(/\/+$/, ""), channel: selected.data, webBuildId };
+    setCloudServerAddress(configuration.base);
 
     let active = false;
     let pending: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    onCloudSyncChange(() => { if (!pending) report(); });
     function report() {
         clearTimeout(timer);
         if (!active || document.hidden) return;
@@ -39,6 +42,8 @@ export function initializeCloudService(base: string, channel: string, webBuildId
         const platform = isNativeWorkbench() ? nativeAppVersion?.platform : "web";
         const version = releaseVersionSchema.safeParse(cloudClientVersion());
         if (!platform || !version.success) return;
+        const cloudEnabled = isCloudSyncEnabled();
+        const usageState = `${version.data}:${cloudEnabled}`;
 
         const controller = pending = new AbortController();
         const readDay = (): { day: string; id: string; sent?: string } => {
@@ -51,16 +56,17 @@ export function initializeCloudService(base: string, channel: string, webBuildId
         void (async () => {
             // 同一浏览器的多个标签页复用当天的安装标识。
             const daily = navigator.locks ? await navigator.locks.request(usageKey, readDay) : readDay();
-            if (daily.sent === version.data || controller.signal.aborted || cloudUsageDay() !== daily.day) return;
+            if (daily.sent === usageState || controller.signal.aborted || cloudUsageDay() !== daily.day) return;
             const response = await request("/v1/usage", {
                 method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-                body: JSON.stringify({ platform, version: version.data, dailyId: daily.id, cloudEnabled: false }),
+                body: JSON.stringify({ platform, version: version.data, dailyId: daily.id, cloudEnabled }),
             }, "usage");
             if (response.ok && !controller.signal.aborted && cloudUsageDay() === daily.day) {
-                localStorage.setItem(usageKey, JSON.stringify({ ...daily, sent: version.data }));
+                localStorage.setItem(usageKey, JSON.stringify({ ...daily, sent: usageState }));
             }
         })().catch(() => {}).finally(() => {
             if (pending === controller) pending = undefined;
+            if (cloudEnabled !== isCloudSyncEnabled() && !pending) report();
         });
     }
     function setEnabled(enabled: boolean) {
