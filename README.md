@@ -106,6 +106,15 @@ pnpm build:desktop
 
 会为当前系统和架构打包应用到 `apps/desktop/dist/`，与 CLI 共用 `~/.infinite-canvas/workspace` 工作区。签名、安装程序和自动更新需要自行处理，详见 [桌面版说明](apps/desktop/README.md)。
 
+### 构建云服务
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build:cloud
+```
+
+会在 `apps/cloud-server/dist/cloud-server-deploy.zip` 生成独立部署压缩包（不依赖整个 Monorepo），上传服务器解压并安装生产依赖后即可运行，详见 [云服务说明](apps/cloud-server/README.md#打包独立部署包)。
+
 ### Docker 运行（纯 Web 版）
 
 ```bash

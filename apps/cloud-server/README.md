@@ -21,6 +21,33 @@
 
 维护者可通过 `GET /v1/admin/usage?from=YYYY-MM-DD&through=YYYY-MM-DD` 查看聚合结果，日期两端均包含在内，省略时查询当天。请求携带 `Authorization: Bearer <管理令牌>`。令牌只用于维护端。
 
+## 打包独立部署包
+
+无需把整个 Monorepo 上传到服务器。在仓库根目录执行一键打包命令：
+
+```bash
+pnpm build:cloud
+```
+
+打包产物位于 `apps/cloud-server/dist/cloud-server-deploy.zip`（已将内部 `@infinite-canvas/shared` 打包进 `dist/index.mjs`，彻底移除 `workspace:*` 依赖，并附带兼容 Node 18.17+ 的 `.env` 启动引导 `dist/boot.mjs`）。
+
+- 默认**不包含**本地 `.env`，避免后续更新覆盖服务器上的正式配置或意外泄露密钥；如需首次部署时顺带打入本地 `.env`，可执行 `pnpm build:cloud -- --include-env`（注意保管，勿上传到公开仓库）。
+
+### 服务器部署步骤
+
+1. 上传并解压 `cloud-server-deploy.zip` 到服务器目录（如 `/www/wwwroot/canvasCloudServer`）。
+2. 首次部署时复制 `.env.example` 为 `.env` 并填写 `DATABASE_URL`、`CLOUD_USAGE_SECRET`、`CLOUD_ADMIN_TOKEN`、`CLOUD_USAGE_REQUESTS_PER_MINUTE`、`CLOUD_WEB_ORIGINS`、`CLOUD_PUBLIC_URL`（反向代理 HTTPS 域名，如 `https://cloud.example.com`），并将 `CLOUD_RELEASES_FILE` 设为 `releases.json`。更新版本时直接解压覆盖代码即可，保留服务器原有 `.env`。
+3. 在该目录安装生产依赖（仅包含 `express`、`pg`、`aws4fetch`）：
+   ```bash
+   npm install --omit=dev
+   ```
+   （或 `pnpm install --prod`）
+4. 启动服务（宝塔等面板可直接将自定义启动命令设为 `node dist/boot.mjs`，或选择 `start` 脚本）：
+   ```bash
+   node dist/boot.mjs
+   ```
+5. 配置 Nginx 反向代理到 `http://127.0.0.1:8180`（默认端口），建议按需放宽上传上限（如 `client_max_body_size 256m;`）、关闭代理缓冲（`proxy_buffering off;`）以支持大素材上传与 SSE 实时推送，并透传 `Host`、`X-Forwarded-For`、`X-Forwarded-Proto`。
+
 ## 网页后台
 
 运行 `pnpm start:cloud`，打开服务地址的 `/admin/`，输入 `.env` 中的 `CLOUD_ADMIN_TOKEN`。默认本机入口为 [云服务管理](http://localhost:8180/admin/)。访问服务根路径会进入后台。管理令牌仅保存在当前页面内存中，退出或刷新后需重新输入。

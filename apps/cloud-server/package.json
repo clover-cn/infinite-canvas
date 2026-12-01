@@ -6,12 +6,17 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/index.mjs"
+    "start": "node --env-file-if-exists=.env src/index.mjs",
+    "build": "node build.mjs"
   },
   "dependencies": {
     "@infinite-canvas/shared": "workspace:*",
     "aws4fetch": "1.0.20",
     "express": "^5.1.0",
     "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.3"
   }
 }
