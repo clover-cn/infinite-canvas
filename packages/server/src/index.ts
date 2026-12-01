@@ -11,7 +11,7 @@ import { createCanvasHttpApp, mountEventSockets } from "./server/http.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
 import { logger } from "./utils/logger.js";
-import { LanAccess, lanAddresses, lanCertificate } from "./server/lan.js";
+import { LanAccess, lanAddresses, lanCertificate, lanInterfaces } from "./server/lan.js";
 import { LanSyncClient } from "./server/lan-client.js";
 import { CloudSyncClient } from "./server/cloud-client.js";
 import { WorkspaceRuns } from "./server/workspace-runs.js";
@@ -75,7 +75,10 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
         const host = { storage, web: middleware, plugins, tasks, runs, sharing: () => Boolean(lan), syncing: () => Boolean(lan) || lanClient.active() || cloudClient.active() };
-        const status = () => ({ addresses: lanAddresses(), address: lan?.access.origin, devices: lan?.access.list() ?? [], client: lanClient.status(), cloud: cloudClient.status() });
+        const status = () => {
+            const interfaces = lanInterfaces();
+            return { addresses: interfaces.map(({ address }) => address), interfaces, address: lan?.access.origin, devices: lan?.access.list() ?? [], client: lanClient.status(), cloud: cloudClient.status() };
+        };
         const queueLan = <T>(action: () => Promise<T>) => {
             const task = changeLan.then(action);
             changeLan = task.then(() => {}, () => {});

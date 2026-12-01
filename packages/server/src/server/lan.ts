@@ -12,9 +12,40 @@ import type { FsStorage } from "../storage/fs-storage.js";
 type PairedDevice = { id: string; name: string; origin?: string };
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
+// 基于全平台通用的虚拟网卡 MAC（全零 TUN 与常见虚拟机 IEEE OUI）及系统虚拟网卡前缀排序，不依赖个人软件名，也不删除候选项。
+const virtualMacPattern = /^(?:00:00:00:00:00:00|00:15:5d:|00:50:56:|00:0c:29:|00:05:69:|08:00:27:|0a:00:27:|52:54:00:)/i;
+const systemVirtualNamePattern = /^(?:vethernet\b|docker\d*$|veth|br-[0-9a-f]+$|vmnet\d*$|vboxnet\d*$|utun\d*$|tun\d*$|tap\d*$)/i;
+
+function isLikelyVirtual(name: string, mac?: string) {
+    return Boolean(mac && virtualMacPattern.test(mac)) || systemVirtualNamePattern.test(name.trim());
+}
+
+function lanAddressRank(address: string, virtual: boolean) {
+    const subnet = address.startsWith("192.168.") ? 0 : address.startsWith("10.") ? 1 : 2;
+    const hostGatewayPenalty = address.endsWith(".1") ? 1 : 0;
+    return (virtual ? 10 : 0) + subnet * 2 + hostGatewayPenalty;
+}
+
+/** 返回所有私网 IPv4 网卡并按物理局域网优先排序（192.168 > 10 > 172，虚拟/TUN 网卡靠后）。 */
+export function lanInterfaces() {
+    const seen = new Set<string>();
+    const entries = Object.entries(networkInterfaces()).flatMap(([name, addresses]) =>
+        (addresses ?? [])
+            .filter(({ address, family, internal }) => !internal && family === "IPv4" && /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address))
+            .map(({ address, mac }) => ({ address, name, rank: lanAddressRank(address, isLikelyVirtual(name, mac)) })),
+    );
+    return entries
+        .sort((a, b) => a.rank - b.rank)
+        .filter(({ address }) => {
+            if (seen.has(address)) return false;
+            seen.add(address);
+            return true;
+        })
+        .map(({ address, name }) => ({ address, name }));
+}
+
 export function lanAddresses() {
-    return [...new Set(Object.values(networkInterfaces()).flatMap((addresses) => addresses ?? []).filter(({ address, family, internal }) =>
-        !internal && family === "IPv4" && /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(address)).map(({ address }) => address))];
+    return lanInterfaces().map(({ address }) => address);
 }
 
 export async function lanCertificate(directory: string, address: string) {

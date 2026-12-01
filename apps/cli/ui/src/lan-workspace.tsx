@@ -7,6 +7,7 @@ import {
 
 type LanHost = {
     addresses: string[];
+    interfaces?: { address: string; name: string }[];
     address?: string;
     devices: { id: string; name: string }[];
     client?: LocalLanState["client"];
@@ -92,7 +93,10 @@ export default function LanWorkspacePage() {
                     </> : <>
                         <label htmlFor="lan-address" className="text-sm font-medium">局域网地址</label>
                         <select id="lan-address" value={selected} disabled={busy || remoteSyncActive} onChange={(event) => setSelected(event.target.value)} className="rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-50">
-                            {host.addresses.length ? host.addresses.map((address) => <option key={address}>{address}</option>) : <option value="">没有可用的局域网地址</option>}
+                            {host.addresses.length ? host.addresses.map((address) => {
+                                const iface = host.interfaces?.find((item) => item.address === address)?.name;
+                                return <option key={address} value={address}>{iface ? `${address} (${iface})` : address}</option>;
+                            }) : <option value="">没有可用的局域网地址</option>}
                         </select>
                         <Button type="button" disabled={busy || remoteSyncActive || !selected} onClick={() => void share(selected)}>开启共享</Button>
                     </>}
