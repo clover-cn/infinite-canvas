@@ -1,4 +1,5 @@
-import { common } from '@kit.AbilityKit';
+import { bundleManager, common } from '@kit.AbilityKit';
+import { updateManager } from '@kit.AppGalleryKit';
 import { KeyboardAvoidMode, window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { webview, WebNetErrorList } from '@kit.ArkWeb';
@@ -32,8 +33,17 @@ class LanScanner {
   scan(): void { this.run(); }
 }
 
+class MarketUpdate {
+  private readonly run: (action: string, id: string) => void;
+  constructor(run: (action: string, id: string) => void) { this.run = run; }
+  market(action: string, id: string): void { this.run(action, id); }
+}
+
 interface WorkbenchDevice {
   formFactor: string;
+  platform: string;
+  versionCode?: number;
+  versionName?: string;
 }
 
 const contentTypes = new Map<string, string>()
@@ -58,6 +68,9 @@ struct Workbench {
   private mainWindow: window.Window | undefined = undefined;
   private appearance: NativeAppearance = new NativeAppearance((value: string) => this.updateAppearance(value));
   private lanScanner: LanScanner = new LanScanner(() => { void this.scanLanPairing(); });
+  private marketUpdate: MarketUpdate = new MarketUpdate((action: string, id: string) => { void this.runMarketUpdate(action, id); });
+  private marketAvailable: boolean = false;
+  private appInfo: bundleManager.BundleInfo | undefined = undefined;
   private scanning: boolean = false;
   private controller: webview.WebviewController = new webview.WebviewController();
   private nativeHttp: NativeHttp = new NativeHttp();
@@ -66,6 +79,8 @@ struct Workbench {
   private pluginWorkerHandler: webview.WebSchemeHandler | undefined = undefined;
 
   aboutToAppear(): void {
+    try { this.appInfo = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT); }
+    catch (_) { console.error('无法读取应用版本'); }
     const ui = this.getUIContext();
     const context = ui.getHostContext();
     ui.setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
@@ -124,6 +139,33 @@ struct Workbench {
   private attachLanScanner(): void {
     try { this.controller.registerJavaScriptProxy(this.lanScanner, 'CanvasLanScan', ['scan'], [], APPEARANCE_PERMISSION); }
     catch (_) { console.error('局域网扫码入口初始化失败'); }
+  }
+
+  private async runMarketUpdate(action: string, id: string): Promise<void> {
+    if (!/^[0-9a-f-]{36}$/.test(id) || (action !== 'check' && action !== 'show')) return;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    let result = 'failed';
+    try {
+      if (context && action === 'check') {
+        const update = await updateManager.checkAppUpdate(context);
+        const available = update.updateAvailable;
+        this.marketAvailable = available === updateManager.UpdateAvailableCode.LATER_VERSION_EXIST;
+        if (this.marketAvailable) result = 'available';
+        else if (available === updateManager.UpdateAvailableCode.LATER_VERSION_NOT_EXIST) result = 'current';
+      } else if (context && this.marketAvailable && action === 'show') {
+        if (await updateManager.showUpdateDialog(context) === updateManager.ShowUpdateResultCode.SHOW_DIALOG_SUCCESS) result = 'opened';
+      }
+    } catch (_) { console.error('应用市场更新请求失败'); }
+    try {
+      if (this.controller.getUrl().startsWith(PREVIEW_ORIGIN)) {
+        await this.controller.runJavaScript(`window.dispatchEvent(new CustomEvent('canvas-market-update',{detail:['${id}','${result}']}))`);
+      }
+    } catch (_) { /* 页面关闭后丢弃更新结果。 */ }
+  }
+
+  private attachMarketUpdate(): void {
+    try { this.controller.registerJavaScriptProxy(this.marketUpdate, 'CanvasNativeUpdate', ['market'], [], APPEARANCE_PERMISSION); }
+    catch (_) { console.error('应用市场更新入口初始化失败'); }
   }
 
   private attachDownloads(): void {
@@ -199,7 +241,8 @@ struct Workbench {
     const response = new WebResourceResponse();
     response.setResponseEncoding('utf-8');
     if (requestUrl === PREVIEW_ORIGIN + '_native/device') {
-      const device: WorkbenchDevice = { formFactor: deviceInfo.deviceType === 'tablet' ? 'tablet' : 'phone' };
+      const device: WorkbenchDevice = { formFactor: deviceInfo.deviceType === 'tablet' ? 'tablet' : 'phone', platform: 'harmony',
+        versionCode: this.appInfo?.versionCode, versionName: this.appInfo?.versionName };
       response.setResponseMimeType('application/json');
       response.setResponseData(JSON.stringify(device));
       response.setResponseCode(200);
@@ -254,7 +297,7 @@ struct Workbench {
       this.pluginWorkerHandler = undefined;
     }
     this.mainWindow = undefined;
-    for (const name of ['CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan']) {
+    for (const name of ['CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate']) {
       try { this.controller.deleteJavaScriptRegister(name); } catch {
         // Web 组件可能已释放。
       }
@@ -282,6 +325,7 @@ struct Workbench {
         .onControllerAttached(() => {
           this.attachAppearance();
           this.attachLanScanner();
+          this.attachMarketUpdate();
           this.attachPluginWorker();
           this.attachDownloads();
         })

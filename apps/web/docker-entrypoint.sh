@@ -13,10 +13,17 @@ sanitize_id() {
 
 GA4_ID=$(sanitize_id "${ANALYTICS_GA4_ID:-}")
 BAIDU_ID=$(sanitize_id "${ANALYTICS_BAIDU_ID:-}")
+# 只接受可安全插入配置的 HTTPS 地址和标识。
+CLOUD_URL=$(printf '%s' "${CLOUD_SERVICE_URL:-}" | sed -nE '/^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?(\/[A-Za-z0-9._\/-]*)?$/p' | tr -d '\n')
+CLOUD_CHANNEL=$(sanitize_id "${CLOUD_RELEASE_CHANNEL:-}")
+CLOUD_BUILD=$(printf '%s' "${CLOUD_WEB_BUILD_ID:-}" | tr -cd 'A-Za-z0-9._-')
 
 cat > /usr/share/nginx/html/config.js <<EOF
 window.__RUNTIME_CONFIG__ = {
   ANALYTICS_GA4_ID: "${GA4_ID}",
-  ANALYTICS_BAIDU_ID: "${BAIDU_ID}"
+  ANALYTICS_BAIDU_ID: "${BAIDU_ID}",
+  CLOUD_SERVICE_URL: "${CLOUD_URL}",
+  CLOUD_RELEASE_CHANNEL: "${CLOUD_CHANNEL}",
+  CLOUD_WEB_BUILD_ID: "${CLOUD_BUILD}"
 };
 EOF

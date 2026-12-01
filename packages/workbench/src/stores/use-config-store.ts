@@ -48,6 +48,7 @@ export type AiConfig = {
     proxyEnabled: boolean;
     proxyUrl: string;
     autoFocusOnSelect: boolean;
+    anonymousUsage: boolean;
     generationOptions: GenerationOptions;
 };
 
@@ -88,6 +89,7 @@ export const defaultConfig: AiConfig = {
     proxyEnabled: false,
     proxyUrl: DEFAULT_LOCAL_PROXY_URL,
     autoFocusOnSelect: false,
+    anonymousUsage: true,
     generationOptions: defaultGenerationOptions,
 };
 

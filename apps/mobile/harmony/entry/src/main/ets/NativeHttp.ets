@@ -222,7 +222,7 @@ class RequestTicket {
       for (const field of this.request.headers) {
         const name = field[0];
         if (this.request.purpose === 'lan-sync' ? syncHeaders.includes(name)
-          : this.request.purpose === 'object-upload' ? name === 'content-type' : modelHeaders.includes(name)) headers[name] = field[1];
+          : this.request.purpose === 'object-upload' || this.request.purpose === 'usage' ? name === 'content-type' : modelHeaders.includes(name)) headers[name] = field[1];
       }
       const method: rcp.HttpMethod = this.request.method === 'POST' ? 'POST' : this.request.method === 'PUT' ? 'PUT' : this.request.method === 'HEAD' ? 'HEAD' : 'GET';
       let content: rcp.RequestContent | undefined = this.request.body ?? undefined;
@@ -255,7 +255,8 @@ class RequestTicket {
         this.remove();
         return;
       }
-      if (!this.request.destination && this.request.purpose !== 'object-upload' && (!lan || syncEvents) && deviceInfo.sdkApiVersion >= 20) {
+      if (!this.request.destination && this.request.purpose !== 'object-upload' && this.request.purpose !== 'usage' &&
+        (!lan || syncEvents) && deviceInfo.sdkApiVersion >= 20) {
         configuration.tracing = {
           httpEventsHandler: {
             onStatusCodeReceive: (status: number) => {
@@ -340,6 +341,8 @@ export class NativeHttp {
           request.headers.length === 0 && (request.purpose === 'media') === Boolean(destination) ||
         request.purpose === 'object-upload' && request.method === 'PUT' && !destination &&
           parts?.length === 1 && parts[0].file !== undefined && !parts[0].base64 ||
+        request.purpose === 'usage' && request.method === 'POST' && !destination && request.body !== null &&
+          endpoint.pathname.endsWith('/v1/usage') ||
         request.purpose === 'lan-sync' && isSyncHost(endpoint.hostname) && endpoint.pathname.startsWith('/api/lan/sync/') &&
           /^[a-f0-9]{64}$/.test(request.lanFingerprint ?? '') &&
           (request.method === 'GET' && !parts && (!destination || endpoint.pathname.startsWith('/api/lan/sync/media/')) ||

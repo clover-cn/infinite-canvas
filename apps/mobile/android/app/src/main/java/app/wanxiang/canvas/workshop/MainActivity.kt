@@ -31,6 +31,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.JavaScriptReplyProxy
 import com.google.zxing.integration.android.IntentIntegrator
 import java.io.IOException
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private var lanScanReply: JavaScriptReplyProxy? = null
@@ -40,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var media: NativeMedia
     private lateinit var formFactor: String
     private lateinit var nativeHttp: NativeHttp
+    private lateinit var nativeUpdate: NativeUpdate
     private var fileSelection: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,6 +50,11 @@ class MainActivity : Activity() {
         workbench = WebView(this)
         media = NativeMedia.get(applicationContext)
         nativeHttp = NativeHttp(media)
+        nativeUpdate = NativeUpdate(this)
+        @Suppress("DEPRECATION")
+        val installed = packageManager.getPackageInfo(packageName, 0)
+        val deviceInfo = JSONObject().put("formFactor", formFactor).put("platform", "android")
+            .put("versionCode", installed.longVersionCode).put("versionName", installed.versionName).toString()
         downloads = NativeDownloads(this, WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER), media)
         val assets = WebViewAssetLoader.Builder()
             .setDomain(PREVIEW_HOST)
@@ -106,6 +113,9 @@ class MainActivity : Activity() {
                     if (result.isNotEmpty()) reply.postMessage(result)
                 }
             }
+            WebViewCompat.addWebMessageListener(workbench, "CanvasNativeUpdate", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
+                if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING) message.data?.let { nativeUpdate.start(it, reply::postMessage) }
+            }
             WebViewCompat.addWebMessageListener(workbench, "CanvasLanScan", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
                 if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING && message.data == "scan" && lanScanReply == null) {
                     lanScanReply = reply
@@ -130,7 +140,7 @@ class MainActivity : Activity() {
                 val nativePath = "https://$PREVIEW_HOST/_native/http/"
                 val url = request.url.toString()
                 if (url == "https://$PREVIEW_HOST/_native/device" && request.method == "GET") {
-                    return WebResourceResponse("application/json", "utf-8", """{"formFactor":"$formFactor"}""".byteInputStream())
+                    return WebResourceResponse("application/json", "utf-8", deviceInfo.byteInputStream())
                 }
                 if (url.startsWith("https://$PREVIEW_HOST/_native/media/")) return media.handle(request)
                 if (url.startsWith(nativePath)) return nativeHttp.load(request, url.removePrefix(nativePath))
@@ -233,6 +243,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        nativeUpdate.close()
         fileSelection?.onReceiveValue(null)
         fileSelection = null
         nativeHttp.close()

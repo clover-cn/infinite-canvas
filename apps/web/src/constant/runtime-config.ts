@@ -24,3 +24,6 @@ function read(key: keyof RuntimeConfig, buildTime: string | undefined, fallback 
 
 export const ANALYTICS_GA4_ID = read("ANALYTICS_GA4_ID", import.meta.env.VITE_ANALYTICS_GA4_ID);
 export const ANALYTICS_BAIDU_ID = read("ANALYTICS_BAIDU_ID", import.meta.env.VITE_ANALYTICS_BAIDU_ID);
+export const CLOUD_SERVICE_URL = read("CLOUD_SERVICE_URL", import.meta.env.VITE_CLOUD_SERVICE_URL);
+export const CLOUD_RELEASE_CHANNEL = read("CLOUD_RELEASE_CHANNEL", import.meta.env.VITE_CLOUD_RELEASE_CHANNEL, "stable");
+export const CLOUD_WEB_BUILD_ID = read("CLOUD_WEB_BUILD_ID", import.meta.env.VITE_CLOUD_WEB_BUILD_ID);

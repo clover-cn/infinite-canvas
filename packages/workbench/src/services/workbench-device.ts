@@ -1,5 +1,6 @@
 const nativeOrigin = "https://canvas-preview.invalid";
 let device: "web" | "phone" | "tablet" = "web";
+export let nativeAppVersion: { platform: "android" | "harmony"; versionCode: number; versionName: string } | undefined;
 
 export function isNativeWorkbench() {
     return import.meta.env?.MODE === "mobile-preview" && location.origin === nativeOrigin;
@@ -30,7 +31,12 @@ export async function loadWorkbenchDevice() {
     device = "phone";
     try {
         const response = await fetch("/_native/device", { cache: "no-store" });
-        if (response.ok && (await response.json()).formFactor === "tablet") device = "tablet";
+        if (!response.ok) return;
+        const info = await response.json();
+        if (info.formFactor === "tablet") device = "tablet";
+        if ((info.platform === "android" || info.platform === "harmony") && Number.isSafeInteger(info.versionCode) && typeof info.versionName === "string") {
+            nativeAppVersion = { platform: info.platform, versionCode: info.versionCode, versionName: info.versionName };
+        }
     } catch {
         // 未识别的原生设备使用手机入口。
     }

@@ -3,7 +3,7 @@ out/
 node_modules/
 .pnpm-store/
 .env*
-!.env.example
+!.env*.example
 data/
 *.log
 *.tsbuildinfo

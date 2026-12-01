@@ -1,0 +1,94 @@
+import { createHmac } from "node:crypto";
+import express from "express";
+import pg from "pg";
+import { cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
+import { serveAdmin } from "./admin.mjs";
+import { initializeReleases, readRelease } from "./releases.mjs";
+import { archiveUsage, initializeUsage, recordUsage } from "./usage.mjs";
+
+const { DATABASE_URL, CLOUD_USAGE_SECRET, CLOUD_ADMIN_TOKEN, CLOUD_RELEASES_FILE, CLOUD_WEB_ORIGINS, CLOUD_TRUST_PROXY } = process.env;
+const limit = Number(process.env.CLOUD_USAGE_REQUESTS_PER_MINUTE);
+if (!DATABASE_URL || !CLOUD_USAGE_SECRET || !CLOUD_ADMIN_TOKEN || !CLOUD_RELEASES_FILE || !Number.isSafeInteger(limit) || limit < 1) {
+    throw new Error("缺少数据库、统计密钥、管理令牌、发布清单或统计限流配置。");
+}
+
+const pool = new pg.Pool({ connectionString: DATABASE_URL });
+pool.on("error", () => console.error("统计数据库连接中断"));
+await Promise.all([initializeUsage(pool), initializeReleases(pool, CLOUD_RELEASES_FILE)]);
+await archiveUsage(pool);
+
+function scheduleArchive() {
+    const midnight = Date.parse(`${cloudUsageDay()}T00:00:00+08:00`) + 86_400_000;
+    return setTimeout(async () => {
+        try { await archiveUsage(pool); }
+        catch { console.error("使用统计归档失败"); }
+        if (!stopping) archiveTimer = scheduleArchive();
+    }, Math.max(0, midnight - Date.now()));
+}
+
+const app = express();
+app.disable("x-powered-by");
+const origins = new Set((CLOUD_WEB_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
+if (CLOUD_TRUST_PROXY) app.set("trust proxy", CLOUD_TRUST_PROXY);
+serveAdmin(app, { pool, token: CLOUD_ADMIN_TOKEN, releasesFile: CLOUD_RELEASES_FILE });
+
+app.use("/v1", (req, res, next) => {
+    const origin = req.get("origin");
+    res.vary("Origin");
+    res.set("Cache-Control", "no-store");
+    if (origin && !origins.has(origin)) return void res.sendStatus(403);
+    if (origin) res.set({ "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" });
+    if (req.method === "OPTIONS") return void res.sendStatus(204);
+    next();
+});
+
+let minute = 0;
+const sources = new Map();
+app.post("/v1/usage", (req, res, next) => {
+    const current = Math.floor(Date.now() / 60_000);
+    if (minute !== current) { minute = current; sources.clear(); }
+    const source = createHmac("sha256", CLOUD_USAGE_SECRET).update(`source:${req.ip}`).digest("hex");
+    const count = sources.get(source) ?? 0;
+    if (count >= limit) return void res.sendStatus(429);
+    sources.set(source, count + 1);
+    next();
+}, express.json(), async (req, res) => {
+    const input = cloudUsageSchema.safeParse(req.body);
+    if (!input.success) return void res.sendStatus(400);
+    await recordUsage(pool, CLOUD_USAGE_SECRET, input.data);
+    res.sendStatus(204);
+});
+
+app.get("/v1/releases/:platform/:channel", async (req, res) => {
+    const { platform, channel } = req.params;
+    if (!cloudPlatformSchema.safeParse(platform).success || !releaseChannelSchema.safeParse(channel).success) return void res.sendStatus(404);
+    const release = await readRelease(pool, CLOUD_RELEASES_FILE, platform, channel);
+    if (!release) return void res.sendStatus(404);
+    res.set("Cache-Control", "public, no-cache").json(release);
+});
+
+app.get("/health", async (_req, res) => {
+    await pool.query("SELECT 1");
+    res.json({ ok: true });
+});
+app.use((error, _req, res, _next) => {
+    if (error.status === 400 || error.status === 413) return void res.sendStatus(error.status);
+    console.error("云服务请求失败", error.code ?? error.name);
+    res.sendStatus(503);
+});
+
+let stopping = false;
+let archiveTimer = scheduleArchive();
+const server = app.listen(Number(process.env.PORT ?? 8080), process.env.HOST ?? "127.0.0.1");
+server.once("listening", () => {
+    console.log("统计与更新服务已启动", server.address());
+    console.log(`管理后台：http://localhost:${server.address().port}/admin/`);
+});
+function stop() {
+    if (stopping) return;
+    stopping = true;
+    clearTimeout(archiveTimer);
+    server.close(() => { void pool.end(); });
+}
+process.once("SIGINT", stop);
+process.once("SIGTERM", stop);

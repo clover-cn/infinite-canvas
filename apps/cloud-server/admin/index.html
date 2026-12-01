@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>云服务管理 · 万象工坊</title>
+    <link rel="stylesheet" href="/admin/style.css">
+    <script type="module" src="/admin/main.js"></script>
+</head>
+<body>
+    <div id="login" class="login">
+        <form id="login-form" class="login-panel">
+            <p class="brand"><span></span> 万象工坊</p>
+            <h1>云服务管理</h1>
+            <label for="token">管理令牌</label>
+            <input id="token" type="password" autocomplete="off" required>
+            <button class="primary" type="submit">进入后台</button>
+            <p id="login-error" class="message" role="alert"></p>
+        </form>
+    </div>
+    <div id="workspace" class="workspace" hidden>
+        <aside class="sidebar">
+            <p class="brand"><span></span> 万象工坊</p>
+            <nav aria-label="后台导航">
+                <button type="button" data-screen="usage" aria-current="page">使用统计</button>
+                <button type="button" data-screen="releases">软件更新</button>
+            </nav>
+            <button id="logout" class="logout" type="button">退出后台</button>
+        </aside>
+        <main>
+            <section id="usage" aria-labelledby="usage-title">
+                <header class="section-head">
+                    <div><h1 id="usage-title" tabindex="-1">使用统计</h1><p>按北京时间汇总每天成功上报的安装实例。</p></div>
+                    <form id="date-form" class="date-form">
+                        <label>开始日期<input type="date" name="from" required></label>
+                        <label>结束日期<input type="date" name="through" required></label>
+                        <button class="primary" type="submit">查询</button>
+                    </form>
+                </header>
+                <div id="platforms" class="platforms" aria-live="polite"></div>
+                <div class="panel">
+                    <h2>版本明细</h2>
+                    <p id="usage-message" class="message" role="status"></p>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th scope="col">日期</th><th scope="col">平台</th><th scope="col">版本</th><th scope="col">云同步</th><th scope="col">活跃安装</th></tr></thead>
+                            <tbody id="usage-rows"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+            <section id="releases" aria-labelledby="releases-title" hidden>
+                <header class="section-head"><div><h1 id="releases-title" tabindex="-1">软件更新</h1><p>管理各平台和发行渠道的当前版本。</p></div></header>
+                <div class="release-grid">
+                    <div class="panel release-list"><h2>当前发布</h2><div id="release-list"></div></div>
+                    <form id="release-form" class="panel release-form">
+                        <h2>发布版本</h2>
+                        <div class="pair">
+                            <label>平台<select name="platform"><option value="web">Web</option><option value="android">Android</option><option value="harmony">鸿蒙</option></select></label>
+                            <label>渠道<select name="channel"><option value="stable">正式</option><option value="preview">预览</option></select></label>
+                        </div>
+                        <div class="pair">
+                            <label>版本号<input name="version" placeholder="1.2.0" required></label>
+                            <label data-platform="web">构建标识<input name="buildId" required></label>
+                            <label data-platform="android harmony" hidden>版本代码<input name="versionCode" type="number" min="1" step="1" required></label>
+                        </div>
+                        <label data-platform="android" hidden>APK 下载地址<input type="url" name="apkUrl" placeholder="https://" required></label>
+                        <label data-platform="android" hidden>APK SHA-256<input name="sha256" pattern="[0-9a-fA-F]{64}" required></label>
+                        <p id="release-hint" class="hint"></p>
+                        <label>更新说明<textarea name="changelog" rows="6" required></textarea></label>
+                        <div class="form-actions"><button class="primary" type="submit">发布更新</button><p id="release-message" class="message" role="status"></p></div>
+                    </form>
+                </div>
+            </section>
+        </main>
+    </div>
+</body>
+</html>

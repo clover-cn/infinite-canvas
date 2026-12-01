@@ -1,0 +1,16 @@
+{
+  "name": "@infinite-canvas/cloud-server",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.mjs"
+  },
+  "dependencies": {
+    "@infinite-canvas/shared": "workspace:*",
+    "express": "^5.1.0",
+    "pg": "^8.16.3"
+  }
+}

@@ -3,7 +3,7 @@ import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 
 import { useVersionCheck } from "@workbench/hooks/use-version-check";
-import { APP_VERSION } from "@workbench/constant/env";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import "./version-release-modal.css";
 
 function getTagColor(type: string) {
@@ -14,13 +14,15 @@ function getTagColor(type: string) {
     return "default";
 }
 
+const sameVersion = (left: string, right: string) => left.replace(/^v/, "") === right.replace(/^v/, "");
+
 type VersionReleaseModalProps = {
     className?: string;
     style?: CSSProperties;
 };
 
 export function VersionReleaseModal({ className, style }: VersionReleaseModalProps) {
-    const { open, setOpen, openReleaseModal, latestVersion, releases, checking, hasNewVersion, checkLatestRelease } = useVersionCheck();
+    const { open, setOpen, openReleaseModal, currentVersion, latestVersion, releases, checking, hasNewVersion, checkLatestRelease, update, updating, updateLabel } = useVersionCheck();
     const trigger = useRef<HTMLButtonElement>(null);
     const scrollTop = useRef(0);
     const restoreScroll = useCallback((element: HTMLDivElement | null) => {
@@ -33,7 +35,7 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
                 <button ref={trigger} type="button" title="查看版本更新" style={style}
                     className={className || "shrink-0 cursor-pointer text-xs font-medium text-stone-500 transition hover:text-stone-950 dark:text-stone-400 dark:hover:text-white"}>
                     <span className="relative inline-flex">
-                        {APP_VERSION}
+                        {currentVersion}
                         {hasNewVersion ? <span className="absolute -right-1.5 -top-1 size-1.5 rounded-full bg-green-500" /> : null}
                     </span>
                 </button>
@@ -55,7 +57,7 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
                     <div className="mb-5 grid grid-cols-2 gap-3">
                         <div className="rounded-lg border border-stone-200 p-3 dark:border-stone-800">
                             <div className="text-xs text-stone-500 dark:text-stone-400">当前版本</div>
-                            <div className="mt-1 text-base font-semibold text-stone-950 dark:text-stone-100">{APP_VERSION}</div>
+                            <div className="mt-1 text-base font-semibold text-stone-950 dark:text-stone-100">{currentVersion}</div>
                         </div>
                         <div className="rounded-lg border border-stone-200 p-3 dark:border-stone-800">
                             <div className="flex items-center justify-between gap-3">
@@ -68,6 +70,7 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
                             <div className="mt-1 text-base font-semibold text-stone-950 dark:text-stone-100">{latestVersion}</div>
                         </div>
                     </div>
+                    {update && <div className="mb-4 flex justify-end"><Button size="sm" disabled={updating} onClick={() => void update()}>{updating ? "正在准备更新…" : updateLabel}</Button></div>}
                     <div ref={restoreScroll} role="region" aria-label="版本记录" tabIndex={0} onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop; }} className="min-h-0 max-h-[56vh] overflow-y-auto pr-2">
                         <ol className="release-timeline">
                             {/* 远程与本地版本列表切换时，保留正在阅读的时间线行作为滚动锚点。 */}
@@ -77,8 +80,8 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
                                         <span className="text-sm font-semibold text-stone-950 dark:text-stone-100">{release.version === "Unreleased" ? "未发布" : release.version}</span>
                                         <span className="text-xs text-stone-500 dark:text-stone-400">{release.date}</span>
                                         <div className="flex min-w-0 items-center gap-1.5">
-                                            {release.version === latestVersion ? <span className="release-tag" data-tone="green">最新</span> : null}
-                                            {release.version === APP_VERSION ? <span className="release-tag">当前</span> : null}
+                                            {sameVersion(release.version, latestVersion) ? <span className="release-tag" data-tone="green">最新</span> : null}
+                                            {sameVersion(release.version, currentVersion) ? <span className="release-tag">当前</span> : null}
                                         </div>
                                     </div>
                                     <div className="mt-2 space-y-1.5">

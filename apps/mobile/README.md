@@ -25,6 +25,12 @@ pnpm build:mobile:web
 
 改动工作台后重新运行 `pnpm build:mobile:web`。Android 工程直接读取 `apps/web/dist-mobile`，鸿蒙资源同步到模块的 `resources/rawfile/workbench`。
 
+## 匿名使用统计与版本更新
+
+Android 和鸿蒙共用 Vite 的 `mobile-preview` 构建模式。在 `apps/web/.env.mobile-preview.local` 设置 `VITE_CLOUD_SERVICE_URL`，填入设备可访问且证书受信任的云服务 HTTPS 地址。可选设置 `VITE_CLOUD_RELEASE_CHANNEL`，默认 `stable`。修改后执行 `pnpm build:mobile:web`，再分别构建并安装 Android APK 和鸿蒙 HAP。
+
+两端的「设置 → 偏好设置」都显示「匿名使用统计」。未配置云地址的安装包会显示未配置提示，开关仍可保存偏好。接入后，开启统计时 App 会上报当日活跃安装，关闭后停止上报。Android 从云服务检查 APK 更新，鸿蒙通过华为应用市场检查更新。服务配置见 [云服务说明](../cloud-server/README.md)。
+
 ## Android
 
 用 Android Studio 打开 `apps/mobile/android`。使用 JDK 17、Android SDK 35 和仓库的 Gradle 9.3.0 Wrapper。也可以从仓库根目录执行。

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "pnpm --filter @basketikun/infinite-canvas dev",
     "dev:docs": "pnpm --dir apps/docs dev",
+    "start:cloud": "pnpm --filter @infinite-canvas/cloud-server start",
     "build:node-plugins": "pnpm --filter './plugins/{multi-format-renderer,panorama}' run build",
     "build:cli": "pnpm --filter @basketikun/infinite-canvas build",
     "test": "pnpm -r --if-present test",
