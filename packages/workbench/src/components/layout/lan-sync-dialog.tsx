@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
-import { Network, ScanLine } from "lucide-react";
+import { ExternalLink, Network, ScanLine } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -17,6 +17,18 @@ const phaseText = {
     expired: "云副本已过期。", stale: "云端配对已失效。",
 };
 
+function parseLanHttpsOrigin(value: string) {
+    try {
+        const url = new URL(value.trim());
+        if (url.protocol === "https:" && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash
+            && /^(\d{1,3}\.){3}\d{1,3}$/.test(url.hostname)
+            && /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(url.hostname)) {
+            return url.origin;
+        }
+    } catch { /* 忽略未输完的地址 */ }
+    return "";
+}
+
 export function LanSyncDialog({ className, style }: { className: string; style?: React.CSSProperties }) {
     const status = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const native = isNativeWorkbench();
@@ -31,6 +43,11 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [saved, setSaved] = useState(false);
+    const trustOrigin = !needsFingerprint ? parseLanHttpsOrigin(address) : "";
+    const unsupportedWebOrigin = !needsFingerprint && typeof window !== "undefined"
+        && window.location.protocol === "http:"
+        && window.location.hostname !== "localhost"
+        && window.location.hostname !== "127.0.0.1";
 
     function changeOpen(next: boolean) {
         setOpen(next);
@@ -130,6 +147,14 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
                         <label className="block space-y-1 text-sm"><span>主机 HTTPS 地址</span>
                             <Input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="https://192.168.1.20:17371" required />
                         </label>
+                        {!needsFingerprint && <div className="space-y-1.5 rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
+                            {unsupportedWebOrigin && <p className="text-destructive">当前网页为局域网 HTTP 地址，主机仅允许 HTTPS 或 localhost / 127.0.0.1 发起配对。</p>}
+                            <p>网页端首次连接自签名主机前，请先在当前浏览器新标签页打开主机 HTTPS 地址，在安全提示页点「高级 → 继续前往」，看到「局域网同步服务已启用」后再回来配对。</p>
+                            {trustOrigin && <a href={trustOrigin} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:opacity-80">
+                                <span>先打开 {trustOrigin} 信任证书</span>
+                                <ExternalLink className="size-3.5 shrink-0" />
+                            </a>}
+                        </div>}
                         <label className="block space-y-1 text-sm"><span>一次性配对码</span>
                             <Input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" required />
                         </label>
