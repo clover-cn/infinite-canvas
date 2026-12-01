@@ -82,6 +82,7 @@ import { ConnectionCreateMenu, NodeCreateMenu, type PendingConnectionCreate } fr
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { type ConnectionHandle, type ContextMenuState, type SelectionBox, type ViewportTransform } from "@workbench/types/canvas";
 import { pasteSystemClipboard } from "./clipboard";
+import { getLanSyncStatus } from "@workbench/services/storage/lan-sync";
 
 // Register built-in nodes in the shared registry once when the module loads.
 registerBuiltinNodes();
@@ -116,13 +117,20 @@ export default function CanvasPage() {
     const exists = useCanvasStore((state) => state.projects.some((project) => project.id === projectId));
     const { deleteProjects } = useCanvasProjectActions(`canvas-deletion:${projectId}`);
     const [opened, setOpened] = useState<{ project: CanvasProject; session: CanvasSession; reloadVersion: number } | null>(null);
+    const openedRef = useRef<{ projectId: string; reloadVersion: number } | null>(null);
     useEffect(() => {
         if (!hydrated || deletionStatus) return;
         const project = useCanvasStore.getState().openProject(projectId);
         if (!project) { navigate("/canvas", { replace: true }); return; }
-        const nodes = resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks));
+        // 外部同步重载或协同连接中不重置生成中节点，避免把其他设备正在生成的节点误判为刷新中断并写回覆盖。
+        const isExternalReload = openedRef.current?.projectId === projectId && openedRef.current.reloadVersion !== reloadVersion;
+        openedRef.current = { projectId, reloadVersion };
+        const syncStatus = getLanSyncStatus();
+        const isSyncing = Boolean(syncStatus.hostSharing || (syncStatus.kind && syncStatus.phase !== "idle"));
+        const shouldResetInterrupted = !isExternalReload && !isSyncing;
+        const nodes = shouldResetInterrupted ? resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks)) : project.nodes;
         const restored = { ...project, nodes };
-        if (nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
+        if (shouldResetInterrupted && nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
         const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
         const unsubscribe = useCanvasStore.subscribe((state) => {
             if (state.projectDeletions[projectId]) void session.close().catch((error) => console.error("画布退出保存失败", error));
