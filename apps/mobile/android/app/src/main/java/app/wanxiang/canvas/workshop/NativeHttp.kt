@@ -4,8 +4,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.util.Base64
 import android.util.Base64OutputStream
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -28,6 +31,7 @@ private val responseHeaders = mapOf("Cache-Control" to "no-store", "X-Content-Ty
 private val modelHeaders = setOf("accept", "content-type", "authorization", "api-key", "x-api-key", "x-goog-api-key",
     "anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access", "x-dashscope-async")
 private val syncHeaders = setOf("authorization", "content-type", "x-canvas-client-id")
+private const val syncEventsPath = "/api/lan/sync/events"
 
 private fun localSyncEndpoint(endpoint: URI): Boolean {
     val parts = endpoint.host?.split('.')?.map { it.toIntOrNull() ?: -1 } ?: return false
@@ -77,7 +81,9 @@ internal class NativeHttp(private val media: NativeMedia) {
     private class Ticket(val endpoint: URI, val method: String, val headers: Map<String, String>,
         val parts: List<BodyPart>, val destination: NativeMedia.Target?, val fingerprint: String?) {
         val started = AtomicBoolean(false)
+        val readingEvents = AtomicBoolean(false)
         @Volatile var connection: HttpsURLConnection? = null
+        @Volatile var eventStream: InputStream? = null
     }
 
     private val tickets = ConcurrentHashMap<String, Ticket>()
@@ -168,9 +174,36 @@ internal class NativeHttp(private val media: NativeMedia) {
         }
     }
 
-    fun load(request: WebResourceRequest, id: String): WebResourceResponse {
+    private fun readEvents(id: String, ticket: Ticket): WebResourceResponse {
+        val stream = ticket.eventStream ?: return responseError(404, "Not Found")
+        // 让 WebView 按次读完有限响应，等待下一段事件时仍可处理其他请求。
+        val body = object : InputStream() {
+            private val chunk by lazy(LazyThreadSafetyMode.NONE) {
+                if (!ticket.readingEvents.compareAndSet(false, true)) throw IOException("事件流正在读取")
+                try {
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    val size = stream.read(buffer)
+                    if (size < 0) cancel(id)
+                    ByteArrayInputStream(buffer, 0, size.coerceAtLeast(0))
+                } catch (error: IOException) {
+                    cancel(id)
+                    throw error
+                } finally {
+                    ticket.readingEvents.set(false)
+                }
+            }
+
+            override fun read(): Int = chunk.read()
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = chunk.read(buffer, offset, length)
+        }
+        return WebResourceResponse("application/octet-stream", null, 200, "OK", responseHeaders, body)
+    }
+
+    fun load(request: WebResourceRequest, path: String): WebResourceResponse {
         if (request.isForMainFrame || request.method != "GET") return responseError(405, "Method Not Allowed")
+        val id = path.removeSuffix("/read")
         val ticket = tickets[id] ?: return responseError(404, "Not Found")
+        if (id != path) return readEvents(id, ticket)
         if (!ticket.started.compareAndSet(false, true)) return responseError(404, "Not Found")
 
         try {
@@ -210,6 +243,12 @@ internal class NativeHttp(private val media: NativeMedia) {
             }
             val encoding = contentType.substringAfter("charset=", "").takeIf { it.isNotEmpty() }
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            if (ticket.fingerprint != null && ticket.method == "GET" && ticket.endpoint.rawPath == syncEventsPath &&
+                status == 200 && mimeType == "text/event-stream" && stream != null) {
+                ticket.eventStream = stream
+                return WebResourceResponse(mimeType, encoding, status, "OK",
+                    responseHeaders + ("X-Canvas-Native-Stream" to "1"), "".byteInputStream())
+            }
             val body = if (stream == null || status == 204 || status == 205) {
                 cancel(id)
                 null

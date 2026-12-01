@@ -90,7 +90,10 @@ export function createMobileNetwork(): NetworkAdapter {
                             } else {
                                 const part = await fetch(route + "/read", { cache: "no-store", signal });
                                 if (!part.ok) throw new TypeError("Network Error");
-                                if (part.status !== 204) { controller.enqueue(new Uint8Array(await part.arrayBuffer())); return; }
+                                if (part.status !== 204) {
+                                    const chunk = new Uint8Array(await part.arrayBuffer());
+                                    if (chunk.byteLength) { controller.enqueue(chunk); return; }
+                                }
                             }
                             finish();
                             controller.close();
