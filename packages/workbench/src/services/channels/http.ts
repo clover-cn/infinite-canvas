@@ -3,16 +3,25 @@ import { ModelExecutionError, modelErrorMessages } from "@infinite-canvas/shared
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { requestStorage } from "@workbench/lib/storage-request";
 import type { ChannelAdapter } from "./runtime";
+import { workspaceClientId } from "../lan-workspace";
 
-export function createHttpChannels(): ChannelAdapter {
-    const clientId = crypto.randomUUID();
+export function createHttpChannels(subscribe: NonNullable<ChannelAdapter["subscribe"]>): ChannelAdapter {
+    const clientId = workspaceClientId || crypto.randomUUID();
+    let revision: string | null = null;
     return {
+        subscribe,
         async load() {
-            const result = await (await requestStorage("/api/channels")).json() as ChannelSnapshot | null;
+            const previous = revision;
+            const response = await requestStorage("/api/channels", { cache: "no-store" });
+            const result = await response.json() as ChannelSnapshot | null;
+            if (revision === previous) revision = response.headers.get("x-canvas-revision");
             return result?.channels ?? null;
         },
         async save(channels) {
-            const result = await (await requestStorage("/api/channels", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ channels, clientId }) })).json() as ChannelSnapshot;
+            const response = await requestStorage("/api/channels", { method: "PUT", headers: { "content-type": "application/json" },
+                body: JSON.stringify({ channels, clientId, expectedRevision: revision }) });
+            const result = await response.json() as ChannelSnapshot;
+            revision = response.headers.get("x-canvas-revision");
             return result.channels;
         },
         async listModels(channel, group, format, signal) {

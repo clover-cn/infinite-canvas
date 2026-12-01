@@ -5,16 +5,24 @@ import { assetLibrarySchema, assetResources, generationResources, portableGenera
 import { archiveThreadSchema, chatImageKeys } from "./chat.js";
 import { canvasNodeMedia } from "./canvas/ops/archive-resources.js";
 import { serializeCanvasDocument, serializeStorageData, StorageError } from "./storage-data.js";
+import { channelsSchema } from "./channels.js";
+import { modelCapabilities } from "./models.js";
 
-export const lanSyncCollections = ["projects", "library", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords"] as const;
+export const lanSyncCollections = ["scripts", "channels", "projects", "library", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords"] as const;
 export const lanSyncCollectionSchema = z.enum(lanSyncCollections);
 export type LanSyncCollection = z.infer<typeof lanSyncCollectionSchema>;
+export const lanSingletonKeys: Partial<Record<LanSyncCollection, string>> = { channels: "channels", scripts: "state", library: "state" };
 export type LanSyncRow = { collection: LanSyncCollection; key: string; revision: string; value: unknown };
 export type LanSyncMedia = { collection: "images" | "media"; key: string };
 export const lanSyncWriteSchema = z.object({ base: z.unknown(), value: z.unknown(), clientId: z.string().min(1) })
     .strict().refine((row) => row.base !== undefined && row.value !== undefined);
 const generationFields = z.object({ generationId: z.string().optional(), sessionId: z.string().optional(), error: z.string().optional(),
     slots: z.array(z.object({ id: z.string(), error: z.string().optional() })).optional() });
+const lanScriptsSchema = z.object({ version: z.literal(1), state: z.object({
+    scripts: z.array(z.object({ id: z.string(), name: z.string(), description: z.string(), capability: z.enum(modelCapabilities),
+        source: z.string(), logo: z.string().optional(), invertInDark: z.boolean().optional() })),
+    removedBuiltinIds: z.array(z.string()),
+}) });
 
 export const sameLanValue = (a: unknown, b: unknown): boolean => stringify(a) === stringify(b);
 
@@ -28,13 +36,18 @@ function object(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function keyed(items: unknown[]): items is { id: string }[] {
-    return items.every((item) => object(item) && typeof item.id === "string")
-        && new Set(items.map((item) => (item as { id: string }).id)).size === items.length;
+function keyed(items: unknown[], field: string) {
+    const entries = new Map<string, unknown>();
+    for (const item of items) {
+        const key = object(item) && item[field];
+        if (typeof key !== "string" || entries.has(key)) return;
+        entries.set(key, item);
+    }
+    return entries;
 }
 
 /** 同一属性冲突时采用主机已接收的值。删除优先于对同一条记录的编辑。 */
-function mergeValue(base: unknown, local: unknown, host: unknown): unknown {
+function mergeValue(base: unknown, local: unknown, host: unknown, channelField?: string): unknown {
     if (sameLanValue(local, base) || sameLanValue(local, host)) return host;
     if (sameLanValue(host, base)) return local;
     if (base !== undefined && (local === undefined || host === undefined)) return undefined;
@@ -43,17 +56,17 @@ function mergeValue(base: unknown, local: unknown, host: unknown): unknown {
         const keys = new Set([...Object.keys(before), ...Object.keys(host), ...Object.keys(local)]);
         return Object.fromEntries([...keys].flatMap((key) => {
             const get = (row: Record<string, unknown>) => Object.hasOwn(row, key) ? row[key] : undefined;
-            const value = mergeValue(get(before), get(local), get(host));
+            const value = mergeValue(get(before), get(local), get(host), channelField === undefined ? undefined : key);
             return value === undefined ? [] : [[key, value]];
         }));
     }
     if (Array.isArray(local) && Array.isArray(host) && (base === undefined || Array.isArray(base))) {
         const before = base ?? [];
-        if (keyed(before) && keyed(local) && keyed(host)) {
-            const map = (items: { id: string }[]) => new Map(items.map((item) => [item.id, item]));
-            const old = map(before), ours = map(local), theirs = map(host);
+        const field = channelField === "models" ? "name" : "id";
+        const old = keyed(before, field), ours = keyed(local, field), theirs = keyed(host, field);
+        if (old && ours && theirs) {
             return [...new Set([...theirs.keys(), ...ours.keys()])].flatMap((id) => {
-                const value = mergeValue(old.get(id), ours.get(id), theirs.get(id));
+                const value = mergeValue(old.get(id), ours.get(id), theirs.get(id), channelField);
                 return value === undefined ? [] : [value];
             });
         }
@@ -70,8 +83,15 @@ function mergeValue(base: unknown, local: unknown, host: unknown): unknown {
 }
 
 export function mergeLanValue(collection: LanSyncCollection, base: unknown, local: unknown, host: unknown) {
-    const value = mergeValue(base ?? undefined, local ?? undefined, host ?? undefined) ?? null;
+    const value = mergeValue(base ?? undefined, local ?? undefined, host ?? undefined, collection === "channels" ? collection : undefined) ?? null;
     if (value === null) return value;
+    if (collection === "scripts") {
+        const directory = lanScriptsSchema.parse(value);
+        const removals = (row: unknown) => new Set((row as z.infer<typeof lanScriptsSchema> | null)?.state.removedBuiltinIds);
+        const before = removals(base), ours = removals(local), theirs = removals(host);
+        directory.state.removedBuiltinIds = [...new Set([...theirs, ...ours])].filter((id) => !before.has(id) || ours.has(id) && theirs.has(id));
+        return directory;
+    }
     if (collection === "projects" && object(value)) {
         const document = canvasDocumentSchema.parse(value);
         const ids = new Set(document.nodes.map(({ id }) => id));
@@ -108,9 +128,21 @@ export function mergeLanValue(collection: LanSyncCollection, base: unknown, loca
     return value;
 }
 
-/** 发送业务数据时去掉设备自己的任务连接及调用脚本。 */
+/** 同步配置和业务数据时去掉设备自己的任务连接与插件贡献。 */
 export function portableLanValue(collection: LanSyncCollection, key: string, value: unknown): unknown {
+    const expected = lanSingletonKeys[collection];
+    if (expected && key !== expected) throw new StorageError("STORAGE_INVALID");
     if (value == null) return null;
+    if (collection === "channels") {
+        const parsed = channelsSchema.safeParse(value);
+        if (!parsed.success) throw new StorageError("STORAGE_INVALID");
+        return parsed.data.map((channel) => ({ ...channel, groups: channel.groups.map(({ hasApiKey: _status, ...group }) => group) }));
+    }
+    if (collection === "scripts") {
+        const parsed = lanScriptsSchema.safeParse(value);
+        if (!parsed.success) throw new StorageError("STORAGE_INVALID");
+        return parsed.data;
+    }
     if (collection === "projects") {
         const { pluginDomains: _domains, ...doc } = canvasDocumentSchema.parse(value);
         if (doc.id !== key) throw new StorageError("STORAGE_INVALID");
@@ -122,10 +154,7 @@ export function portableLanValue(collection: LanSyncCollection, key: string, val
             }),
         });
     }
-    if (collection === "library") {
-        if (key !== "state") throw new StorageError("STORAGE_INVALID");
-        return assetLibrarySchema.parse(value);
-    }
+    if (collection === "library") return assetLibrarySchema.parse(value);
     if (collection === "chats") {
         const chat = archiveThreadSchema.parse(value);
         if (chat.id !== key) throw new StorageError("STORAGE_INVALID");
@@ -140,6 +169,7 @@ export function portableLanValue(collection: LanSyncCollection, key: string, val
 }
 
 export function lanMediaReferences(collection: LanSyncCollection, value: unknown): LanSyncMedia[] {
+    if (collection === "scripts" || collection === "channels") return [];
     if (!object(value)) return [];
     if (collection === "projects") return canvasNodeMedia(canvasDocumentSchema.parse(value).nodes)
         .filter((resource): resource is LanSyncMedia => resource.collection === "images" || resource.collection === "media");
@@ -166,6 +196,13 @@ export function lanMediaReferences(collection: LanSyncCollection, value: unknown
 }
 
 export function retainLanLocalFields(collection: LanSyncCollection, merged: unknown, current: unknown): unknown {
+    if (collection === "scripts") {
+        const pluginScripts = object(current) && object(current.state) ? current.state.pluginScripts : undefined;
+        if (object(merged) && object(merged.state)) {
+            return { ...merged, state: { ...merged.state, pluginScripts: Array.isArray(pluginScripts) ? pluginScripts : [] } };
+        }
+        if (Array.isArray(pluginScripts) && pluginScripts.length) return { version: 1, state: { scripts: [], removedBuiltinIds: [], pluginScripts } };
+    }
     if (!object(merged) || !object(current)) return merged;
     if (collection === "projects" && Array.isArray(merged.nodes) && Array.isArray(current.nodes)) {
         const nodes = new Map(current.nodes.filter(object).map((node) => [node.id, node]));

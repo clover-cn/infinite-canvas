@@ -96,12 +96,14 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
             }));
             return void res.json({ channels });
         }
+        if (saved?.revision) res.set("x-canvas-revision", saved.revision);
         res.json(saved?.value ? { channels: publicChannels(saved.value) } : null);
     });
     app.put("/api/channels", async (req, res) => {
-        const input = z.object({ channels: channelsSchema, clientId: z.string() }).safeParse(req.body);
+        const input = z.object({ channels: channelsSchema, clientId: z.string(), expectedRevision: z.string().nullable().optional() }).safeParse(req.body);
         if (!input.success) throw new StorageError("STORAGE_INVALID");
-        res.json(await saveChannels(storage, input.data.channels, input.data.clientId));
+        const { channels, revision } = await saveChannels(storage, input.data.channels, input.data.clientId, input.data.expectedRevision);
+        res.set("x-canvas-revision", revision).json({ channels });
     });
     app.post("/api/channels/models", async (req, res) => {
         const input = z.object({ groupId: z.string(), format: z.enum(["openai", "gemini"]) }).safeParse(req.body);

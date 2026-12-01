@@ -3,6 +3,7 @@ import { createBrowserStorage } from "../services/storage/browser";
 import { prepareBrowserStorage } from "../services/storage/browser-stores";
 import { initializeStorage } from "../services/storage/runtime";
 import { initializeChannels } from "../services/channels/runtime";
+import { createBrowserChannels } from "../services/channels/browser";
 import { initializeModels } from "../services/api/models/runtime";
 import { initializeNetwork } from "../services/network/runtime";
 import { initializeWorkspaceConfig } from "../services/workspace-config/runtime";
@@ -15,7 +16,7 @@ import { resumeLanSync, withLanSync } from "../services/storage/lan-sync";
 
 export async function startBrowser() {
     await Promise.all([prepareBrowserStorage(), loadWorkbenchDevice()]);
-    const storage = withLanSync(createBrowserStorage());
+    const { storage, channels } = withLanSync(createBrowserStorage(), createBrowserChannels());
     initializeStorage(storage);
     initializeStorageInspection(createBrowserStorageInspection());
     initializeWorkspaceConfig(createBrowserWorkspaceConfig());
@@ -29,8 +30,7 @@ export async function startBrowser() {
     }
     // 模型脚本库在导入时读取存储，必须等存储初始化后再加载。
     const { createBrowserModels } = await import("../services/api/models/browser");
-    const { createBrowserChannels } = await import("../services/channels/browser");
-    initializeChannels(createBrowserChannels());
+    initializeChannels(channels);
     const { loadChannelConfig } = await import("../stores/use-config-store");
     await loadChannelConfig();
     initializeModels(createBrowserModels());

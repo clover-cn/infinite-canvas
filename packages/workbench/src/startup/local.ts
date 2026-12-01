@@ -24,7 +24,7 @@ export async function startLocal() {
     initializeWorkspaceConfig(createHttpWorkspaceConfig());
     await loadWorkspaceConfig();
     initializeNetwork(createLocalNetwork(location.origin));
-    initializeChannels(createHttpChannels());
+    initializeChannels(createHttpChannels(storage.subscribeChannels));
     const { loadChannelConfig } = await import("../stores/use-config-store");
     await loadChannelConfig();
     const { createHttpModels } = await import("../services/api/models/http");

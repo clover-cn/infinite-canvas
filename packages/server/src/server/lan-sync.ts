@@ -1,9 +1,9 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createHash } from "node:crypto";
-import { lanSyncCollections, lanSyncCollectionSchema, lanSyncWriteSchema, portableLanValue } from "@infinite-canvas/shared/lan-sync";
+import { lanSingletonKeys, lanSyncCollections, lanSyncCollectionSchema, lanSyncWriteSchema, portableLanValue } from "@infinite-canvas/shared/lan-sync";
 import { modelTaskTargetSchema } from "@infinite-canvas/shared/model-http";
 import { StorageError, type StorageRecord } from "@infinite-canvas/shared/storage-data";
-import type { FsStorage } from "../storage/fs-storage.js";
+import { lanStorageCollection, type FsStorage } from "../storage/fs-storage.js";
 import type { LanAccess } from "./lan.js";
 import { sendAsset } from "./storage.js";
 import type { WorkspaceRuns } from "./workspace-runs.js";
@@ -11,6 +11,13 @@ import { logger } from "../utils/logger.js";
 
 function revision(row: StorageRecord) {
     return row.revision ?? createHash("sha256").update(JSON.stringify(row)).digest("hex");
+}
+
+function recordCollection(name: string, key: string) {
+    const parsed = lanSyncCollectionSchema.safeParse(name);
+    if (!parsed.success) return;
+    const expected = lanSingletonKeys[parsed.data];
+    if (!expected || expected === key) return parsed.data;
 }
 
 export function createLanSyncApp(storage: FsStorage, access: LanAccess, runs: WorkspaceRuns) {
@@ -35,7 +42,8 @@ export function createLanSyncApp(storage: FsStorage, access: LanAccess, runs: Wo
             if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(payload)}\n\n`);
         };
         const stop = storage.subscribe(({ collection, key, clientId }) => {
-            if (lanSyncCollectionSchema.safeParse(collection).success) send({ type: "record", collection, key, clientId });
+            const domain = recordCollection(collection === "privateChannels" ? "channels" : collection, key);
+            if (domain) send({ type: "record", collection: domain, key, clientId });
         });
         const stopRuns = runs.subscribe((run) => { if (run.target?.page !== "plugin") send({ type: "run", run }); });
         res.once("close", () => { stop(); stopRuns(); device.streams.delete(res); disconnect(); });
@@ -69,24 +77,27 @@ export function createLanSyncApp(storage: FsStorage, access: LanAccess, runs: Wo
         res.sendStatus(runs.finishMedia(key, id, "completed") ? 204 : 409);
     });
     app.get(root + "/records", async (_req, res) => {
-        const rows = await Promise.all(lanSyncCollections.map(async (collection) =>
-            (await storage.list(collection)).map((row) => ({ collection, key: row.key, revision: revision(row) }))));
+        const rows = await Promise.all(lanSyncCollections.map(async (collection) => {
+            const key = lanSingletonKeys[collection], name = lanStorageCollection(collection);
+            const rows = key ? [await storage.read(name, key)] : await storage.list(name);
+            return rows.flatMap((row) => row ? [{ collection, key: row.key, revision: revision(row) }] : []);
+        }));
         res.json(rows.flat());
     });
     app.get(root + "/records/:collection/:key", async (req, res) => {
-        const parsed = lanSyncCollectionSchema.safeParse(req.params.collection);
-        if (!parsed.success) return void res.sendStatus(404);
-        const row = await storage.read(parsed.data, req.params.key);
+        const collection = recordCollection(req.params.collection, req.params.key);
+        if (!collection) return void res.sendStatus(404);
+        const row = await storage.read(lanStorageCollection(collection), req.params.key);
         if (!row) return void res.sendStatus(404);
-        res.json({ collection: parsed.data, key: row.key, revision: revision(row), value: portableLanValue(parsed.data, row.key, row.value) });
+        res.json({ collection, key: row.key, revision: revision(row), value: portableLanValue(collection, row.key, row.value) });
     });
     app.put(root + "/records/:collection/:key", json, async (req, res) => {
-        const collection = lanSyncCollectionSchema.safeParse(req.params.collection), change = lanSyncWriteSchema.safeParse(req.body);
-        if (!collection.success || !change.success) return void res.sendStatus(400);
         const { key } = req.params;
+        const collection = recordCollection(req.params.collection, key), change = lanSyncWriteSchema.safeParse(req.body);
+        if (!collection || !change.success || collection === "channels" && change.data.value === null) return void res.sendStatus(400);
         const device = access.syncDevice(req)!;
-        const row = await storage.mergeLanRecord(collection.data, key, change.data.base, change.data.value, device.id);
-        res.json({ collection: collection.data, key, revision: revision(row), value: portableLanValue(collection.data, key, row.value) });
+        const row = await storage.mergeLanRecord(collection, key, change.data.base, change.data.value, device.id);
+        res.json({ collection, key, revision: revision(row), value: portableLanValue(collection, key, row.value) });
     });
     app.get(root + "/media/:collection/:key", async (req, res) => {
         const { collection, key } = req.params;

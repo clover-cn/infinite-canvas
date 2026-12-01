@@ -1,4 +1,5 @@
 export const modelCapabilities = ["image", "video", "text", "audio"] as const;
+export const callScriptDirectoryKey = "infinite-canvas:call_scripts";
 export type ModelCapability = typeof modelCapabilities[number];
 
 export type ModelOption = {

@@ -7,10 +7,11 @@ import { toast } from "sonner";
 
 import { createSettingsWriter } from "@workbench/utils/settings-writer";
 import { channels } from "@workbench/services/channels/runtime";
+import { reportStorageError } from "@workbench/services/storage/status";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
 import { defaultGenerationOptions, normalizeGenerationOptions, type GenerationOptions } from "@workbench/lib/generation-options";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { listCallScripts } from "./use-call-script-store";
+import { callScriptsSaved, listCallScripts } from "./use-call-script-store";
 import type { ModelChannel, ModelGroup, ChannelModel } from "@infinite-canvas/shared/channels";
 import type { CallScript, ModelCapability } from "@infinite-canvas/shared/models";
 import type { AgentModelSettings, ModelCall, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
@@ -282,11 +283,35 @@ export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) 
     }
 });
 
-export async function loadChannelConfig(readOnly = false) {
-    const saved = await channels.load();
-    const initial = saved ?? (readOnly ? [] : await channels.save(defaultConfig.channels));
-    useConfigStore.setState((state) => ({ config: withChannels(state.config, initial.map(createModelChannel)) }));
-    if (!readOnly) void importChannelFromUrl();
+export function loadChannelConfig(readOnly = false) {
+    const apply = (value: ModelChannel[]) => useConfigStore.setState((state) => ({ config: withChannels(state.config, value.map(createModelChannel)) }));
+    const ready = (async () => {
+        let saved = await channels.load();
+        if (saved === null && !readOnly) {
+            try { saved = await channels.save(defaultConfig.channels); }
+            catch (error) {
+                if (!(error instanceof StorageError) || error.code !== "STORAGE_CONFLICT") throw error;
+                saved = await channels.load();
+            }
+        }
+        apply(saved ?? []);
+        if (!readOnly) void importChannelFromUrl();
+    })();
+    if (!readOnly) {
+        let sequence = 0;
+        channels.subscribe?.(() => {
+            const update = ++sequence;
+            void (async () => {
+                await ready;
+                await Promise.all([channelWrites.flush().catch(() => {}), callScriptsSaved.catch(() => {})]);
+                if (update !== sequence) return;
+                const previous = useConfigStore.getState().config.channels;
+                const saved = await channels.load();
+                if (update === sequence && useConfigStore.getState().config.channels === previous) apply(saved ?? []);
+            })().catch(reportStorageError);
+        });
+    }
+    return ready;
 }
 
 /** 地址栏带 baseUrl 与 apiKey 时补齐渠道与分组，读取后立即从地址栏移除；模型由渠道设置面板自动拉取。 */

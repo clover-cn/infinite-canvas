@@ -6,15 +6,17 @@ export function publicChannels(channels: ModelChannel[]): ModelChannel[] {
     return channels.map((channel) => ({ ...channel, groups: channel.groups.map((group) => ({ ...group, apiKey: "", hasApiKey: Boolean(group.apiKey) })) }));
 }
 
-export async function saveChannels(storage: FsStorage, channels: ModelChannel[], clientId: string) {
+export async function saveChannels(storage: FsStorage, channels: ModelChannel[], clientId: string, expectedRevision?: string | null) {
     const previous = await storage.read<ModelChannel[]>("privateChannels", "channels");
+    const revision = previous?.revision ?? null;
+    if (expectedRevision !== undefined && expectedRevision !== revision) throw new StorageError("STORAGE_CONFLICT");
     const value = channels.map((channel) => ({ ...channel, groups: channel.groups.map((group) => {
         const saved = previous?.value?.find((item) => item.id === channel.id)?.groups.find((item) => item.id === group.id);
         if (!group.apiKey && group.hasApiKey && !saved?.apiKey) throw new StorageError("STORAGE_INVALID");
         return { ...group, apiKey: group.apiKey || (group.hasApiKey ? saved!.apiKey : ""), hasApiKey: undefined };
     }) }));
-    await storage.save("privateChannels", "channels", value, clientId);
-    return { channels: publicChannels(value) };
+    const saved = await storage.save("privateChannels", "channels", value, clientId, revision);
+    return { channels: publicChannels(value), revision: saved.revision! };
 }
 
 export async function findChannelGroup(storage: FsStorage, groupId: string) {

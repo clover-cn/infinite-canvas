@@ -9,12 +9,15 @@ import { chatSyncBaseline, serializeCanvasDocument, serializeStandaloneWork, ser
 import { reportStorageError } from "./status";
 import { saveArchivePreferences } from "./browser-archive";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
+import { callScriptDirectoryKey } from "@infinite-canvas/shared/models";
 import { openLocalSocket } from "@workbench/lib/local-socket";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, workspaceClientId } from "../lan-workspace";
 
-export function createHttpStorage(): StorageAdapter {
+export function createHttpStorage(): StorageAdapter & { subscribeChannels(listener: () => void): () => void } {
     const clientId = workspaceClientId || crypto.randomUUID();
     const listeners = new Map<string, Set<(key: string | null) => void>>();
+    const channelListeners = new Set<() => void>();
+    listeners.set("channels", channelListeners);
     const collections = new Map<string, StorageCollection>();
     const writes = new Map<string, Promise<unknown>>();
     const revisions = new Map<string, string>();
@@ -129,7 +132,7 @@ export function createHttpStorage(): StorageAdapter {
         collections.set(name, result);
         return result;
     }
-    const stateCollections: Record<string, string> = { [assetLibraryKey]: "library", "infinite-canvas:call_scripts": "scripts" };
+    const stateCollections: Record<string, string> = { [assetLibraryKey]: "library", [callScriptDirectoryKey]: "scripts" };
     const state: StorageCollection = {
         async getItem<T>(key: string) {
             const value = await collection(stateCollections[key]).getItem("state");
@@ -149,11 +152,13 @@ export function createHttpStorage(): StorageAdapter {
             }
         },
         subscribe(listener) {
-            return collection("library").subscribe!(() => listener(assetLibraryKey));
+            const unsubscribes = Object.entries(stateCollections).map(([key, name]) => collection(name).subscribe!(() => listener(key)));
+            return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
         },
     };
     const preferences = localforage.createInstance({ name: appDatabase, storeName: "device_preferences", driver: localforage.INDEXEDDB });
     return {
+        subscribeChannels(listener) { channelListeners.add(listener); return () => { channelListeners.delete(listener); }; },
         editAssetLibrary(edits) {
             const body = JSON.stringify(edits);
             return writeInOrder("library", async () => {

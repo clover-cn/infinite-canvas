@@ -48,6 +48,7 @@ export default function LanWorkspacePage() {
             </header>
             {error && <p role="alert" className="mb-4 text-sm text-destructive">{error}</p>}
             {host && <>
+                <p className="mb-4 text-sm text-muted-foreground">已配对设备可同步模型渠道、API Key 和自定义调用脚本。</p>
                 <div className="flex flex-wrap items-center gap-3">
                     {host.address ? <>
                         <code className="rounded bg-muted px-3 py-2 text-sm">{host.address}</code>

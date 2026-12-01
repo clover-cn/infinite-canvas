@@ -65,7 +65,7 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
             <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/45" />
             <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(440px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg">
                 <Dialog.Title className="text-base font-semibold">局域网同步</Dialog.Title>
-                <Dialog.Description className="mt-2 text-sm text-muted-foreground">连接后，画布、创作记录和资产会与共享工作区合并。</Dialog.Description>
+                <Dialog.Description className="mt-2 text-sm text-muted-foreground">连接后，画布、创作记录、资产、模型渠道（含 API Key）和自定义调用脚本会与共享工作区合并。</Dialog.Description>
                 <div role="status" className="my-3 text-sm">{status.error ?? phaseText[status.phase]}</div>
                 {status.address && status.phase !== "unauthorized" ? <div className="space-y-3">
                     <p className="break-all font-mono text-sm">{status.address}</p>

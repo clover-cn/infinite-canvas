@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { nanoid } from "nanoid";
 import { storage } from "@workbench/services/storage/runtime";
+import { reportStorageError } from "@workbench/services/storage/status";
 import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
-import type { CallScript } from "@infinite-canvas/shared/models";
+import { callScriptDirectoryKey, type CallScript } from "@infinite-canvas/shared/models";
 
 type ScriptDirectory = {
     scripts: CallScript[];
@@ -18,21 +19,23 @@ type CallScriptStore = ScriptDirectory & {
     importScripts: (scripts: CallScript[]) => Promise<void>;
 };
 
-const directoryKey = "infinite-canvas:call_scripts";
-
-export function updateCallScripts(change: (current: ScriptDirectory) => ScriptDirectory): Promise<void> {
-    const saved = callScriptsSaved.catch(() => callScriptsReady).then(async () => {
-        const current = useCallScriptStore.getState();
-        const next = { pluginScripts: current.pluginScripts, ...change(current) };
-        await storage.state.setItem(directoryKey, JSON.stringify({ state: next, version: 1 }));
-        useCallScriptStore.setState(next);
-    });
+function queueCallScripts(action: () => Promise<void>) {
+    const saved = callScriptsSaved.catch(() => callScriptsReady).then(action);
     callScriptsSaved = saved;
     void saved.catch(() => {
         // 这一笔的调用方仍收到失败，后续读取继续使用已保存的目录。
         if (callScriptsSaved === saved) callScriptsSaved = callScriptsReady;
     });
     return saved;
+}
+
+export function updateCallScripts(change: (current: ScriptDirectory) => ScriptDirectory): Promise<void> {
+    return queueCallScripts(async () => {
+        const current = await readDirectory();
+        const next = { pluginScripts: current.pluginScripts, ...change(current) };
+        const saved = await storage.state.setItem(callScriptDirectoryKey, JSON.stringify({ state: next, version: 1 }));
+        useCallScriptStore.setState((JSON.parse(saved) as { state: ScriptDirectory }).state);
+    });
 }
 
 export const useCallScriptStore = create<CallScriptStore>(() => ({
@@ -54,12 +57,21 @@ export const useCallScriptStore = create<CallScriptStore>(() => ({
     }),
 }));
 
-export const callScriptsReady = storage.state.getItem<string>(directoryKey).then((value) => {
-    if (!value) return;
-    const record = JSON.parse(value) as { state: ScriptDirectory; version: number };
-    if (record.version === 1) useCallScriptStore.setState(record.state);
-});
+async function readDirectory(): Promise<ScriptDirectory> {
+    const value = await storage.state.getItem<string>(callScriptDirectoryKey);
+    if (value) {
+        const record = JSON.parse(value) as { state: ScriptDirectory; version: number };
+        if (record.version === 1) return record.state;
+    }
+    return { scripts: [], removedBuiltinIds: [], pluginScripts: [] };
+}
+
+export const callScriptsReady = readDirectory().then((directory) => useCallScriptStore.setState(directory));
 export let callScriptsSaved = callScriptsReady;
+
+storage.state.subscribe?.((key) => {
+    if (key === callScriptDirectoryKey) void queueCallScripts(async () => useCallScriptStore.setState(await readDirectory())).catch(reportStorageError);
+});
 
 export function setPluginCallScripts(pluginScripts: CallScript[]) {
     return updateCallScripts((state) => ({ scripts: state.scripts, removedBuiltinIds: state.removedBuiltinIds, pluginScripts }));

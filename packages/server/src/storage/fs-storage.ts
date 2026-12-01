@@ -28,6 +28,7 @@ const directories: Record<string, string> = {
     images: "assets/images", previews: "assets/previews", media: "assets/media", privateChannels: "private/channels", privateConfig: "private/config", task: "private/task",
 };
 export const publicStorageCollections = ["projects", "works", "library", "scripts", "state", "preferences", "imageRecords", "videoRecords", "audioRecords", "agentRecords", "chats", "images", "previews", "media"] as const;
+export const lanStorageCollection = (collection: LanSyncCollection) => collection === "channels" ? "privateChannels" : collection;
 const binaryDirectories = ["assets/images", "assets/previews", "assets/media"];
 const recordDirectories = [...Object.values(directories).filter((directory) => !directory.startsWith("assets/") && !directory.startsWith("private/")), directories.task];
 const pluginData = "plugins/data", pluginFiles = "plugins/files";
@@ -347,7 +348,8 @@ export class FsStorage {
 
     mergeLanRecord(collection: LanSyncCollection, key: string, base: unknown, next: unknown, clientId: string) {
         return this.commit(async () => {
-            const row = await this.read(collection, key);
+            const name = lanStorageCollection(collection);
+            const row = await this.read(name, key);
             const previous = portableLanValue(collection, key, row?.value);
             const before = portableLanValue(collection, key, base), ours = portableLanValue(collection, key, next);
             let merged = row?.value === null && before === null ? null : mergeLanValue(collection, before, ours, previous);
@@ -356,7 +358,7 @@ export class FsStorage {
             if (merged && projectId && !(await this.read("projects", projectId))?.value) merged = null;
             if (row && sameLanValue(previous, merged)) return row;
             const value = retainLanLocalFields(collection, merged, row?.value);
-            return this.replace(collection, {
+            return this.replace(name, {
                 key, value, ...(value === null && { deletedAt: new Date().toISOString() }),
                 ...(projectId && { projectId }),
             }, clientId);

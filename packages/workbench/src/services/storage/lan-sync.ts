@@ -2,9 +2,12 @@ import localforage from "localforage";
 import { createParser } from "eventsource-parser";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
-import { lanMediaReferences, lanSyncCollections, mergeLanValue, portableLanValue, retainLanLocalFields, sameLanRecord,
+import { lanMediaReferences, lanSingletonKeys, lanSyncCollections, mergeLanValue, portableLanValue, retainLanLocalFields, sameLanRecord,
     type LanSyncCollection, type LanSyncMedia, type LanSyncRow } from "@infinite-canvas/shared/lan-sync";
+import type { ModelChannel } from "@infinite-canvas/shared/channels";
+import { callScriptDirectoryKey } from "@infinite-canvas/shared/models";
 import { appDatabase } from "@workbench/utils/indexed-db";
+import type { ChannelAdapter } from "../channels/runtime";
 import { network, type NativeTransfer } from "../network/runtime";
 import { importNativeMedia, nativeMediaInfo } from "./mobile-media";
 import { isNativeWorkbench } from "../workbench-device";
@@ -43,7 +46,7 @@ function request(target: Pick<Connection, "address" | "fingerprint"> & { token?:
     if (target.token) headers.set("Authorization", "Bearer " + target.token);
     const url = target.address + basePath + path;
     if (isNativeWorkbench() && network.request) return network.request(url, { ...init, headers }, "lan-sync", { ...transfer, lanFingerprint: target.fingerprint });
-    return fetch(url, { ...init, headers, credentials: "omit" });
+    return fetch(url, { ...init, headers, credentials: "omit", redirect: "error" });
 }
 
 function check(response: Response) {
@@ -54,13 +57,18 @@ function check(response: Response) {
     return response;
 }
 
-export async function pairLanSync(address: string, code: string, fingerprint = "") {
+function lanAddress(address: string) {
     let url: URL;
     try { url = new URL(address.trim()); }
     catch { throw new Error("请输入主机的局域网 HTTPS 地址。"); }
-    if (!url || url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
+    if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
+        !/^(\d{1,3}\.){3}\d{1,3}$/.test(url.hostname) ||
         !/^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(url.hostname)) throw new Error("请输入主机的局域网 HTTPS 地址。");
-    const target = { address: url.origin, fingerprint: fingerprint.replace(/:/g, "").trim().toLowerCase() };
+    return url.origin;
+}
+
+export async function pairLanSync(address: string, code: string, fingerprint = "") {
+    const target = { address: lanAddress(address), fingerprint: fingerprint.replace(/:/g, "").trim().toLowerCase() };
     if (isNativeWorkbench() && !/^[0-9a-f]{64}$/.test(target.fingerprint)) throw new Error("证书指纹格式无效。");
     let response: Response;
     try {
@@ -83,11 +91,12 @@ export async function pairLanSync(address: string, code: string, fingerprint = "
 }
 
 export async function useLanSyncConnection(connection: Connection) {
-    if (!/^https:\/\//.test(connection.address) || !/^[0-9a-f]{64}$/.test(connection.token) || !connection.workspace || !connection.id) {
+    if (!/^[0-9a-f]{64}$/.test(connection.token) || !connection.workspace || !connection.id) {
         throw new Error("配对回执无效，请重新配对。");
     }
-    await directory.setItem("connection", connection);
-    connect(connection);
+    const target = { ...connection, address: lanAddress(connection.address) };
+    await directory.setItem("connection", target);
+    connect(target);
 }
 
 export async function disconnectLanSync() {
@@ -100,7 +109,7 @@ export async function disconnectLanSync() {
 
 export async function resumeLanSync() {
     const saved = await directory.getItem<Connection>("connection");
-    if (saved) connect(saved);
+    if (saved) connect({ ...saved, address: lanAddress(saved.address) });
 }
 
 function connect(connection: Connection) {
@@ -236,14 +245,16 @@ async function uploadMedia(storage: StorageCollection, connection: Connection, t
         native ? { parts: [{ file: target }] } : undefined));
 }
 
-export function withLanSync(base: StorageAdapter): StorageAdapter {
+export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) {
     if (useStorage) throw new Error("LAN_SYNC_ALREADY_INITIALIZED");
     let writes = Promise.resolve<unknown>(undefined);
     let syncQueue = Promise.resolve();
     let syncing = false;
     let pending = false;
     const incoming = new Map<LanSyncCollection, Set<(key: string | null) => void>>();
-    const rowStore = (collection: Exclude<LanSyncCollection, "library">): StorageCollection => base[collection];
+    const channelListeners = new Set<() => void>();
+    incoming.set("channels", channelListeners);
+    let channelSnapshot: ModelChannel[] | null = null;
 
     function queue<T>(fn: () => Promise<T>): Promise<T> {
         const result = writes.then(fn);
@@ -252,21 +263,26 @@ export function withLanSync(base: StorageAdapter): StorageAdapter {
     }
 
     function notify(collection: LanSyncCollection, key: string) {
-        incoming.get(collection)?.forEach((listener) => listener(collection === "library" ? assetLibraryKey : key));
+        const storageKey = collection === "library" ? assetLibraryKey : collection === "scripts" ? callScriptDirectoryKey : key;
+        incoming.get(collection)?.forEach((listener) => listener(storageKey));
     }
 
     async function read(collection: LanSyncCollection, key: string) {
-        if (collection !== "library") return rowStore(collection).getItem(key);
-        const json = await base.state.getItem<string>(assetLibraryKey);
+        if (collection === "channels") return baseChannels.load();
+        if (collection !== "library" && collection !== "scripts") return base[collection].getItem(key);
+        const json = await base.state.getItem<string>(collection === "scripts" ? callScriptDirectoryKey : assetLibraryKey);
         return json === null ? null : JSON.parse(json);
     }
 
     async function write(entry: Entry, raw: unknown) {
-        if (entry.collection === "library") {
-            if (raw === null) await base.state.removeItem(assetLibraryKey);
-            else await base.state.setItem(assetLibraryKey, JSON.stringify(raw));
-        } else if (raw === null) await rowStore(entry.collection).removeItem(entry.key);
-        else await rowStore(entry.collection).setItem(entry.key, raw);
+        const { collection, key } = entry;
+        if (collection === "channels") await baseChannels.save((raw ?? []) as ModelChannel[]);
+        else if (collection === "library" || collection === "scripts") {
+            const storageKey = collection === "scripts" ? callScriptDirectoryKey : assetLibraryKey;
+            if (raw === null) await base.state.removeItem(storageKey);
+            else await base.state.setItem(storageKey, JSON.stringify(raw));
+        } else if (raw === null) await base[collection].removeItem(key);
+        else await base[collection].setItem(key, raw);
         notify(entry.collection, entry.key);
     }
 
@@ -277,10 +293,11 @@ export function withLanSync(base: StorageAdapter): StorageAdapter {
             entries.set(entryId(entry), entry);
         }
         for (const collection of lanSyncCollections) {
-            if (collection === "library") {
-                const value = await read(collection, "state");
-                if (value !== null) add(collection, "state", value);
-            } else await rowStore(collection).iterate<unknown, void>((value, key) => { add(collection, key, value); });
+            if (collection === "library" || collection === "scripts" || collection === "channels") {
+                const key = lanSingletonKeys[collection]!;
+                const value = await read(collection, key);
+                if (value !== null) add(collection, key, value);
+            } else await base[collection].iterate<unknown, void>((value, key) => { add(collection, key, value); });
         }
         return entries;
     }
@@ -381,9 +398,9 @@ export function withLanSync(base: StorageAdapter): StorageAdapter {
         return queue(fn).then((value) => { if (current) change(); return value; });
     }
 
-    function wrapped(collection: LanSyncCollection, storage: StorageCollection): StorageCollection {
+    function wrapped(storage: StorageCollection, ...collections: LanSyncCollection[]): StorageCollection {
         const callbacks = new Set<(key: string | null) => void>();
-        incoming.set(collection, callbacks);
+        for (const collection of collections) incoming.set(collection, callbacks);
         return {
             getItem: storage.getItem.bind(storage), iterate: storage.iterate.bind(storage),
             setItem: (key, value) => localWrite(() => storage.setItem(key, value)),
@@ -393,20 +410,57 @@ export function withLanSync(base: StorageAdapter): StorageAdapter {
         };
     }
 
+    const state = wrapped(base.state, "library", "scripts");
+    let scriptSnapshot: string | null = null;
+    const portableScripts = (json: string | null) => portableLanValue("scripts", "state", json === null ? null : JSON.parse(json));
     useStorage = {
         ...base,
-        projects: { ...base.projects, ...wrapped("projects", base.projects) },
-        state: wrapped("library", base.state),
-        chats: { ...base.chats, ...wrapped("chats", base.chats),
+        projects: { ...base.projects, ...wrapped(base.projects, "projects") },
+        state: {
+            ...state,
+            async getItem<T>(key: string) {
+                if (key !== callScriptDirectoryKey) return state.getItem<T>(key);
+                return queue(async () => {
+                    const saved = await state.getItem<string>(key);
+                    scriptSnapshot = saved;
+                    return saved as T | null;
+                });
+            },
+            setItem<T>(key: string, value: T) {
+                if (key !== callScriptDirectoryKey || typeof value !== "string") return state.setItem(key, value);
+                const expected = scriptSnapshot;
+                return localWrite(async () => {
+                    const current = await base.state.getItem<string>(key);
+                    const merged = mergeLanValue("scripts", portableScripts(expected), portableScripts(value), portableScripts(current));
+                    const json = JSON.stringify(retainLanLocalFields("scripts", merged, JSON.parse(value)));
+                    scriptSnapshot = await base.state.setItem(key, json);
+                    return json as T;
+                });
+            },
+        },
+        chats: { ...base.chats, ...wrapped(base.chats, "chats"),
             compareSync: (expected, next) => localWrite(() => base.chats.compareSync(expected, next)),
             deleteThread: (id, projectId, updatedAt) => localWrite(() => base.chats.deleteThread(id, projectId, updatedAt)),
         },
-        agentRecords: wrapped("agentRecords", base.agentRecords),
-        imageRecords: wrapped("imageRecords", base.imageRecords),
-        videoRecords: wrapped("videoRecords", base.videoRecords),
-        audioRecords: wrapped("audioRecords", base.audioRecords),
+        agentRecords: wrapped(base.agentRecords, "agentRecords"),
+        imageRecords: wrapped(base.imageRecords, "imageRecords"),
+        videoRecords: wrapped(base.videoRecords, "videoRecords"),
+        audioRecords: wrapped(base.audioRecords, "audioRecords"),
         editAssetLibrary: (edits) => localWrite(() => base.editAssetLibrary(edits)),
         installArchive: (install, preferences) => localWrite(() => base.installArchive(install, preferences)),
     };
-    return useStorage;
+    const channels: ChannelAdapter = {
+        ...baseChannels,
+        load: () => queue(async () => channelSnapshot = await baseChannels.load()),
+        save(value) {
+            const expected = channelSnapshot;
+            return localWrite(async () => {
+                const current = await baseChannels.load();
+                const merged = mergeLanValue("channels", expected, value, current) as ModelChannel[];
+                return channelSnapshot = await baseChannels.save(merged);
+            });
+        },
+        subscribe(listener) { channelListeners.add(listener); return () => { channelListeners.delete(listener); }; },
+    };
+    return { storage: useStorage, channels };
 }
