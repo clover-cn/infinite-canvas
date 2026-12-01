@@ -100,6 +100,7 @@ export async function fetchCloudRelease(signal?: AbortSignal) {
     const platform = isNativeWorkbench() ? nativeAppVersion?.platform : "web";
     if (!configuration || !platform) return;
     const response = await request(`/v1/releases/${platform}/${configuration.channel}`, { signal, cache: "no-cache" }, "download");
+    if (response.status === 204) return null;
     if (!response.ok) throw new Error("版本读取失败");
     const release = cloudReleaseSchema.parse(await response.json());
     if (release.platform !== platform || release.channel !== configuration.channel) throw new Error("版本清单与当前发行渠道不符");

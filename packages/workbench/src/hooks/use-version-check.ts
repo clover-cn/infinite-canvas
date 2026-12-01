@@ -43,7 +43,8 @@ export function useVersionCheck() {
     const checkCloud = useCallback(async (signal?: AbortSignal, showChangelog = false) => {
         const [info, market] = await Promise.allSettled([fetchCloudRelease(signal), checkHarmonyUpdate()]);
         if (signal?.aborted) return false;
-        const release = info.status === "fulfilled" ? info.value : undefined;
+        const checked = info.status === "fulfilled" && info.value !== undefined;
+        const release = info.status === "fulfilled" ? info.value ?? undefined : undefined;
         const available = market.status === "fulfilled" ? market.value : undefined;
         if (release) {
             setCloudRelease(release);
@@ -54,7 +55,7 @@ export function useVersionCheck() {
             }
         }
         if (available !== undefined) setMarketUpdate(available);
-        return Boolean(release) || available !== undefined;
+        return checked || available !== undefined;
     }, []);
 
     const checkLatestVersion = useCallback(async (signal: AbortSignal) => {

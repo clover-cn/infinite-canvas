@@ -97,7 +97,7 @@ app.get("/v1/releases/:platform/:channel", async (req, res) => {
     const { platform, channel } = req.params;
     if (!cloudPlatformSchema.safeParse(platform).success || !releaseChannelSchema.safeParse(channel).success) return void res.sendStatus(404);
     const release = await readRelease(pool, CLOUD_RELEASES_FILE, platform, channel);
-    if (!release) return void res.sendStatus(404);
+    if (!release) return void res.set("Cache-Control", "public, no-cache").sendStatus(204);
     res.set("Cache-Control", "public, no-cache").json(release);
 });
 
