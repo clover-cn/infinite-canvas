@@ -14,7 +14,7 @@ import { isNativeWorkbench } from "../workbench-device";
 import { nanoid } from "nanoid";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, setLanRunTransport, type WorkspaceRun } from "../lan-workspace";
 import { cloudServerAddress, setCloudUsageSyncEnabled } from "../cloud-runtime";
-import { CloudSyncError, createCloudClient, pairCloud, type CloudConnection, type CloudStatus } from "../cloud-collaboration";
+import { CloudSyncError, createCloudClient, pairCloud, type CloudAvailability, type CloudConnection, type CloudStatus } from "../cloud-collaboration";
 
 type LanConnection = { kind?: "lan"; address: string; fingerprint: string; workspace: string; token: string; id: string };
 type Connection = LanConnection | CloudConnection;
@@ -22,6 +22,7 @@ export type LocalLanState = {
     sharing: boolean;
     hostAddress?: string;
     client: { phase: "idle" | "connecting" | "online" | "offline" | "unauthorized"; address?: string; error?: string; saved: boolean };
+    cloud?: { phase: "idle" | "connecting" | "online" | "offline" | "unauthorized" | "expired" | "stale"; address?: string; serviceUrl: string; error?: string; saved: boolean; cloud?: CloudStatus };
 };
 type Status = {
     kind?: "lan" | "cloud";
@@ -32,6 +33,8 @@ type Status = {
     hostSharing?: boolean;
     hostAddress?: string;
     savedLan?: boolean;
+    savedCloud?: boolean;
+    cloudServiceUrl?: string;
 };
 type ManifestRow = Pick<LanSyncRow, "collection" | "key" | "revision">;
 type Entry = Pick<LanSyncRow, "collection" | "key" | "value">;
@@ -61,18 +64,22 @@ export function enableLocalLanSync() {
     localMode = true;
 }
 
-/** 接收本地服务通过 WebSocket 或 HTTP 返回的最新局域网共享与客户端同步状态。 */
+/** 接收本地服务通过 WebSocket 或 HTTP 返回的最新局域网共享、局域网同步与云端同步状态。 */
 export function receiveLocalLanState(state: LocalLanState) {
     localMode = true;
-    const active = state.client.phase !== "idle" || Boolean(state.client.address);
+    const cloudActive = Boolean(state.cloud && (state.cloud.phase !== "idle" || Boolean(state.cloud.address)));
+    const lanActive = state.client.phase !== "idle" || Boolean(state.client.address);
     const next: Status = {
-        kind: active ? "lan" : undefined,
-        address: state.client.address,
-        phase: state.client.phase,
-        error: state.client.error,
+        kind: cloudActive ? "cloud" : lanActive ? "lan" : undefined,
+        address: cloudActive ? state.cloud!.address : lanActive ? state.client.address : undefined,
+        phase: cloudActive ? state.cloud!.phase : lanActive ? state.client.phase : "idle",
+        error: cloudActive ? state.cloud!.error : lanActive ? state.client.error : undefined,
+        cloud: cloudActive ? state.cloud!.cloud : undefined,
         hostSharing: state.sharing,
         hostAddress: state.hostAddress,
         savedLan: state.client.saved,
+        savedCloud: Boolean(state.cloud?.saved),
+        cloudServiceUrl: state.cloud?.serviceUrl ?? "",
     };
     if (
         status.kind === next.kind &&
@@ -81,22 +88,45 @@ export function receiveLocalLanState(state: LocalLanState) {
         status.error === next.error &&
         status.hostSharing === next.hostSharing &&
         status.hostAddress === next.hostAddress &&
-        status.savedLan === next.savedLan
+        status.savedLan === next.savedLan &&
+        status.savedCloud === next.savedCloud &&
+        status.cloudServiceUrl === next.cloudServiceUrl &&
+        JSON.stringify(status.cloud) === JSON.stringify(next.cloud)
     ) return;
     status = next;
     observers.forEach((listener) => listener());
 }
 
-async function requestLocalLan(path: string, init?: RequestInit) {
-    const response = await fetch("/api/lan/client" + path, init);
-    const data = await response.json().catch(() => null) as (LocalLanState & { message?: string }) | null;
+async function requestLocalApi<T>(url: string, init?: RequestInit): Promise<T> {
+    const response = await fetch(url, init);
+    const data = await response.json().catch(() => null) as (T & { message?: string }) | null;
     if (!response.ok) throw new Error(data?.message || "操作失败，请重试。");
+    return data as T;
+}
+
+async function requestLocalLan(path: string, init?: RequestInit) {
+    const data = await requestLocalApi<LocalLanState>("/api/lan/client" + path, init);
     if (data) receiveLocalLanState(data);
-    return data as LocalLanState;
+    return data;
+}
+
+async function requestLocalCloud(path: string, init?: RequestInit) {
+    const data = await requestLocalApi<LocalLanState>("/api/lan/cloud" + path, init);
+    if (data) receiveLocalLanState(data);
+    return data;
 }
 
 export function refreshLocalLanState() {
     return requestLocalLan("", { cache: "no-store" });
+}
+
+export function readLocalCloudAvailability(signal?: AbortSignal) {
+    return requestLocalApi<CloudAvailability & { serviceUrl: string }>("/api/lan/cloud/availability", { cache: "no-store", signal });
+}
+
+export async function readLocalCloudRecoveryCode() {
+    const result = await requestLocalApi<{ code: string }>("/api/lan/cloud/recovery", { cache: "no-store" });
+    return result.code;
 }
 
 function publish(phase: Status["phase"], error?: string) {
@@ -173,7 +203,8 @@ export async function useLanSyncConnection(connection: LanConnection) {
 
 export async function disconnectLanSync() {
     if (localMode) {
-        await requestLocalLan("", { method: "DELETE" });
+        if (status.kind === "cloud") await requestLocalCloud("", { method: "DELETE" });
+        else await requestLocalLan("", { method: "DELETE" });
         return;
     }
     await directory.removeItem("connection");
@@ -201,6 +232,15 @@ export async function resumeCloudSync() {
 }
 
 export async function openCloudSync(create: boolean, code?: string) {
+    if (localMode) {
+        const result = await requestLocalApi<{ code: string; state: LocalLanState }>("/api/lan/cloud/open", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ create, code }),
+        });
+        receiveLocalLanState(result.state);
+        return result.code;
+    }
     const connection = await pairCloud(create, code);
     await directory.setItem("cloud-pairing", connection);
     await directory.setItem("connection", connection);
@@ -209,6 +249,10 @@ export async function openCloudSync(create: boolean, code?: string) {
 }
 
 export async function restoreCloudSync() {
+    if (localMode) {
+        await requestLocalCloud("/restore", { method: "POST" });
+        return;
+    }
     const connection = current;
     if (connection?.kind !== "cloud" || !cloudSession || status.phase !== "expired") throw new Error("当前没有需要恢复的云端工作区。");
     const { epoch } = await (await cloudSession).restore();
@@ -220,6 +264,10 @@ export async function restoreCloudSync() {
 }
 
 export async function revokeCloudDevice(id: string) {
+    if (localMode) {
+        await requestLocalCloud(`/devices/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+        return;
+    }
     const connection = current;
     if (connection?.kind !== "cloud" || !cloudSession) return;
     await (await cloudSession).revoke(id);
@@ -240,9 +288,8 @@ export function currentCloudRecoveryCode() {
 
 export async function canSwitchSync(kind: "lan" | "cloud") {
     if (localMode) {
-        if (kind !== "lan") return false;
         const state = await refreshLocalLanState();
-        return state.client.saved;
+        return kind === "lan" ? state.client.saved : Boolean(state.cloud?.saved);
     }
     const saved = await directory.getItem<Connection>(`${kind}-pairing`);
     return !!saved && (saved.kind !== "cloud" || saved.address === cloudServerAddress());
@@ -250,8 +297,8 @@ export async function canSwitchSync(kind: "lan" | "cloud") {
 
 export async function switchSync(kind: "lan" | "cloud") {
     if (localMode) {
-        if (kind !== "lan") throw new Error("此设备没有已保存的配对。");
-        await requestLocalLan("/reconnect", { method: "POST" });
+        if (kind === "cloud") await requestLocalCloud("/reconnect", { method: "POST" });
+        else await requestLocalLan("/reconnect", { method: "POST" });
         return;
     }
     const saved = await directory.getItem<Connection>(`${kind}-pairing`);
@@ -280,9 +327,9 @@ function connect(connection: Connection) {
     else void watch(connection, signal);
 }
 
-function waitForReconnect(signal: AbortSignal) {
+function waitForReconnect(signal: AbortSignal, delayMs = 3000) {
     return new Promise<void>((resolve) => {
-        const retry = setTimeout(stop, 3000);
+        const retry = setTimeout(stop, delayMs);
         function stop() {
             clearTimeout(retry);
             signal.removeEventListener("abort", stop);
@@ -352,40 +399,200 @@ async function watch(connection: LanConnection, signal: AbortSignal) {
     }
 }
 
+const cloudFallbackPollMs = 30_000;
+
+type CloudEvent =
+    | { type: "ready"; status: CloudStatus }
+    | { type: "record" | "asset"; slot: string; sourceDevice?: string; expiresAt?: string }
+    | { type: "status" }
+    | { type: "revoked" }
+    | { type: "stale"; epoch: number }
+    | { type: "disabled" };
+
+/** 云端协同优先通过 SSE 接收变更事件，断线或环境不支持流式响应时自动降级为 30 秒轮询兜底。 */
 async function watchCloud(connection: CloudConnection, client: NonNullable<typeof cloudSession>, signal: AbortSignal) {
     let known = "";
-    const retry = () => { known = ""; };
+    let sseUnsupported = false;
+    let consecutiveFailures = 0;
+    let streamController: AbortController | undefined;
+    const retry = () => {
+        known = "";
+        streamController?.abort();
+    };
     reconnect = retry;
+
+    function applyCloudStatus(remote: CloudStatus, triggerSync: boolean) {
+        const previous = JSON.stringify(cloudStatus);
+        cloudStatus = remote;
+        if (remote.epoch !== connection.epoch) {
+            suspendCloud("stale", "云端工作区已恢复到新代际。旧设备队列已暂停，请确认本机数据后重新配对。");
+            return false;
+        }
+        if (remote.expired) {
+            suspendCloud("expired", "云副本已经过期。可从仍保有数据的设备手动恢复。");
+            return false;
+        }
+        if (previous !== JSON.stringify(remote)) publish(status.phase, status.error);
+        if (triggerSync || known !== remote.expiresAt) {
+            known = remote.expiresAt;
+            change();
+        }
+        return true;
+    }
+
+    async function pollCloudOnce(api: Awaited<typeof client>, pollSignal: AbortSignal) {
+        const remote = await api.status(pollSignal);
+        if (pollSignal.aborted) return false;
+        return applyCloudStatus(remote, false);
+    }
+
     try {
         const api = await client;
-        for (; !signal.aborted; await waitForReconnect(signal)) {
+        while (!signal.aborted) {
+            if (sseUnsupported) {
+                try {
+                    const keepRunning = await pollCloudOnce(api, signal);
+                    if (!keepRunning || signal.aborted) return;
+                } catch (error) {
+                    if (signal.aborted) return;
+                    if (error instanceof CloudSyncError && error.status === 401) {
+                        suspendCloud("unauthorized", error.message);
+                        return;
+                    }
+                    known = "";
+                    publish("offline", error instanceof Error ? error.message : undefined);
+                }
+                await waitForReconnect(signal, cloudFallbackPollMs);
+                continue;
+            }
+
+            const stream = new AbortController();
+            streamController = stream;
+            const requestSignal = AbortSignal.any([signal, stream.signal]);
+            let nextDelay = 3000;
             try {
-                const remote = await api.status(signal);
-                if (signal.aborted) return;
-                const previous = JSON.stringify(cloudStatus);
-                cloudStatus = remote;
-                if (remote.epoch !== connection.epoch) {
-                    suspendCloud("stale", "云端工作区已恢复到新代际。旧设备队列已暂停，请确认本机数据后重新配对。");
-                    return;
+                const response = await api.openEvents(requestSignal);
+                if (response.status === 501) {
+                    await response.body?.cancel().catch(() => {});
+                    sseUnsupported = true;
+                    continue;
                 }
-                if (remote.expired) {
-                    suspendCloud("expired", "云副本已经过期。可从仍保有数据的设备手动恢复。");
-                    return;
-                }
-                if (previous !== JSON.stringify(remote)) publish(status.phase, status.error);
-                if (known !== remote.expiresAt) {
-                    known = remote.expiresAt;
-                    change();
+                if (!response.ok) {
+                    const detail = await response.json().catch(() => null) as { error?: string } | null;
+                    const message = detail?.error || (response.status === 503 ? "云端协同已暂停，修改已保存到本机。" : `云端协同连接失败（${response.status}）。`);
+                    if (response.status === 401) {
+                        suspendCloud("unauthorized", message);
+                        return;
+                    }
+                    if (response.status === 503) {
+                        publish("offline", message);
+                        nextDelay = cloudFallbackPollMs;
+                    } else {
+                        consecutiveFailures++;
+                        publish("offline", message);
+                        nextDelay = consecutiveFailures > 1 ? cloudFallbackPollMs : 3000;
+                    }
+                } else if (!response.body) {
+                    sseUnsupported = true;
+                    continue;
+                } else {
+                    consecutiveFailures = 0;
+                    const reader = response.body.getReader();
+                    let stopped = false;
+                    let disabled = false;
+                    const parser = createParser({
+                        onEvent: ({ data }) => {
+                            let event: CloudEvent;
+                            try { event = JSON.parse(data) as CloudEvent; }
+                            catch { return; }
+                            if (event.type === "ready") {
+                                if (!applyCloudStatus(event.status, true)) {
+                                    stopped = true;
+                                    stream.abort();
+                                }
+                                return;
+                            }
+                            if (event.type === "record" || event.type === "asset") {
+                                if (event.expiresAt && cloudStatus) {
+                                    cloudStatus = { ...cloudStatus, expiresAt: event.expiresAt };
+                                    known = event.expiresAt;
+                                }
+                                if (event.sourceDevice !== connection.id) change();
+                                return;
+                            }
+                            if (event.type === "status") {
+                                void api.status(requestSignal).then((remote) => {
+                                    if (!requestSignal.aborted && !applyCloudStatus(remote, false)) {
+                                        stopped = true;
+                                        stream.abort();
+                                    }
+                                }).catch(() => {});
+                                return;
+                            }
+                            if (event.type === "revoked") {
+                                stopped = true;
+                                suspendCloud("unauthorized", "此设备的配对已失效。");
+                                stream.abort();
+                                return;
+                            }
+                            if (event.type === "stale") {
+                                stopped = true;
+                                suspendCloud("stale", "云端工作区已恢复到新代际。旧设备队列已暂停，请确认本机数据后重新配对。");
+                                stream.abort();
+                                return;
+                            }
+                            if (event.type === "disabled") {
+                                disabled = true;
+                                publish("offline", "云端协同已暂停，修改已保存到本机。");
+                                stream.abort();
+                            }
+                        },
+                    });
+                    const decoder = new TextDecoder();
+                    try {
+                        for (;;) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            parser.feed(decoder.decode(value, { stream: true }));
+                        }
+                    } finally {
+                        stream.abort();
+                        reader.releaseLock();
+                    }
+                    if (stopped || signal.aborted) return;
+                    if (disabled) {
+                        nextDelay = cloudFallbackPollMs;
+                    } else {
+                        publish("offline");
+                        nextDelay = 3000;
+                    }
                 }
             } catch (error) {
+                stream.abort();
                 if (signal.aborted) return;
-                if (error instanceof CloudSyncError && error.status === 401) {
-                    suspendCloud("unauthorized", error.message);
-                    return;
+                consecutiveFailures++;
+                // 长连接连续异常时执行一次状态兜底轮询，再延长重连间隔。
+                if (consecutiveFailures > 1) {
+                    try {
+                        const keepRunning = await pollCloudOnce(api, signal);
+                        if (!keepRunning || signal.aborted) return;
+                    } catch (pollError) {
+                        if (signal.aborted) return;
+                        if (pollError instanceof CloudSyncError && pollError.status === 401) {
+                            suspendCloud("unauthorized", pollError.message);
+                            return;
+                        }
+                        publish("offline", pollError instanceof Error ? pollError.message : undefined);
+                    }
+                    nextDelay = cloudFallbackPollMs;
+                } else {
+                    publish("offline", error instanceof Error ? error.message : undefined);
+                    nextDelay = 3000;
                 }
-                known = "";
-                publish("offline", error instanceof Error ? error.message : undefined);
+            } finally {
+                if (streamController === stream) streamController = undefined;
             }
+            await waitForReconnect(signal, nextDelay);
         }
     } catch {
         if (!signal.aborted) suspendCloud("unauthorized", "无法读取此工作区的本地密钥，请重新配对。");
@@ -648,8 +855,12 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 if (connection.kind === "cloud") {
                     if (error instanceof CloudSyncError && error.status === 410) {
                         suspendCloud("expired", reason);
+                    } else if (error instanceof CloudSyncError && error.status === 401) {
+                        suspendCloud("unauthorized", reason);
+                    } else if (error instanceof CloudSyncError && (error.status === 507 || error.status === 413 || error.status === 503)) {
+                        // 超额或服务暂停时保留本机保存并提示用户，不反复切断重连。
+                        publish("offline", reason);
                     } else {
-                        reconnect?.();
                         publish("offline", reason || "有记录暂未同步，修改已保存在此设备。");
                     }
                     return;

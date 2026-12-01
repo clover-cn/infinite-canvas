@@ -42,7 +42,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         if (req.method === "OPTIONS" && (req.headers["access-control-request-method"] || !/^\/api\/network\/sync\/?$/i.test(req.path))) return void res.sendStatus(204);
         const protectedRoute = storageRequest || /^\/(?:mcp|api\/tools(?:\/list)?)\/?$/i.test(req.path) || ["/canvas/state", "/canvas/activate", "/canvas/result"].includes(req.path) && req.method === "POST";
         if (protectedRoute && !sameOrigin) return void res.sendStatus(403);
-        if (/^\/api\/lan\/(?:admin|client)(?:\/|$)/.test(req.path) && !["GET", "HEAD"].includes(req.method) && !origin) return void res.sendStatus(403);
+        if (/^\/api\/lan\/(?:admin|client|cloud)(?:\/|$)/.test(req.path) && !["GET", "HEAD"].includes(req.method) && !origin) return void res.sendStatus(403);
         next();
     });
     if (options) mountStorage(app, options.storage, options.syncing ?? options.sharing);

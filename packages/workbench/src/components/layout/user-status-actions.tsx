@@ -1,4 +1,4 @@
-import { useId, type MouseEvent } from "react";
+import { useId, useSyncExternalStore, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Puzzle } from "lucide-react";
@@ -13,6 +13,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { LanSyncDialog } from "./lan-sync-dialog";
 import { CloudSyncDialog } from "./cloud-sync-dialog";
 import { hasCloudService } from "@workbench/services/cloud-service";
+import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { resolveApplicationActions } from "@workbench/lib/plugins/application-actions";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
@@ -35,13 +36,15 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     const binding = usePluginViewScope(`application-actions:${viewId}:${region}`, undefined, canvasScope?.signal);
     usePluginStore((state) => state.revision);
     const theme = useThemeStore((state) => state.theme);
+    const lanSyncStatus = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const mobileWeb = useMobileWeb();
     const style = variant === "canvas" ? { color: canvasThemes[theme].node.text } : undefined;
     const actions = binding ? resolveApplicationActions({ variant, region, showConfig, canvasScope }, binding) : [];
+    const showCloudSync = storage.kind === "server" ? Boolean(lanSyncStatus.cloudServiceUrl) : hasCloudService();
 
     return <div data-slot="user-status-actions" data-region={region} className={region === "canvas-leading" ? "flex min-w-0 items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
         {region === "status" && <LanSyncDialog className={applicationActionClassName} style={style} />}
-        {region === "status" && storage.kind === "browser" && hasCloudService() && <CloudSyncDialog className={applicationActionClassName} style={style} />}
+        {region === "status" && showCloudSync && <CloudSyncDialog className={applicationActionClassName} style={style} />}
         {actions.filter(({ item }) => (!mobileWeb || item.id !== "builtin:agent") && (item.type !== "route" || canOpenWorkbenchPath(item.to))).map(({ item, ctx, entry, assertActive }) => {
             const failed = (error: unknown) => {
                 console.error(`[plugins] ${entry.pluginId} ${entry.point}/${entry.id}/${item.id} action`, error);

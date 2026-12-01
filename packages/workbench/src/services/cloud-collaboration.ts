@@ -10,6 +10,8 @@ import { isNativeWorkbench } from "./workbench-device";
 
 export type CloudConnection = { kind: "cloud"; address: string; workspace: string; token: string; id: string; epoch: number; code: string };
 export type CloudStatus = { workspace: string; epoch: number; expiresAt: string; expired: boolean; device: string; devices: { id: string; created_at: string }[] };
+export type CloudLimits = { workspaceBytes: number; assetBytes: number; devices: number; linkSeconds: number };
+export type CloudAvailability = { enabled: boolean; limits?: CloudLimits };
 type Entry = Pick<LanSyncRow, "collection" | "key" | "value">;
 type Manifest = { slot: string; revision: string }[];
 const hexPattern = /^[a-f0-9]{64}$/;
@@ -56,10 +58,14 @@ export async function pairCloud(create: boolean, input = "") {
     return { ...result, kind: "cloud", code, address } satisfies CloudConnection;
 }
 
-export async function checkCloudAvailability(signal?: AbortSignal) {
+export async function readCloudAvailability(signal?: AbortSignal): Promise<CloudAvailability> {
     const address = cloudServerAddress();
-    if (!address) return false;
-    return (await call<{ enabled: boolean }>(address, "/availability", "GET", undefined, signal)).enabled;
+    if (!address) return { enabled: false };
+    return call<CloudAvailability>(address, "/availability", "GET", undefined, signal);
+}
+
+export async function checkCloudAvailability(signal?: AbortSignal) {
+    return (await readCloudAvailability(signal)).enabled;
 }
 
 export async function createCloudClient(connection: CloudConnection) {
@@ -135,7 +141,17 @@ export async function createCloudClient(connection: CloudConnection) {
         await at(`/uploads/${lease.id}/commit`, "POST", undefined, signal);
     }
 
-    return { recordSlot, getRecord, putRecord, asset,
+    function openEvents(signal: AbortSignal) {
+        const headers = new Headers({
+            Authorization: `Bearer ${connection.token}`,
+            "X-Canvas-Epoch": String(connection.epoch),
+        });
+        const url = `${address}/v1/sync/events`;
+        const init = { method: "GET", headers, signal, credentials: "omit" as const, redirect: "error" as const };
+        return isNativeWorkbench() && network.request ? network.request(url, init, "cloud-sync") : fetch(url, init);
+    }
+
+    return { recordSlot, getRecord, putRecord, asset, openEvents,
         manifest: (signal: AbortSignal) => at<Manifest>("/records", "GET", undefined, signal),
         status: (signal?: AbortSignal) => at<CloudStatus>("/status", "GET", undefined, signal),
         restore: () => at<CloudStatus>("/restore", "POST", undefined),

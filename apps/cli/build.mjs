@@ -13,6 +13,9 @@ await build({
     platform: "node",
     target: "node22",
     format: "esm",
+    define: {
+        __BUILT_CLOUD_SERVICE_URL__: JSON.stringify(process.env.CLOUD_SERVICE_URL || process.env.VITE_CLOUD_SERVICE_URL || ""),
+    },
     external: Object.keys(dependencies),
 });
 await cp(new URL("../../packages/server/agent-instructions.md", root), new URL("agent-instructions.md", root));

@@ -12,6 +12,7 @@ import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createHttpStorageInspection } from "../services/storage-inspection/http";
 import { initializeLanWorkspace } from "../services/lan-workspace";
+import { refreshLocalLanState } from "../services/storage/lan-sync";
 import { loadWorkbenchDevice } from "../services/workbench-device";
 
 export async function startLocal() {
@@ -20,6 +21,7 @@ export async function startLocal() {
     initializeLanWorkspace();
     const storage = createHttpStorage();
     initializeStorage(storage);
+    void refreshLocalLanState().catch(() => {});
     initializeStorageInspection(createHttpStorageInspection());
     initializeWorkspaceConfig(createHttpWorkspaceConfig());
     await loadWorkspaceConfig();

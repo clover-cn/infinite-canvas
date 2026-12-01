@@ -5,7 +5,13 @@ import {
     disconnectLanSync, getLanSyncStatus, receiveLocalLanState, subscribeLanSyncStatus, type LocalLanState,
 } from "@infinite-canvas/workbench/services/storage/lan-sync";
 
-type LanHost = { addresses: string[]; address?: string; devices: { id: string; name: string }[]; client?: LocalLanState["client"] };
+type LanHost = {
+    addresses: string[];
+    address?: string;
+    devices: { id: string; name: string }[];
+    client?: LocalLanState["client"];
+    cloud?: LocalLanState["cloud"];
+};
 type Pairing = { address: string; code: string; fingerprint: string; qr: string };
 const endpoint = "/api/lan/admin";
 
@@ -23,12 +29,13 @@ export default function LanWorkspacePage() {
     const [pairing, setPairing] = useState<Pairing>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const clientActive = syncStatus.kind === "lan" && (syncStatus.phase !== "idle" || Boolean(syncStatus.address));
+    const remoteSyncActive = Boolean(syncStatus.kind && (syncStatus.phase !== "idle" || syncStatus.address));
+    const isCloudSync = syncStatus.kind === "cloud";
 
     function applyHost(value: LanHost) {
         setHost(value);
         if (value.client) {
-            receiveLocalLanState({ sharing: Boolean(value.address), hostAddress: value.address, client: value.client });
+            receiveLocalLanState({ sharing: Boolean(value.address), hostAddress: value.address, client: value.client, cloud: value.cloud });
         }
     }
 
@@ -61,12 +68,19 @@ export default function LanWorkspacePage() {
                 <Network aria-hidden className="size-6" /><h1 className="text-2xl font-semibold">局域网工作区</h1>
             </header>
             {error && <p role="alert" className="mb-4 text-sm text-destructive">{error}</p>}
-            {clientActive && !host?.address && <section role="status" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-4 text-sm">
+            {remoteSyncActive && !host?.address && <section role="status" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-4 text-sm">
                 <div className="min-w-0 space-y-1">
-                    <p className="font-medium text-foreground">当前正在同步其他局域网主机{syncStatus.address ? `（${syncStatus.address}）` : ""}</p>
-                    <p className="text-muted-foreground">为防止套娃同步，请先断开当前局域网同步，再将本机开启为局域网主机。</p>
+                    <p className="font-medium text-foreground">
+                        {isCloudSync ? "当前正在使用云端同步" : "当前正在同步其他局域网主机"}
+                        {syncStatus.address ? `（${syncStatus.address}）` : ""}
+                    </p>
+                    <p className="text-muted-foreground">
+                        {isCloudSync ? "为防止多路套娃同步，请先暂停云端同步，再将本机开启为局域网主机。" : "为防止套娃同步，请先断开当前局域网同步，再将本机开启为局域网主机。"}
+                    </p>
                 </div>
-                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void update(() => disconnectLanSync())}>断开同步</Button>
+                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void update(() => disconnectLanSync())}>
+                    {isCloudSync ? "暂停云端同步" : "断开同步"}
+                </Button>
             </section>}
             {host && <>
                 <p className="mb-4 text-sm text-muted-foreground">已配对设备可同步模型渠道、API Key 和自定义调用脚本。</p>
@@ -77,10 +91,10 @@ export default function LanWorkspacePage() {
                         <Button type="button" variant="outline" disabled={busy} onClick={() => void share(null)}>关闭共享</Button>
                     </> : <>
                         <label htmlFor="lan-address" className="text-sm font-medium">局域网地址</label>
-                        <select id="lan-address" value={selected} disabled={busy || clientActive} onChange={(event) => setSelected(event.target.value)} className="rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-50">
+                        <select id="lan-address" value={selected} disabled={busy || remoteSyncActive} onChange={(event) => setSelected(event.target.value)} className="rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-50">
                             {host.addresses.length ? host.addresses.map((address) => <option key={address}>{address}</option>) : <option value="">没有可用的局域网地址</option>}
                         </select>
-                        <Button type="button" disabled={busy || clientActive || !selected} onClick={() => void share(selected)}>开启共享</Button>
+                        <Button type="button" disabled={busy || remoteSyncActive || !selected} onClick={() => void share(selected)}>开启共享</Button>
                     </>}
                 </div>
                 {pairing && <section className="mt-7 grid items-start gap-5 rounded-lg border p-5 sm:grid-cols-[160px_1fr]">
