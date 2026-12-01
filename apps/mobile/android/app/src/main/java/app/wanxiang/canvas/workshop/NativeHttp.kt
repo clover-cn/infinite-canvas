@@ -123,7 +123,10 @@ internal class NativeHttp(private val media: NativeMedia) {
                     "usage" -> method == "POST" && destination == null && body != null && endpoint.rawPath.endsWith("/v1/usage")
                     "cloud-sync" -> endpoint.rawPath.contains("/v1/sync/") && endpoint.rawQuery == null && destination == null &&
                         parts.none { it is BodyPart.Media } && method in setOf("GET", "POST", "PUT") && (method != "GET" || parts.isEmpty())
-                    "cloud-asset" -> cipher != null && endpoint.rawQuery?.contains("X-Amz-Signature=") == true && headers.length() == 0 && body == null &&
+                    "cloud-asset" -> cipher != null &&
+                        (endpoint.rawQuery?.contains("X-Amz-Signature=") == true ||
+                            endpoint.rawPath.contains("/v1/sync/objects/") && endpoint.rawQuery?.contains("sig=") == true) &&
+                        headers.length() == 0 && body == null &&
                         (method == "PUT" && destination == null && (parts.singleOrNull() as? BodyPart.Media)?.base64 == false ||
                             method == "GET" && destination != null && parts.isEmpty())
                     "lan-sync" -> fingerprint != null && localSyncEndpoint(endpoint) && when (method) {
@@ -266,8 +269,9 @@ internal class NativeHttp(private val media: NativeMedia) {
             }
             val encoding = contentType.substringAfter("charset=", "").takeIf { it.isNotEmpty() }
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            if (ticket.fingerprint != null && ticket.method == "GET" && ticket.endpoint.rawPath == syncEventsPath &&
-                status == 200 && mimeType == "text/event-stream" && stream != null) {
+            val isSyncEvents = ticket.method == "GET" && (ticket.fingerprint != null && ticket.endpoint.rawPath == syncEventsPath ||
+                ticket.endpoint.rawPath.endsWith("/v1/sync/events"))
+            if (isSyncEvents && status == 200 && mimeType == "text/event-stream" && stream != null) {
                 ticket.eventStream = stream
                 return WebResourceResponse(mimeType, encoding, status, "OK",
                     responseHeaders + ("X-Canvas-Native-Stream" to "1"), "".byteInputStream())

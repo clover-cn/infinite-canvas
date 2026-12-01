@@ -6,8 +6,13 @@ const numbers = new Intl.NumberFormat("zh-CN");
 const dates = $("date-form").elements;
 const releaseForm = $("release-form");
 const releaseFields = releaseForm.elements;
+const syncForm = $("sync-form");
+const syncFields = syncForm.elements;
+const MiB = 1024 * 1024;
+const GiB = 1024 * 1024 * 1024;
 let session;
 let usageRequest;
+let syncRequest;
 
 function status(target, text, error = false) {
     $(target).textContent = text;
@@ -36,9 +41,13 @@ function logout(message = "") {
     $("platforms").replaceChildren();
     $("usage-rows").replaceChildren();
     $("release-list").replaceChildren();
+    $("sync-summary").replaceChildren();
+    $("sync-storage-info").textContent = "";
     releaseForm.reset();
+    syncForm.reset();
     status("usage-message", "");
     status("release-message", "");
+    status("sync-message", "");
     $("login").hidden = false;
     status("login-error", message, true);
     $("token").focus();
@@ -130,6 +139,50 @@ function renderReleases(releases) {
     if (!items.length) $("release-list").append(element("p", "暂无发布。"));
 }
 
+function formatBytes(bytes) {
+    if (bytes >= GiB) return `${(bytes / GiB).toFixed(2)} GiB`;
+    if (bytes >= MiB) return `${(bytes / MiB).toFixed(1)} MiB`;
+    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+    return `${bytes} B`;
+}
+
+function renderSync(data) {
+    const { config, storage, usage } = data;
+    const cards = [
+        ["服务状态", config.enabled ? "已开启" : "已关闭", storage.type === "local" ? "云端本地磁盘存储" : "私有 S3 对象存储"],
+        ["全站占用", formatBytes(usage.totalBytes), `上限 ${formatBytes(config.totalBytes)} · 素材 ${numbers.format(usage.assets)} 个`],
+        ["活跃工作区", numbers.format(usage.activeWorkspaces), `设备 ${numbers.format(usage.devices)} 台 · 在线 SSE ${numbers.format(usage.sseConnections)}`],
+    ];
+    $("sync-summary").replaceChildren(...cards.map(([title, value, note]) => {
+        const card = document.createElement("article");
+        card.append(element("h2", title), element("strong", value), element("small", note));
+        return card;
+    }));
+    $("sync-storage-info").textContent = storage.type === "local"
+        ? `当前素材目录：${storage.location}（下载与上传通过云服务自签限时链接传输，受工作区到期时间约束）`
+        : `当前 S3 存储位置：${storage.location}`;
+    syncFields.enabled.checked = Boolean(config.enabled);
+    syncFields.workspaceMiB.value = Math.max(1, Math.round(config.workspaceBytes / MiB));
+    syncFields.totalGiB.value = Math.max(1, Math.round(config.totalBytes / GiB));
+    syncFields.assetMiB.value = Math.max(1, Math.round(config.assetBytes / MiB));
+    syncFields.recordMiB.value = Math.max(1, Math.round(config.recordBytes / MiB));
+    syncFields.devices.value = config.devices;
+    syncFields.linkMinutes.value = Math.max(1, Math.round(config.linkSeconds / 60));
+    syncFields.requestsPerMinute.value = config.requestsPerMinute;
+    syncFields.sweepSeconds.value = config.sweepSeconds;
+}
+
+async function loadSync() {
+    const active = session;
+    const current = syncRequest = Symbol();
+    try {
+        const data = await request("sync", {}, active);
+        if (session === active && syncRequest === current) renderSync(data);
+    } catch (error) {
+        if (session === active && syncRequest === current) status("sync-message", error.message, true);
+    }
+}
+
 dates.from.value = dates.through.value = day;
 updateReleaseFields();
 $("login-form").addEventListener("submit", async (event) => {
@@ -149,7 +202,7 @@ $("login-form").addEventListener("submit", async (event) => {
         renderReleases(releases);
         updateReleaseFields();
         screen("usage");
-        await loadUsage();
+        await Promise.all([loadUsage(), loadSync()]);
     } catch (error) {
         status("login-error", error.message, true);
     } finally {
@@ -157,7 +210,46 @@ $("login-form").addEventListener("submit", async (event) => {
     }
 });
 $("logout").addEventListener("click", () => logout());
-for (const button of document.querySelectorAll("[data-screen]")) button.addEventListener("click", () => screen(button.dataset.screen));
+for (const button of document.querySelectorAll("[data-screen]")) button.addEventListener("click", () => {
+    screen(button.dataset.screen);
+    if (button.dataset.screen === "sync" && session) void loadSync();
+});
+$("sync-refresh").addEventListener("click", () => {
+    status("sync-message", "");
+    void loadSync();
+});
+syncForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const payload = {
+        enabled: syncFields.enabled.checked,
+        workspaceBytes: Number(syncFields.workspaceMiB.value) * MiB,
+        totalBytes: Number(syncFields.totalGiB.value) * GiB,
+        assetBytes: Number(syncFields.assetMiB.value) * MiB,
+        recordBytes: Number(syncFields.recordMiB.value) * MiB,
+        devices: Number(syncFields.devices.value),
+        linkSeconds: Number(syncFields.linkMinutes.value) * 60,
+        requestsPerMinute: Number(syncFields.requestsPerMinute.value),
+        sweepSeconds: Number(syncFields.sweepSeconds.value),
+    };
+    const button = syncForm.querySelector("button[type=submit]");
+    const active = session;
+    button.disabled = true;
+    status("sync-message", "正在保存…");
+    try {
+        const updated = await request("sync", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        }, active);
+        if (session !== active) return;
+        renderSync(updated);
+        status("sync-message", "配置已保存并立即生效。");
+    } catch (error) {
+        if (session === active) status("sync-message", error.message, true);
+    } finally {
+        button.disabled = false;
+    }
+});
 $("date-form").addEventListener("submit", (event) => { event.preventDefault(); void loadUsage(); });
 releaseFields.platform.addEventListener("change", updateReleaseFields);
 releaseForm.addEventListener("submit", async (event) => {

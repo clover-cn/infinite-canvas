@@ -42,6 +42,11 @@ input, select, textarea { width: 100%; min-width: 0; border: 1px solid #bcc9be; 
 textarea { resize: vertical; }
 .primary { padding: .63rem .95rem; border: 1px solid var(--ink); border-radius: .35rem; color: #fff; background: var(--ink); font-weight: 650; }
 .primary:hover { background: #295147; }
+.secondary { padding: .58rem .85rem; border: 1px solid #bcc9be; border-radius: .35rem; color: var(--ink); background: var(--paper); font-weight: 600; }
+.secondary:hover { background: #f0f3e5; }
+.sync-form { display: grid; gap: .95rem; }
+.toggle { display: flex; align-items: center; gap: .6rem; font-weight: 600; cursor: pointer; }
+.toggle input { width: 1.1rem; height: 1.1rem; flex: 0 0 auto; }
 .platforms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin-bottom: 1.3rem; }
 .platforms article, .panel { background: var(--paper); border: 1px solid var(--line); padding: 1.15rem; border-radius: .45rem; }
 .platforms article { border-top: 3px solid #759449; }

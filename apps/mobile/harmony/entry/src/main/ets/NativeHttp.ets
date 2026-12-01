@@ -259,7 +259,8 @@ class RequestTicket {
         configuration.security = { remoteValidation: (value: rcp.ValidationContext) => verifySyncCertificate(host, fingerprint, value) };
       }
       // RCP 从 API 20 起提供独立的响应状态回调，低版本使用完整响应。
-      const syncEvents = lan && this.request.url.endsWith('/api/lan/sync/events');
+      const syncEvents = lan && this.request.url.endsWith('/api/lan/sync/events') ||
+        this.request.purpose === 'cloud-sync' && this.request.url.endsWith('/v1/sync/events');
       if (syncEvents && deviceInfo.sdkApiVersion < 20) {
         if (this.head) respond(this.head, 501, '');
         this.head = undefined;
@@ -366,7 +367,9 @@ export class NativeHttp {
           endpoint.pathname.endsWith('/v1/usage') ||
         request.purpose === 'cloud-sync' && endpoint.pathname.includes('/v1/sync/') && !endpoint.search && !destination && !parts &&
           (request.method === 'GET' || request.method === 'POST' || request.method === 'PUT') ||
-        request.purpose === 'cloud-asset' && cipher !== undefined && endpoint.search.includes('X-Amz-Signature=') && request.headers.length === 0 && request.body === null &&
+        request.purpose === 'cloud-asset' && cipher !== undefined &&
+          (endpoint.search.includes('X-Amz-Signature=') || endpoint.pathname.includes('/v1/sync/objects/') && endpoint.search.includes('sig=')) &&
+          request.headers.length === 0 && request.body === null &&
           (request.method === 'GET' && !parts && destination !== undefined || request.method === 'PUT' && !destination &&
             parts?.length === 1 && parts[0].file !== undefined && !parts[0].base64) ||
         request.purpose === 'lan-sync' && isSyncHost(endpoint.hostname) && endpoint.pathname.startsWith('/api/lan/sync/') &&

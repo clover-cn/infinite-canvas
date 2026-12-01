@@ -4,8 +4,9 @@ import pg from "pg";
 import { cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { serveAdmin } from "./admin.mjs";
 import { initializeReleases, readRelease } from "./releases.mjs";
-import { initializeSync, serveSync, sweepSync } from "./sync.mjs";
-import { syncConfig } from "./sync-storage.mjs";
+import { initializeSync, serveSync, sweepSync, SyncEventHub } from "./sync.mjs";
+import { seedSyncSettings, SyncSettingsStore } from "./sync-config.mjs";
+import { createSyncStorage } from "./sync-storage.mjs";
 import { archiveUsage, initializeUsage, recordUsage } from "./usage.mjs";
 
 const { DATABASE_URL, CLOUD_USAGE_SECRET, CLOUD_ADMIN_TOKEN, CLOUD_RELEASES_FILE, CLOUD_WEB_ORIGINS, CLOUD_TRUST_PROXY } = process.env;
@@ -16,8 +17,18 @@ if (!DATABASE_URL || !CLOUD_USAGE_SECRET || !CLOUD_ADMIN_TOKEN || !CLOUD_RELEASE
 
 const pool = new pg.Pool({ connectionString: DATABASE_URL });
 pool.on("error", () => console.error("统计数据库连接中断"));
-const sync = syncConfig(process.env);
-await Promise.all([initializeUsage(pool), initializeReleases(pool, CLOUD_RELEASES_FILE), ...(sync ? [initializeSync(pool)] : [])]);
+const syncStorage = createSyncStorage(process.env, CLOUD_USAGE_SECRET);
+const syncSettings = new SyncSettingsStore(pool, seedSyncSettings(process.env));
+const syncHub = new SyncEventHub(pool, () => syncSettings.reload(true));
+
+await Promise.all([
+    initializeUsage(pool),
+    initializeReleases(pool, CLOUD_RELEASES_FILE),
+    initializeSync(pool),
+    syncStorage.initialize(),
+]);
+await syncSettings.initialize();
+await syncHub.start();
 await archiveUsage(pool);
 
 function scheduleArchive() {
@@ -33,18 +44,37 @@ const app = express();
 app.disable("x-powered-by");
 const origins = new Set((CLOUD_WEB_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
 if (CLOUD_TRUST_PROXY) app.set("trust proxy", CLOUD_TRUST_PROXY);
-serveAdmin(app, { pool, token: CLOUD_ADMIN_TOKEN, releasesFile: CLOUD_RELEASES_FILE });
+serveAdmin(app, {
+    pool,
+    token: CLOUD_ADMIN_TOKEN,
+    releasesFile: CLOUD_RELEASES_FILE,
+    syncSettings,
+    syncStorage,
+    syncHub,
+});
 
 app.use("/v1", (req, res, next) => {
     const origin = req.get("origin");
     res.vary("Origin");
     res.set("Cache-Control", "no-store");
     if (origin && !origins.has(origin)) return void res.sendStatus(403);
-    if (origin) res.set({ "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Canvas-Epoch" });
+    if (origin) {
+        res.set({
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Canvas-Epoch, If-None-Match",
+        });
+    }
     if (req.method === "OPTIONS") return void res.sendStatus(204);
     next();
 });
-serveSync(app, pool, sync, CLOUD_USAGE_SECRET);
+serveSync(app, {
+    pool,
+    settings: syncSettings,
+    storage: syncStorage,
+    hub: syncHub,
+    secret: CLOUD_USAGE_SECRET,
+});
 
 let minute = 0;
 const sources = new Map();
@@ -84,15 +114,34 @@ app.use((error, _req, res, _next) => {
 let stopping = false;
 let archiveTimer = scheduleArchive();
 let sweepTimer;
-async function runSweep() {
-    try { await sweepSync(pool, sync); }
-    catch { console.error("云端协同过期清理失败，将在后续重试。"); }
-    if (!stopping) sweepTimer = setTimeout(runSweep, sync.sweepSeconds * 1000);
+let sweeping = false;
+
+function scheduleSweep() {
+    clearTimeout(sweepTimer);
+    if (stopping) return;
+    sweepTimer = setTimeout(runSweep, syncSettings.get().sweepSeconds * 1000);
 }
-if (sync) void runSweep();
+
+async function runSweep() {
+    if (sweeping || stopping) return;
+    sweeping = true;
+    try { await sweepSync(pool, syncSettings, syncStorage); }
+    catch { console.error("云端协同过期清理失败，将在后续重试。"); }
+    finally {
+        sweeping = false;
+        scheduleSweep();
+    }
+}
+
+syncSettings.subscribe((current, previous) => {
+    if (previous.enabled && !current.enabled) syncHub.notifyDisabled();
+    if (previous.sweepSeconds !== current.sweepSeconds && !sweeping) scheduleSweep();
+});
+
+void runSweep();
 const server = app.listen(Number(process.env.PORT ?? 8080), process.env.HOST ?? "127.0.0.1");
 server.once("listening", () => {
-    console.log("统计与更新服务已启动", server.address());
+    console.log("云服务已启动", server.address(), `协同存储=${syncStorage.type}`);
     console.log(`管理后台：http://localhost:${server.address().port}/admin/`);
 });
 function stop() {
@@ -100,6 +149,7 @@ function stop() {
     stopping = true;
     clearTimeout(archiveTimer);
     clearTimeout(sweepTimer);
+    syncHub.close();
     server.close(() => { void pool.end(); });
 }
 process.once("SIGINT", stop);
