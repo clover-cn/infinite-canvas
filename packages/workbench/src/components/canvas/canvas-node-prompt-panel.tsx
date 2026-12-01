@@ -39,6 +39,11 @@ type CanvasNodePromptPanelProps = {
 
 export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOpenChange }: CanvasNodePromptPanelProps) {
     const { node, isGenerating: isRunning } = ctx;
+    const nodeLoading = node.metadata?.status === "loading"
+        || Boolean(node.metadata?.images?.some((image) => image.status === "loading"))
+        || Boolean(node.metadata?.texts?.some((text) => text.status === "loading"));
+    const isBusy = isRunning || nodeLoading;
+    const canStop = isRunning && ctx.commands.canExecute(nodeStop, { nodeId: node.id }, { scope: ctx.scope });
     const nodes = ctx.getNodes();
     const connectedNodes = ctx.getUpstream();
     const mentionReferences = buildNodeMentionReferences(node, nodes, ctx.getConnections(), ctx.scope);
@@ -81,7 +86,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
 
     const submit = () => {
         const text = prompt;
-        if ((!text && !canUseReferences) || isRunning) return;
+        if ((!text && !canUseReferences) || isBusy) return;
         void onGenerate(text).catch((error) => {
             if (!isNodeGenerationStopped(error)) report(error);
         });
@@ -150,18 +155,24 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                     )}
                 </div>
                 <Button
-                    type="button" variant={isRunning ? "destructive" : "default"}
+                    type="button" variant={canStop ? "destructive" : isBusy ? "secondary" : "default"}
                     className="h-10 min-w-16 shrink-0 rounded-full px-3"
-                    disabled={!isRunning && !prompt && !canUseReferences}
-                    onClick={() => (isRunning ? void ctx.commands.execute(nodeStop, { nodeId: node.id, confirm: true }, { scope: ctx.scope }).catch(report) : submit())}
-                    aria-label={(isRunning ? "停止生成" : "生成")}
+                    disabled={isBusy ? !canStop : (!prompt && !canUseReferences)}
+                    title={isBusy && !canStop ? "其他设备正在生成中" : undefined}
+                    onClick={() => (canStop ? void ctx.commands.execute(nodeStop, { nodeId: node.id, confirm: true }, { scope: ctx.scope }).catch(report) : submit())}
+                    aria-label={canStop ? "停止生成" : isBusy ? "其他设备正在生成中" : "生成"}
                 >
                     <span className="flex items-center gap-1.5">
-                        {isRunning ? (
+                        {canStop ? (
                             <>
                                 <LoaderCircle className="size-4 animate-spin" />
                                 <Square className="size-3.5 fill-current" />
                                 <span className="text-xs font-medium">停止</span>
+                            </>
+                        ) : isBusy ? (
+                            <>
+                                <LoaderCircle className="size-4 animate-spin" />
+                                <span className="text-xs font-medium">生成中</span>
                             </>
                         ) : (
                             <ArrowUp className="size-4" />
