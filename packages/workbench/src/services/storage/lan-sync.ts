@@ -1,6 +1,7 @@
 import localforage from "localforage";
 import { createParser } from "eventsource-parser";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
+import type { CloudPhase } from "@infinite-canvas/shared/cloud-sync";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
 import { lanMediaReferences, lanSingletonKeys, lanSyncCollections, mergeLanValue, portableLanValue, retainLanLocalFields, sameLanRecord,
     type LanSyncCollection, type LanSyncMedia, type LanSyncRow } from "@infinite-canvas/shared/lan-sync";
@@ -22,12 +23,12 @@ export type LocalLanState = {
     sharing: boolean;
     hostAddress?: string;
     client: { phase: "idle" | "connecting" | "online" | "offline" | "unauthorized"; address?: string; error?: string; saved: boolean };
-    cloud?: { phase: "idle" | "connecting" | "online" | "offline" | "unauthorized" | "expired" | "stale"; address?: string; serviceUrl: string; error?: string; saved: boolean; cloud?: CloudStatus };
+    cloud?: { phase: CloudPhase; address?: string; serviceUrl: string; error?: string; saved: boolean; cloud?: CloudStatus };
 };
 type Status = {
     kind?: "lan" | "cloud";
     address?: string;
-    phase: "idle" | "connecting" | "online" | "offline" | "unauthorized" | "expired" | "stale";
+    phase: CloudPhase;
     error?: string;
     cloud?: CloudStatus;
     hostSharing?: boolean;
@@ -766,6 +767,8 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
 
     async function reconcileCloud(connection: CloudConnection, client: NonNullable<typeof cloudSession>, signal: AbortSignal) {
         const api = await client;
+        signal.throwIfAborted();
+        if (status.phase === "connecting") publish("syncing");
         const prefix = `cloud:${connection.workspace}:${connection.epoch}:`;
         const [local, manifest, keys] = await Promise.all([queue(localEntries), api.manifest(signal), directory.keys()]);
         const indexed = new Map(manifest.map((row) => [row.slot, row.revision]));

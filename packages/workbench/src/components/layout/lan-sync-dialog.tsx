@@ -11,7 +11,7 @@ import { isNativeWorkbench } from "@workbench/services/workbench-device";
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
 type Pairing = { address: string; code: string; fingerprint: string };
 const phaseText = {
-    idle: "未连接", connecting: "正在同步", online: "同步已连接",
+    idle: "未连接", connecting: "正在同步", syncing: "正在同步", online: "同步已连接",
     offline: "暂时离线。修改会保存在此设备，重连后继续同步。",
     unauthorized: "配对已失效，请在主机生成新配对码。",
     expired: "云副本已过期。", stale: "云端配对已失效。",

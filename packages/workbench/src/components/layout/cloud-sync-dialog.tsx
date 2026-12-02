@@ -11,7 +11,8 @@ import { canSwitchSync, currentCloudRecoveryCode, disconnectLanSync, getLanSyncS
     revokeCloudDevice, subscribeLanSyncStatus, switchSync } from "@workbench/services/storage/lan-sync";
 
 const descriptions = {
-    idle: "云端同步未连接。", connecting: "正在连接云端工作区…", online: "云端工作区已连接。",
+    idle: "云端同步未连接。", connecting: "正在连接云端工作区…",
+    syncing: "正在同步工作区数据和资源…", online: "云端工作区已连接。",
     offline: "暂时无法同步，修改已保存到本机。", unauthorized: "此设备的配对已失效。",
     expired: "云端副本已过期。", stale: "云端工作区已进入新代际。",
 };
@@ -41,7 +42,8 @@ export function CloudSyncDialog({ className, style }: { className: string; style
     const check = useRef<AbortController | null>(null);
     const needsRepair = status.kind === "cloud" && (status.phase === "unauthorized" || status.phase === "stale");
     const connected = status.kind === "cloud" && !needsRepair;
-    const canReveal = connected && status.cloud && !status.cloud.expired && (status.phase === "online" || status.phase === "connecting");
+    const canManagePairing = status.phase === "online" || status.phase === "connecting" || status.phase === "syncing";
+    const canReveal = connected && status.cloud && !status.cloud.expired && canManagePairing;
 
     function changeOpen(next: boolean) {
         setOpen(next);
@@ -137,7 +139,7 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                             <Button disabled={busy} type="button" onClick={() => void run(async () => { await restoreCloudSync(); setConfirmRestore(false); })}>确认从本机恢复</Button>
                             <Button disabled={busy} type="button" variant="ghost" onClick={() => setConfirmRestore(false)}>取消</Button>
                         </div> : <Button disabled={busy} type="button" onClick={() => setConfirmRestore(true)}>从本机恢复云副本</Button>)}
-                        {status.cloud?.devices.length && (status.phase === "online" || status.phase === "connecting") ? <details className="text-sm">
+                        {status.cloud?.devices.length && canManagePairing ? <details className="text-sm">
                             <summary className="cursor-pointer">配对设备 · {status.cloud.devices.length}</summary>
                             <ul className="mt-2 space-y-1">
                                 {status.cloud.devices.map((device) => <li className="flex items-center justify-between gap-2" key={device.id}>

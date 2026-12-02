@@ -6,7 +6,7 @@ import https from "node:https";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createParser } from "eventsource-parser";
-import { cloudCipherBlockBytes, cloudCipherBytes, cloudCipherHeaderBytes, cloudCipherTagBytes } from "@infinite-canvas/shared/cloud-sync";
+import { cloudCipherBlockBytes, cloudCipherBytes, cloudCipherHeaderBytes, cloudCipherTagBytes, type CloudPhase } from "@infinite-canvas/shared/cloud-sync";
 import {
     lanMediaReferences, lanSingletonKeys, lanSyncCollections, lanSyncCollectionSchema, mergeLanValue, portableLanValue, sameLanRecord,
     type LanSyncCollection, type LanSyncMedia, type LanSyncRow,
@@ -14,7 +14,6 @@ import {
 import { lanStorageCollection, type FsStorage } from "../storage/fs-storage.js";
 import { logger } from "../utils/logger.js";
 
-export type CloudPhase = "idle" | "connecting" | "online" | "offline" | "unauthorized" | "expired" | "stale";
 export type CloudRemoteStatus = { workspace: string; epoch: number; expiresAt: string; expired: boolean; device: string; devices: { id: string; created_at: string }[] };
 export type CloudLimits = { workspaceBytes: number; assetBytes: number; devices: number; linkSeconds: number };
 export type CloudClientStatus = {
@@ -700,6 +699,8 @@ export class CloudSyncClient {
     }
 
     private async reconcile(connection: CloudConnection, signal: AbortSignal) {
+        signal.throwIfAborted();
+        if (this.phase === "connecting") this.publish("syncing");
         const keys = deriveKeys(connection);
         const slotFor = (collection: LanSyncCollection, key: string) =>
             createHmac("sha256", keys.slotKey).update(JSON.stringify(["record", collection, key])).digest("hex");
