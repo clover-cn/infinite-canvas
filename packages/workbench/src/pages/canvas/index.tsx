@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Download, FileUp, LoaderCircle, Plus } from "lucide-react";
@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { ArchivePublishError, importProjectArchive } from "@workbench/lib/canvas/work-archive";
 import { CanvasDeleteProjectsDialog } from "@workbench/components/canvas/canvas-delete-projects-dialog";
 import { CanvasProjectCard } from "@workbench/components/canvas/canvas-project-card";
+import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@workbench/stores/canvas/use-canvas-ui-store";
 import { useProjectExport } from "@workbench/hooks/use-project-export";
@@ -28,6 +29,29 @@ export default function CanvasPage() {
     const projects = useCanvasStore((state) => state.projects);
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
+    const syncStatus = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
+    const [spaceFilter, setSpaceFilter] = useState<"all" | "personal" | "shared">("all");
+
+    const sharedProjectLabels = useMemo(() => {
+        const names = new Map((syncStatus.cloudWorkspaces ?? []).map((ws) => [ws.id, ws.name]));
+        const map = new Map<string, string>();
+        for (const [scope, ids] of Object.entries(syncStatus.cloudSharedProjects ?? {})) {
+            const workspaceId = scope.split(":")[1] ?? "";
+            const label = names.get(workspaceId) || "协作工作区";
+            for (const id of ids) map.set(id, label);
+        }
+        return map;
+    }, [syncStatus.cloudSharedProjects, syncStatus.cloudWorkspaces]);
+
+    const hasSharedProjects = useMemo(
+        () => projects.some((project) => sharedProjectLabels.has(project.id)),
+        [projects, sharedProjectLabels],
+    );
+
+    const visibleProjects = useMemo(() => {
+        if (!hasSharedProjects || spaceFilter === "all") return projects;
+        return projects.filter((project) => (spaceFilter === "shared") === sharedProjectLabels.has(project.id));
+    }, [hasSharedProjects, projects, sharedProjectLabels, spaceFilter]);
 
     const mode = searchParams.get("mode");
     const agentMode = mode === "new" || mode === "recent" || mode === "choose";
@@ -102,10 +126,34 @@ export default function CanvasPage() {
                 {!hydrated ? (
                     <section className="flex min-h-[360px] items-center justify-center border-y border-stone-200 text-sm text-stone-500 dark:border-stone-800">正在加载画布...</section>
                 ) : projects.length ? (
-                    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                        {projects.map((project) => (
-                            <CanvasProjectCard key={project.id} project={project} />
-                        ))}
+                    <div className="space-y-4">
+                        {hasSharedProjects && (
+                            <div className="flex flex-wrap items-center gap-2 text-sm">
+                                {([
+                                    ["all", "全部画布"],
+                                    ["personal", "个人空间"],
+                                    ["shared", "协作工作区"],
+                                ] as const).map(([key, label]) => (
+                                    <button
+                                        key={key}
+                                        type="button"
+                                        onClick={() => setSpaceFilter(key)}
+                                        className={`rounded-md px-3 py-1 transition ${spaceFilter === key ? "bg-black/10 font-medium dark:bg-white/15" : "text-stone-500 hover:bg-black/5 dark:text-stone-400 dark:hover:bg-white/10"}`}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                            {visibleProjects.map((project) => (
+                                <CanvasProjectCard
+                                    key={project.id}
+                                    project={project}
+                                    sharedWorkspaceName={sharedProjectLabels.get(project.id)}
+                                />
+                            ))}
+                        </div>
                     </div>
                 ) : (
                     <section className="flex min-h-[360px] flex-col items-center justify-center border-y border-stone-200 text-center dark:border-stone-800">

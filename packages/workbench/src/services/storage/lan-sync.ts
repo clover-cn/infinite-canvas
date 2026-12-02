@@ -1,10 +1,29 @@
 import localforage from "localforage";
 import { createParser } from "eventsource-parser";
+import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
-import type { CloudPhase } from "@infinite-canvas/shared/cloud-sync";
+import {
+    cloudSharedSyncCollections,
+    type CloudAccountInfo,
+    type CloudAvailability,
+    type CloudPhase,
+    type CloudWorkspaceKind,
+    type CloudWorkspaceStatus,
+    type CloudWorkspaceSummary,
+} from "@infinite-canvas/shared/cloud-sync";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
-import { lanMediaReferences, lanSingletonKeys, lanSyncCollections, mergeLanValue, portableLanValue, retainLanLocalFields, sameLanRecord,
-    type LanSyncCollection, type LanSyncMedia, type LanSyncRow } from "@infinite-canvas/shared/lan-sync";
+import {
+    lanMediaReferences,
+    lanSingletonKeys,
+    lanSyncCollections,
+    mergeLanValue,
+    portableLanValue,
+    retainLanLocalFields,
+    sameLanRecord,
+    type LanSyncCollection,
+    type LanSyncMedia,
+    type LanSyncRow,
+} from "@infinite-canvas/shared/lan-sync";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { callScriptDirectoryKey } from "@infinite-canvas/shared/models";
 import { appDatabase } from "@workbench/utils/indexed-db";
@@ -15,34 +34,80 @@ import { isNativeWorkbench } from "../workbench-device";
 import { nanoid } from "nanoid";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, setLanRunTransport, type WorkspaceRun } from "../lan-workspace";
 import { cloudServerAddress, setCloudUsageSyncEnabled } from "../cloud-runtime";
-import { CloudSyncError, createCloudClient, pairCloud, type CloudAvailability, type CloudConnection, type CloudStatus } from "../cloud-collaboration";
+import {
+    cancelCloudInviteDirect,
+    clearCloudWorkspaceDirect,
+    CloudSyncError,
+    createCloudInviteDirect,
+    createCloudWorkspaceClient,
+    createCloudWorkspaceDirect,
+    deleteCloudWorkspaceDirect,
+    getCloudWorkspaceDetailDirect,
+    leaveCloudWorkspaceDirect,
+    listCloudWorkspacesDirect,
+    loginCloudAccountDirect,
+    logoutCloudAccountDirect,
+    recoverCloudPasswordDirect,
+    redeemCloudInviteDirect,
+    registerCloudAccountDirect,
+    revokeCloudMemberDirect,
+    type CloudAccountSession,
+    type CloudAuthBridge,
+} from "../cloud-collaboration";
 
 type LanConnection = { kind?: "lan"; address: string; fingerprint: string; workspace: string; token: string; id: string };
-type Connection = LanConnection | CloudConnection;
+type CloudWorkspaceConnection = { kind: "cloud"; address: string; accountId: string; workspaceId: string };
+type Connection = LanConnection | CloudWorkspaceConnection;
+
+export type LocalCloudState = {
+    phase: CloudPhase;
+    address?: string;
+    serviceUrl: string;
+    error?: string;
+    account?: CloudAccountInfo | null;
+    workspaces: CloudWorkspaceSummary[];
+    activeWorkspaceId?: string;
+    activeWorkspace?: CloudWorkspaceStatus;
+    hasLegacyPairing: boolean;
+    sharedProjects: Record<string, string[]>;
+};
+
 export type LocalLanState = {
     sharing: boolean;
     hostAddress?: string;
     client: { phase: "idle" | "connecting" | "online" | "offline" | "unauthorized"; address?: string; error?: string; saved: boolean };
-    cloud?: { phase: CloudPhase; address?: string; serviceUrl: string; error?: string; saved: boolean; cloud?: CloudStatus };
+    cloud?: LocalCloudState;
 };
+
 type Status = {
     kind?: "lan" | "cloud";
     address?: string;
     phase: CloudPhase;
     error?: string;
-    cloud?: CloudStatus;
     hostSharing?: boolean;
     hostAddress?: string;
     savedLan?: boolean;
-    savedCloud?: boolean;
     cloudServiceUrl?: string;
+    cloudAccount?: CloudAccountInfo | null;
+    cloudWorkspaces?: CloudWorkspaceSummary[];
+    cloudActiveWorkspaceId?: string;
+    cloudWorkspace?: CloudWorkspaceStatus;
+    cloudHasLegacyPairing?: boolean;
+    cloudSharedProjects?: Record<string, string[]>;
 };
+
 type ManifestRow = Pick<LanSyncRow, "collection" | "key" | "revision">;
 type Entry = Pick<LanSyncRow, "collection" | "key" | "value">;
+
 const directory = localforage.createInstance({ name: appDatabase + "-lan", storeName: "sync", driver: localforage.INDEXEDDB });
 const basePath = "/api/lan/sync";
 const tabId = nanoid();
 const observers = new Set<() => void>();
+
+const cloudAccountStorageKey = "cloud-account-v2";
+const cloudActiveWorkspaceStorageKey = "cloud-active-workspace-v2";
+const cloudSharedProjectsStorageKey = "cloud-shared-projects-v2";
+
 let status: Status = { phase: "idle" };
 let localMode = false;
 let current: Connection | undefined;
@@ -51,8 +116,43 @@ let useStorage: StorageAdapter | undefined;
 let change: () => void = () => {};
 let reconnect: (() => void) | undefined;
 let syncConversation: ((connection: LanConnection, signal: AbortSignal, id: string) => Promise<void>) | undefined;
-let cloudSession: Promise<Awaited<ReturnType<typeof createCloudClient>>> | undefined;
-let cloudStatus: CloudStatus | undefined;
+let copyLocalProjectImpl: ((projectId: string, workspaceId: string) => Promise<string>) | undefined;
+
+// 纯 Web / 移动端的云端账号与工作区状态。
+let cloudAccountSession: CloudAccountSession | undefined;
+let cloudWorkspaces: CloudWorkspaceSummary[] = [];
+let cloudWorkspaceDetail: CloudWorkspaceStatus | undefined;
+let cloudWorkspaceClient: Promise<Awaited<ReturnType<typeof createCloudWorkspaceClient>>> | undefined;
+let cloudHasLegacyPairing = false;
+let cloudSharedProjects: Record<string, string[]> = {};
+
+const authBridge: CloudAuthBridge = {
+    getSession: () => cloudAccountSession,
+    updateSession: async (next) => {
+        cloudAccountSession = next;
+        await directory.setItem(cloudAccountStorageKey, next);
+    },
+};
+
+function scopeKey(accountId: string, workspaceId: string) {
+    return `${accountId}:${workspaceId}`;
+}
+
+function allSharedProjectIds() {
+    const ids = new Set<string>();
+    for (const list of Object.values(cloudSharedProjects)) {
+        for (const id of list) ids.add(id);
+    }
+    return ids;
+}
+
+function addSharedProject(accountId: string, workspaceId: string, projectId: string) {
+    const key = scopeKey(accountId, workspaceId);
+    const list = cloudSharedProjects[key] ?? [];
+    if (list.includes(projectId)) return false;
+    cloudSharedProjects = { ...cloudSharedProjects, [key]: [...list, projectId] };
+    return true;
+}
 
 export function getLanSyncStatus() { return status; }
 export function subscribeLanSyncStatus(listener: () => void) {
@@ -68,32 +168,25 @@ export function enableLocalLanSync() {
 /** 接收本地服务通过 WebSocket 或 HTTP 返回的最新局域网共享、局域网同步与云端同步状态。 */
 export function receiveLocalLanState(state: LocalLanState) {
     localMode = true;
-    const cloudActive = Boolean(state.cloud && (state.cloud.phase !== "idle" || Boolean(state.cloud.address)));
+    const cloudActive = Boolean(state.cloud && (state.cloud.phase !== "idle" || Boolean(state.cloud.activeWorkspaceId)));
     const lanActive = state.client.phase !== "idle" || Boolean(state.client.address);
     const next: Status = {
         kind: cloudActive ? "cloud" : lanActive ? "lan" : undefined,
         address: cloudActive ? state.cloud!.address : lanActive ? state.client.address : undefined,
         phase: cloudActive ? state.cloud!.phase : lanActive ? state.client.phase : "idle",
         error: cloudActive ? state.cloud!.error : lanActive ? state.client.error : undefined,
-        cloud: cloudActive ? state.cloud!.cloud : undefined,
         hostSharing: state.sharing,
         hostAddress: state.hostAddress,
         savedLan: state.client.saved,
-        savedCloud: Boolean(state.cloud?.saved),
         cloudServiceUrl: state.cloud?.serviceUrl ?? "",
+        cloudAccount: state.cloud?.account ?? null,
+        cloudWorkspaces: state.cloud?.workspaces ?? [],
+        cloudActiveWorkspaceId: state.cloud?.activeWorkspaceId,
+        cloudWorkspace: state.cloud?.activeWorkspace,
+        cloudHasLegacyPairing: Boolean(state.cloud?.hasLegacyPairing),
+        cloudSharedProjects: state.cloud?.sharedProjects ?? {},
     };
-    if (
-        status.kind === next.kind &&
-        status.address === next.address &&
-        status.phase === next.phase &&
-        status.error === next.error &&
-        status.hostSharing === next.hostSharing &&
-        status.hostAddress === next.hostAddress &&
-        status.savedLan === next.savedLan &&
-        status.savedCloud === next.savedCloud &&
-        status.cloudServiceUrl === next.cloudServiceUrl &&
-        JSON.stringify(status.cloud) === JSON.stringify(next.cloud)
-    ) return;
+    if (JSON.stringify(status) === JSON.stringify(next)) return;
     status = next;
     observers.forEach((listener) => listener());
 }
@@ -125,13 +218,19 @@ export function readLocalCloudAvailability(signal?: AbortSignal) {
     return requestLocalApi<CloudAvailability & { serviceUrl: string }>("/api/lan/cloud/availability", { cache: "no-store", signal });
 }
 
-export async function readLocalCloudRecoveryCode() {
-    const result = await requestLocalApi<{ code: string }>("/api/lan/cloud/recovery", { cache: "no-store" });
-    return result.code;
-}
-
 function publish(phase: Status["phase"], error?: string) {
-    status = { kind: current ? current.kind ?? "lan" : undefined, address: current?.address, phase, error, cloud: cloudStatus };
+    status = {
+        kind: current ? current.kind ?? "lan" : undefined,
+        address: current?.address,
+        phase,
+        error,
+        cloudAccount: cloudAccountSession?.account ?? null,
+        cloudWorkspaces,
+        cloudActiveWorkspaceId: current?.kind === "cloud" ? current.workspaceId : undefined,
+        cloudWorkspace: current?.kind === "cloud" ? cloudWorkspaceDetail : undefined,
+        cloudHasLegacyPairing,
+        cloudSharedProjects,
+    };
     observers.forEach((listener) => listener());
 }
 
@@ -187,7 +286,7 @@ export async function pairLanSync(address: string, code: string, fingerprint = "
         throw new Error(isNativeWorkbench() ? "无法验证主机，请检查共享地址、证书指纹和网络。" : "无法连接主机，请确认浏览器已信任该 HTTPS 地址并允许访问局域网。");
     }
     if (!response.ok) throw new Error("配对失败，请核对配对码。");
-    const paired = await response.json() as Pick<Connection, "token" | "id" | "workspace">;
+    const paired = await response.json() as Pick<LanConnection, "token" | "id" | "workspace">;
     if (isNativeWorkbench() && paired.workspace !== target.fingerprint) throw new Error("主机证书与配对信息不一致。");
     await useLanSyncConnection({ ...target, ...paired });
 }
@@ -199,6 +298,7 @@ export async function useLanSyncConnection(connection: LanConnection) {
     const target = { ...connection, address: lanAddress(connection.address) };
     await directory.setItem("lan-pairing", target);
     await directory.setItem("connection", target);
+    await directory.removeItem(cloudActiveWorkspaceStorageKey);
     connect(target);
 }
 
@@ -209,18 +309,20 @@ export async function disconnectLanSync() {
         return;
     }
     await directory.removeItem("connection");
+    await directory.removeItem(cloudActiveWorkspaceStorageKey);
     controller?.abort();
+    controller = undefined;
     setLanRunTransport();
     current = undefined;
-    cloudStatus = undefined;
-    cloudSession = undefined;
+    cloudWorkspaceDetail = undefined;
+    cloudWorkspaceClient = undefined;
     setCloudUsageSyncEnabled(false);
     publish("idle");
 }
 
 export async function resumeLanSync() {
-    const saved = await directory.getItem<Connection>("connection");
-    if (saved && saved.kind !== "cloud") {
+    const saved = await directory.getItem<LanConnection | { kind?: string }>("connection");
+    if (saved && saved.kind !== "cloud" && "fingerprint" in saved) {
         const target = { ...saved, address: lanAddress(saved.address) };
         await directory.setItem("lan-pairing", target);
         connect(target);
@@ -228,104 +330,372 @@ export async function resumeLanSync() {
 }
 
 export async function resumeCloudSync() {
-    const saved = await directory.getItem<Connection>("connection");
-    if (saved?.kind === "cloud" && saved.address === cloudServerAddress()) connect(saved);
+    const address = cloudServerAddress();
+    if (!address) return;
+    const [legacyPair, legacyConn, savedShared, savedAccount, savedActive] = await Promise.all([
+        directory.getItem<Record<string, unknown>>("cloud-pairing"),
+        directory.getItem<Record<string, unknown>>("connection"),
+        directory.getItem<Record<string, string[]>>(cloudSharedProjectsStorageKey),
+        directory.getItem<CloudAccountSession>(cloudAccountStorageKey),
+        directory.getItem<CloudWorkspaceConnection>(cloudActiveWorkspaceStorageKey),
+    ]);
+    cloudHasLegacyPairing = Boolean(legacyPair?.code || (legacyConn?.kind === "cloud" && legacyConn.code));
+    if (savedShared && typeof savedShared === "object") cloudSharedProjects = savedShared;
+    if (savedAccount && savedAccount.address === address) {
+        cloudAccountSession = savedAccount;
+        try {
+            cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+        } catch (error) {
+            if (error instanceof CloudSyncError && error.status === 401) {
+                publish("unauthorized", "登录会话已过期，请重新登录。");
+                return;
+            }
+        }
+        if (
+            savedActive &&
+            savedActive.kind === "cloud" &&
+            savedActive.address === address &&
+            savedActive.accountId === savedAccount.account.id &&
+            !current
+        ) {
+            await connectCloudWorkspace(savedActive.workspaceId).catch((error) => {
+                publish("offline", error instanceof Error ? error.message : "暂时无法连接云端工作区。");
+            });
+            return;
+        }
+    }
+    publish(status.phase, status.error);
 }
 
-export async function openCloudSync(create: boolean, code?: string) {
+async function applyBrowserAccountSession(session: CloudAccountSession) {
+    if (current?.kind === "cloud") await disconnectLanSync();
+    cloudAccountSession = session;
+    await directory.setItem(cloudAccountStorageKey, session);
+    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    cloudWorkspaceDetail = undefined;
+    cloudWorkspaceClient = undefined;
+    publish(current ? status.phase : "idle");
+}
+
+export async function registerCloudAccount(username: string, password: string) {
     if (localMode) {
-        const result = await requestLocalApi<{ code: string; state: LocalLanState }>("/api/lan/cloud/open", {
+        const result = await requestLocalApi<{ recoveryKey: string; state: LocalLanState }>("/api/lan/cloud/register", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ create, code }),
+            body: JSON.stringify({ username, password }),
         });
         receiveLocalLanState(result.state);
-        return result.code;
+        return { recoveryKey: result.recoveryKey };
     }
-    const connection = await pairCloud(create, code);
-    await directory.setItem("cloud-pairing", connection);
-    await directory.setItem("connection", connection);
-    connect(connection);
-    return connection.code;
+    const { session, recoveryKey } = await registerCloudAccountDirect(username, password);
+    await applyBrowserAccountSession(session);
+    return { recoveryKey };
 }
 
-export async function restoreCloudSync() {
+export async function loginCloudAccount(username: string, password: string) {
     if (localMode) {
-        await requestLocalCloud("/restore", { method: "POST" });
+        await requestLocalCloud("/login", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ username, password }),
+        });
         return;
     }
-    const connection = current;
-    if (connection?.kind !== "cloud" || !cloudSession || status.phase !== "expired") throw new Error("当前没有需要恢复的云端工作区。");
-    const { epoch } = await (await cloudSession).restore();
-    if (current !== connection) throw new Error("同步方式已切换。");
-    const restored = { ...connection, epoch };
-    await directory.setItem("cloud-pairing", restored);
-    await directory.setItem("connection", restored);
-    connect(restored);
+    const session = await loginCloudAccountDirect(username, password);
+    await applyBrowserAccountSession(session);
+    const personal = cloudWorkspaces.find((item) => item.kind === "personal");
+    if (personal && !cloudHasLegacyPairing && current?.kind !== "lan") {
+        await connectCloudWorkspace(personal.id);
+    }
 }
 
-export async function revokeCloudDevice(id: string) {
+export async function recoverCloudPassword(username: string, recoveryKey: string, newPassword: string) {
     if (localMode) {
-        await requestLocalCloud(`/devices/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+        const result = await requestLocalApi<{ recoveryKey: string; state: LocalLanState }>("/api/lan/cloud/recover", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ username, recoveryKey, newPassword }),
+        });
+        receiveLocalLanState(result.state);
+        return { recoveryKey: result.recoveryKey };
+    }
+    const { session, recoveryKey: nextRecoveryKey } = await recoverCloudPasswordDirect(username, recoveryKey, newPassword);
+    await applyBrowserAccountSession(session);
+    return { recoveryKey: nextRecoveryKey };
+}
+
+export async function logoutCloudAccount() {
+    if (localMode) {
+        await requestLocalCloud("/logout", { method: "POST" });
         return;
     }
-    const connection = current;
-    if (connection?.kind !== "cloud" || !cloudSession) return;
-    await (await cloudSession).revoke(id);
-    if (current !== connection) return;
-    if (id === connection.id) {
-        await directory.removeItem("cloud-pairing");
+    const active = cloudAccountSession;
+    if (current?.kind === "cloud") await disconnectLanSync();
+    if (active) await logoutCloudAccountDirect(active);
+    cloudAccountSession = undefined;
+    cloudWorkspaces = [];
+    cloudWorkspaceDetail = undefined;
+    cloudWorkspaceClient = undefined;
+    await directory.removeItem(cloudAccountStorageKey);
+    await directory.removeItem(cloudActiveWorkspaceStorageKey);
+    publish(current ? status.phase : "idle");
+}
+
+export async function refreshCloudWorkspaces() {
+    if (localMode) {
+        await requestLocalCloud("/refresh", { method: "POST" });
+        return;
+    }
+    if (!cloudAccountSession) return;
+    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    if (current?.kind === "cloud") {
+        try {
+            const detail = await getCloudWorkspaceDetailDirect(authBridge, current.workspaceId);
+            cloudWorkspaceDetail = detail;
+            cloudWorkspaceClient = createCloudWorkspaceClient(authBridge, detail);
+        } catch (error) {
+            if (error instanceof CloudSyncError && error.status === 403) {
+                await suspendCloudRevoked("您已被移出该协作工作区，本机已下载的副本仍保留。");
+                return;
+            }
+        }
+    }
+    publish(status.phase, status.error);
+}
+
+export async function dismissLegacyCloudPairing() {
+    if (localMode) {
+        await requestLocalCloud("/legacy/dismiss", { method: "POST" });
+        return;
+    }
+    cloudHasLegacyPairing = false;
+    await directory.removeItem("cloud-pairing");
+    const conn = await directory.getItem<Record<string, unknown>>("connection");
+    if (conn?.kind === "cloud" && conn.code) await directory.removeItem("connection");
+    publish(status.phase, status.error);
+}
+
+export async function createCloudWorkspace(kind: CloudWorkspaceKind, name?: string) {
+    if (localMode) {
+        await requestLocalCloud("/workspaces", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ kind, name }),
+        });
+        return;
+    }
+    if (!cloudAccountSession) throw new Error("请先登录云端协同账号。");
+    const detail = await createCloudWorkspaceDirect(authBridge, kind, name);
+    if (kind === "personal" && cloudHasLegacyPairing) await dismissLegacyCloudPairing();
+    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    await connectCloudWorkspace(detail.id, detail);
+}
+
+export async function connectCloudWorkspace(workspaceId: string, preloaded?: CloudWorkspaceStatus) {
+    if (localMode) {
+        await requestLocalCloud(`/workspaces/${encodeURIComponent(workspaceId)}/connect`, { method: "POST" });
+        return;
+    }
+    if (!cloudAccountSession) throw new Error("请先登录云端协同账号。");
+    const detail = preloaded ?? await getCloudWorkspaceDetailDirect(authBridge, workspaceId);
+    if (detail.kind === "personal" && cloudHasLegacyPairing) await dismissLegacyCloudPairing();
+    const connection: CloudWorkspaceConnection = {
+        kind: "cloud",
+        address: cloudAccountSession.address,
+        accountId: cloudAccountSession.account.id,
+        workspaceId: detail.id,
+    };
+    cloudWorkspaceDetail = detail;
+    await directory.removeItem("connection");
+    await directory.setItem(cloudActiveWorkspaceStorageKey, connection);
+    connect(connection, detail);
+}
+
+export async function clearCloudWorkspace(workspaceId: string) {
+    if (localMode) {
+        await requestLocalCloud(`/workspaces/${encodeURIComponent(workspaceId)}/clear`, { method: "POST" });
+        return;
+    }
+    if (!cloudAccountSession) throw new Error("请先登录云端协同账号。");
+    const detail = await clearCloudWorkspaceDirect(authBridge, workspaceId);
+    const prefix = `cloud-v2:${cloudAccountSession.account.id}:${workspaceId}:`;
+    const keys = await directory.keys();
+    for (const key of keys) {
+        if (key.startsWith(prefix)) await directory.removeItem(key);
+    }
+    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    if (current?.kind === "cloud" && current.workspaceId === workspaceId) {
+        cloudWorkspaceDetail = detail;
+        change();
+    }
+    publish(status.phase, status.error);
+}
+
+export async function deleteCloudWorkspace(workspaceId: string) {
+    if (localMode) {
+        await requestLocalCloud(`/workspaces/${encodeURIComponent(workspaceId)}`, { method: "DELETE" });
+        return;
+    }
+    if (!cloudAccountSession) throw new Error("请先登录云端协同账号。");
+    await deleteCloudWorkspaceDirect(authBridge, workspaceId);
+    const prefix = `cloud-v2:${cloudAccountSession.account.id}:${workspaceId}:`;
+    const keys = await directory.keys();
+    for (const key of keys) {
+        if (key.startsWith(prefix)) await directory.removeItem(key);
+    }
+    if (current?.kind === "cloud" && current.workspaceId === workspaceId) {
         await disconnectLanSync();
     }
-    else if (cloudStatus) {
-        cloudStatus = { ...cloudStatus, devices: cloudStatus.devices.filter((device) => device.id !== id) };
+    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    publish(status.phase, status.error);
+}
+
+export async function createCloudInvite(workspaceId: string) {
+    if (localMode) {
+        const result = await requestLocalApi<{ id: string; code: string; expiresAt: string; state: LocalLanState }>(
+            `/api/lan/cloud/workspaces/${encodeURIComponent(workspaceId)}/invites`,
+            { method: "POST" },
+        );
+        receiveLocalLanState(result.state);
+        return { id: result.id, code: result.code, expiresAt: result.expiresAt };
+    }
+    const created = await createCloudInviteDirect(authBridge, workspaceId);
+    if (current?.kind === "cloud" && current.workspaceId === workspaceId) {
+        cloudWorkspaceDetail = await getCloudWorkspaceDetailDirect(authBridge, workspaceId);
+        publish(status.phase, status.error);
+    }
+    return created;
+}
+
+export async function cancelCloudInvite(workspaceId: string, inviteId: string) {
+    if (localMode) {
+        await requestLocalCloud(`/workspaces/${encodeURIComponent(workspaceId)}/invites/${encodeURIComponent(inviteId)}`, { method: "DELETE" });
+        return;
+    }
+    await cancelCloudInviteDirect(authBridge, workspaceId, inviteId);
+    if (current?.kind === "cloud" && current.workspaceId === workspaceId) {
+        cloudWorkspaceDetail = await getCloudWorkspaceDetailDirect(authBridge, workspaceId);
         publish(status.phase, status.error);
     }
 }
 
-export function currentCloudRecoveryCode() {
-    return current?.kind === "cloud" ? current.code : "";
+export async function redeemCloudInvite(code: string) {
+    if (localMode) {
+        await requestLocalCloud("/invites/redeem", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ code }),
+        });
+        return;
+    }
+    const detail = await redeemCloudInviteDirect(authBridge, code);
+    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    await connectCloudWorkspace(detail.id, detail);
+}
+
+export async function revokeCloudMember(workspaceId: string, targetAccountId: string) {
+    if (localMode) {
+        await requestLocalCloud(`/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(targetAccountId)}/revoke`, { method: "POST" });
+        return;
+    }
+    const updated = await revokeCloudMemberDirect(authBridge, workspaceId, targetAccountId);
+    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    if (current?.kind === "cloud" && current.workspaceId === workspaceId) {
+        cloudWorkspaceDetail = updated;
+        cloudWorkspaceClient = createCloudWorkspaceClient(authBridge, updated);
+        change();
+    }
+    publish(status.phase, status.error);
+}
+
+export async function leaveCloudWorkspace(workspaceId: string) {
+    if (localMode) {
+        await requestLocalCloud(`/workspaces/${encodeURIComponent(workspaceId)}/leave`, { method: "POST" });
+        return;
+    }
+    await leaveCloudWorkspaceDirect(authBridge, workspaceId);
+    if (current?.kind === "cloud" && current.workspaceId === workspaceId) {
+        await disconnectLanSync();
+    }
+    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    publish(status.phase, status.error);
+}
+
+export async function copyProjectToCloudWorkspace(projectId: string, workspaceId: string) {
+    if (localMode) {
+        const result = await requestLocalApi<{ projectId: string; state: LocalLanState }>(
+            `/api/lan/cloud/workspaces/${encodeURIComponent(workspaceId)}/copy-project`,
+            {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ projectId }),
+            },
+        );
+        receiveLocalLanState(result.state);
+        return result.projectId;
+    }
+    if (!copyLocalProjectImpl) throw new Error("本地存储尚未就绪。");
+    return copyLocalProjectImpl(projectId, workspaceId);
 }
 
 export async function canSwitchSync(kind: "lan" | "cloud") {
     if (localMode) {
         const state = await refreshLocalLanState();
-        return kind === "lan" ? state.client.saved : Boolean(state.cloud?.saved);
+        return kind === "lan" ? state.client.saved : Boolean(state.cloud?.account);
     }
-    const saved = await directory.getItem<Connection>(`${kind}-pairing`);
-    return !!saved && (saved.kind !== "cloud" || saved.address === cloudServerAddress());
+    if (kind === "cloud") return Boolean(cloudAccountSession);
+    const saved = await directory.getItem<LanConnection>("lan-pairing");
+    return Boolean(saved);
 }
 
 export async function switchSync(kind: "lan" | "cloud") {
     if (localMode) {
-        if (kind === "cloud") await requestLocalCloud("/reconnect", { method: "POST" });
-        else await requestLocalLan("/reconnect", { method: "POST" });
+        if (kind === "lan") await requestLocalLan("/reconnect", { method: "POST" });
         return;
     }
-    const saved = await directory.getItem<Connection>(`${kind}-pairing`);
-    if (!saved || saved.kind === "cloud" && saved.address !== cloudServerAddress()) throw new Error("此设备没有已保存的配对。");
-    await directory.setItem("connection", saved);
-    connect(saved);
+    if (kind === "lan") {
+        const saved = await directory.getItem<LanConnection>("lan-pairing");
+        if (!saved) throw new Error("此设备没有已保存的配对。");
+        await directory.setItem("connection", saved);
+        await directory.removeItem(cloudActiveWorkspaceStorageKey);
+        connect(saved);
+    }
 }
 
-function suspendCloud(phase: "unauthorized" | "expired" | "stale", error: string) {
+async function suspendCloudRevoked(message: string) {
     controller?.abort();
+    controller = undefined;
+    current = undefined;
+    cloudWorkspaceDetail = undefined;
+    cloudWorkspaceClient = undefined;
     setCloudUsageSyncEnabled(false);
-    if (phase !== "expired") void directory.removeItem("cloud-pairing").catch(() => {});
-    publish(phase, error);
+    await directory.removeItem(cloudActiveWorkspaceStorageKey).catch(() => {});
+    if (cloudAccountSession) {
+        cloudWorkspaces = await listCloudWorkspacesDirect(authBridge).catch(() => cloudWorkspaces);
+    }
+    publish("revoked", message);
 }
 
-function connect(connection: Connection) {
+function suspendCloudUnauthorized(message: string) {
+    controller?.abort();
+    controller = undefined;
+    setCloudUsageSyncEnabled(false);
+    publish("unauthorized", message);
+}
+
+function connect(connection: Connection, preloadedWorkspace?: CloudWorkspaceStatus) {
     controller?.abort();
     setLanRunTransport();
     current = connection;
-    cloudStatus = undefined;
-    cloudSession = connection.kind === "cloud" ? createCloudClient(connection) : undefined;
+    cloudWorkspaceDetail = connection.kind === "cloud" ? preloadedWorkspace : undefined;
+    cloudWorkspaceClient = connection.kind === "cloud" && preloadedWorkspace
+        ? createCloudWorkspaceClient(authBridge, preloadedWorkspace)
+        : undefined;
     setCloudUsageSyncEnabled(connection.kind === "cloud");
     controller = new AbortController();
     const { signal } = controller;
     publish("connecting");
-    if (connection.kind === "cloud") void watchCloud(connection, cloudSession!, signal);
+    if (connection.kind === "cloud") void watchCloud(connection, signal);
     else void watch(connection, signal);
 }
 
@@ -404,64 +774,56 @@ async function watch(connection: LanConnection, signal: AbortSignal) {
 const cloudFallbackPollMs = 30_000;
 
 type CloudEvent =
-    | { type: "ready"; status: CloudStatus }
-    | { type: "record" | "asset"; slot: string; sourceDevice?: string; expiresAt?: string }
+    | { type: "ready"; workspace: CloudWorkspaceStatus }
+    | { type: "record" | "asset"; slot: string; sourceSession?: string }
     | { type: "status" }
+    | { type: "key_rotated"; epoch: number }
     | { type: "revoked" }
-    | { type: "stale"; epoch: number }
+    | { type: "session_revoked" }
+    | { type: "cleared" }
+    | { type: "deleted" }
     | { type: "disabled" };
 
-/** 云端协同优先通过 SSE 接收变更事件，断线或环境不支持流式响应时自动降级为 30 秒轮询兜底。 */
-async function watchCloud(connection: CloudConnection, client: NonNullable<typeof cloudSession>, signal: AbortSignal) {
-    let known = "";
+async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSignal) {
     let sseUnsupported = false;
     let consecutiveFailures = 0;
     let streamController: AbortController | undefined;
-    const retry = () => {
-        known = "";
-        streamController?.abort();
-    };
+    const retry = () => { streamController?.abort(); };
     reconnect = retry;
 
-    function applyCloudStatus(remote: CloudStatus, triggerSync: boolean) {
-        const previous = JSON.stringify(cloudStatus);
-        cloudStatus = remote;
-        if (remote.epoch !== connection.epoch) {
-            suspendCloud("stale", "云端工作区已恢复到新代际。旧设备队列已暂停，请确认本机数据后重新配对。");
-            return false;
-        }
-        if (remote.expired) {
-            suspendCloud("expired", "云副本已经过期。可从仍保有数据的设备手动恢复。");
-            return false;
-        }
-        if (previous !== JSON.stringify(remote)) publish(status.phase, status.error);
-        if (triggerSync || known !== remote.expiresAt) {
-            known = remote.expiresAt;
-            change();
-        }
+    async function applyDetail(detail: CloudWorkspaceStatus, triggerSync: boolean) {
+        if (signal.aborted) return false;
+        const previous = JSON.stringify(cloudWorkspaceDetail);
+        cloudWorkspaceDetail = detail;
+        cloudWorkspaceClient = createCloudWorkspaceClient(authBridge, detail);
+        await cloudWorkspaceClient;
+        if (signal.aborted) return false;
+        if (previous !== JSON.stringify(detail)) publish(status.phase, status.error);
+        if (triggerSync) change();
         return true;
     }
 
-    async function pollCloudOnce(api: Awaited<typeof client>, pollSignal: AbortSignal) {
-        const remote = await api.status(pollSignal);
-        if (pollSignal.aborted) return false;
-        return applyCloudStatus(remote, false);
-    }
-
     try {
-        const api = await client;
+        if (!cloudWorkspaceClient) {
+            const detail = await getCloudWorkspaceDetailDirect(authBridge, connection.workspaceId, signal);
+            await applyDetail(detail, false);
+        }
         while (!signal.aborted) {
+            const api = await cloudWorkspaceClient!;
             if (sseUnsupported) {
                 try {
-                    const keepRunning = await pollCloudOnce(api, signal);
-                    if (!keepRunning || signal.aborted) return;
+                    const detail = await api.detail(signal);
+                    if (!await applyDetail(detail, true) || signal.aborted) return;
                 } catch (error) {
                     if (signal.aborted) return;
                     if (error instanceof CloudSyncError && error.status === 401) {
-                        suspendCloud("unauthorized", error.message);
+                        suspendCloudUnauthorized(error.message);
                         return;
                     }
-                    known = "";
+                    if (error instanceof CloudSyncError && error.status === 403) {
+                        await suspendCloudRevoked(error.message);
+                        return;
+                    }
                     publish("offline", error instanceof Error ? error.message : undefined);
                 }
                 await waitForReconnect(signal, cloudFallbackPollMs);
@@ -479,21 +841,21 @@ async function watchCloud(connection: CloudConnection, client: NonNullable<typeo
                     sseUnsupported = true;
                     continue;
                 }
+                if (response.status === 401) {
+                    suspendCloudUnauthorized("登录会话已过期，请重新登录。");
+                    return;
+                }
+                if (response.status === 403) {
+                    const detail = await response.json().catch(() => null) as { error?: string } | null;
+                    await suspendCloudRevoked(detail?.error || "您已失去该工作区的访问权限，本机已下载的副本仍保留。");
+                    return;
+                }
                 if (!response.ok) {
                     const detail = await response.json().catch(() => null) as { error?: string } | null;
                     const message = detail?.error || (response.status === 503 ? "云端协同已暂停，修改已保存到本机。" : `云端协同连接失败（${response.status}）。`);
-                    if (response.status === 401) {
-                        suspendCloud("unauthorized", message);
-                        return;
-                    }
-                    if (response.status === 503) {
-                        publish("offline", message);
-                        nextDelay = cloudFallbackPollMs;
-                    } else {
-                        consecutiveFailures++;
-                        publish("offline", message);
-                        nextDelay = consecutiveFailures > 1 ? cloudFallbackPollMs : 3000;
-                    }
+                    consecutiveFailures++;
+                    publish("offline", message);
+                    nextDelay = response.status === 503 || consecutiveFailures > 1 ? cloudFallbackPollMs : 3000;
                 } else if (!response.body) {
                     sseUnsupported = true;
                     continue;
@@ -508,38 +870,32 @@ async function watchCloud(connection: CloudConnection, client: NonNullable<typeo
                             try { event = JSON.parse(data) as CloudEvent; }
                             catch { return; }
                             if (event.type === "ready") {
-                                if (!applyCloudStatus(event.status, true)) {
+                                void applyDetail(event.workspace, true).catch(() => {
                                     stopped = true;
+                                    suspendCloudUnauthorized("无法解锁工作区密钥，请重新登录。");
                                     stream.abort();
-                                }
+                                });
                                 return;
                             }
                             if (event.type === "record" || event.type === "asset") {
-                                if (event.expiresAt && cloudStatus) {
-                                    cloudStatus = { ...cloudStatus, expiresAt: event.expiresAt };
-                                    known = event.expiresAt;
-                                }
-                                if (event.sourceDevice !== connection.id) change();
+                                change();
                                 return;
                             }
-                            if (event.type === "status") {
-                                void api.status(requestSignal).then((remote) => {
-                                    if (!requestSignal.aborted && !applyCloudStatus(remote, false)) {
-                                        stopped = true;
-                                        stream.abort();
-                                    }
+                            if (event.type === "status" || event.type === "key_rotated" || event.type === "cleared") {
+                                void getCloudWorkspaceDetailDirect(authBridge, connection.workspaceId, requestSignal).then((detail) => {
+                                    if (!requestSignal.aborted) void applyDetail(detail, true);
                                 }).catch(() => {});
                                 return;
                             }
-                            if (event.type === "revoked") {
+                            if (event.type === "revoked" || event.type === "deleted") {
                                 stopped = true;
-                                suspendCloud("unauthorized", "此设备的配对已失效。");
+                                void suspendCloudRevoked(event.type === "deleted" ? "该协作工作区已被所有者解散，本机已下载副本仍保留。" : "您已被移出该协作工作区，本机已下载副本仍保留。");
                                 stream.abort();
                                 return;
                             }
-                            if (event.type === "stale") {
+                            if (event.type === "session_revoked") {
                                 stopped = true;
-                                suspendCloud("stale", "云端工作区已恢复到新代际。旧设备队列已暂停，请确认本机数据后重新配对。");
+                                suspendCloudUnauthorized("当前账号会话已失效，请重新登录。");
                                 stream.abort();
                                 return;
                             }
@@ -572,32 +928,26 @@ async function watchCloud(connection: CloudConnection, client: NonNullable<typeo
             } catch (error) {
                 stream.abort();
                 if (signal.aborted) return;
-                consecutiveFailures++;
-                // 长连接连续异常时执行一次状态兜底轮询，再延长重连间隔。
-                if (consecutiveFailures > 1) {
-                    try {
-                        const keepRunning = await pollCloudOnce(api, signal);
-                        if (!keepRunning || signal.aborted) return;
-                    } catch (pollError) {
-                        if (signal.aborted) return;
-                        if (pollError instanceof CloudSyncError && pollError.status === 401) {
-                            suspendCloud("unauthorized", pollError.message);
-                            return;
-                        }
-                        publish("offline", pollError instanceof Error ? pollError.message : undefined);
-                    }
-                    nextDelay = cloudFallbackPollMs;
-                } else {
-                    publish("offline", error instanceof Error ? error.message : undefined);
-                    nextDelay = 3000;
+                if (error instanceof CloudSyncError && error.status === 401) {
+                    suspendCloudUnauthorized(error.message);
+                    return;
                 }
+                consecutiveFailures++;
+                publish("offline", error instanceof Error ? error.message : undefined);
+                nextDelay = consecutiveFailures > 1 ? cloudFallbackPollMs : 3000;
             } finally {
                 if (streamController === stream) streamController = undefined;
             }
             await waitForReconnect(signal, nextDelay);
         }
-    } catch {
-        if (!signal.aborted) suspendCloud("unauthorized", "无法读取此工作区的本地密钥，请重新配对。");
+    } catch (error) {
+        if (!signal.aborted) {
+            if (error instanceof CloudSyncError && error.status === 403) {
+                await suspendCloudRevoked(error.message);
+            } else {
+                suspendCloudUnauthorized(error instanceof Error ? error.message : "无法解锁工作区密钥，请重新登录。");
+            }
+        }
     } finally {
         if (reconnect === retry) reconnect = undefined;
     }
@@ -695,21 +1045,60 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         notify(entry.collection, entry.key);
     }
 
-    async function localEntries() {
+    async function localEntries(options?: { sharedWorkspace?: { accountId: string; workspaceId: string }; excludeSharedProjects?: boolean }) {
         const entries = new Map<string, Entry>();
         function add(collection: LanSyncCollection, key: string, value: unknown) {
             const entry = { collection, key, value: portableLanValue(collection, key, value) };
             entries.set(entryId(entry), entry);
         }
+        if (options?.sharedWorkspace) {
+            const allowed = new Set(cloudSharedProjects[scopeKey(options.sharedWorkspace.accountId, options.sharedWorkspace.workspaceId)] ?? []);
+            await base.projects.iterate<unknown, void>((value, key) => {
+                if (allowed.has(key)) add("projects", key, value);
+            });
+            return entries;
+        }
+        const excluded = options?.excludeSharedProjects ? allSharedProjectIds() : undefined;
         for (const collection of lanSyncCollections) {
             if (collection === "library" || collection === "scripts" || collection === "channels") {
                 const key = lanSingletonKeys[collection]!;
                 const value = await read(collection, key);
                 if (value !== null) add(collection, key, value);
-            } else await base[collection].iterate<unknown, void>((value, key) => { add(collection, key, value); });
+            } else {
+                await base[collection].iterate<unknown, void>((value, key) => {
+                    if (collection === "projects" && excluded?.has(key)) return;
+                    add(collection, key, value);
+                });
+            }
         }
         return entries;
     }
+
+    copyLocalProjectImpl = async (projectId: string, workspaceId: string) => {
+        if (!cloudAccountSession) throw new Error("请先登录云端协同账号。");
+        const target = cloudWorkspaces.find((item) => item.id === workspaceId);
+        if (!target || target.kind !== "shared") throw new Error("请选择有效的协作工作区。");
+        const newId = crypto.randomUUID();
+        await queue(async () => {
+            const source = await base.projects.getItem<CanvasDocument>(projectId);
+            if (!source) throw new Error("找不到要复制的源画布。");
+            const now = new Date().toISOString();
+            const clone = portableLanValue("projects", newId, {
+                ...structuredClone(source),
+                id: newId,
+                createdAt: now,
+                updatedAt: now,
+            });
+            await base.projects.setItem(newId, clone);
+        });
+        if (addSharedProject(cloudAccountSession.account.id, workspaceId, newId)) {
+            await directory.setItem(cloudSharedProjectsStorageKey, cloudSharedProjects);
+        }
+        notify("projects", newId);
+        publish(status.phase, status.error);
+        if (current?.kind === "cloud" && current.workspaceId === workspaceId) change();
+        return newId;
+    };
 
     async function reconcile(connection: LanConnection, signal: AbortSignal, only?: Pick<Entry, "collection" | "key">) {
         const prefix = "base:" + connection.workspace + ":";
@@ -765,19 +1154,29 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         }
     }
 
-    async function reconcileCloud(connection: CloudConnection, client: NonNullable<typeof cloudSession>, signal: AbortSignal) {
+    async function reconcileCloud(connection: CloudWorkspaceConnection, client: NonNullable<typeof cloudWorkspaceClient>, signal: AbortSignal) {
         const api = await client;
+        const workspace = cloudWorkspaceDetail;
         signal.throwIfAborted();
+        if (!workspace || workspace.id !== connection.workspaceId) return;
         if (status.phase === "connecting") publish("syncing");
-        const prefix = `cloud:${connection.workspace}:${connection.epoch}:`;
-        const [local, manifest, keys] = await Promise.all([queue(localEntries), api.manifest(signal), directory.keys()]);
+        const isShared = workspace.kind === "shared";
+        const allowedCollections: readonly LanSyncCollection[] = isShared ? cloudSharedSyncCollections : lanSyncCollections;
+        const prefix = `cloud-v2:${connection.accountId}:${connection.workspaceId}:`;
+        const [local, manifest, keys] = await Promise.all([
+            queue(() => localEntries(isShared
+                ? { sharedWorkspace: { accountId: connection.accountId, workspaceId: connection.workspaceId } }
+                : { excludeSharedProjects: true })),
+            api.manifest(signal),
+            directory.keys(),
+        ]);
         const indexed = new Map(manifest.map((row) => [row.slot, row.revision]));
         const baselines = new Map<string, LanSyncRow>();
         const entries = new Map<string, Entry>();
         for (const key of keys) {
             if (!key.startsWith(prefix)) continue;
             const baseline = await directory.getItem<LanSyncRow>(key);
-            if (baseline) baselines.set(key.slice(prefix.length), baseline);
+            if (baseline && allowedCollections.includes(baseline.collection)) baselines.set(key.slice(prefix.length), baseline);
         }
         for (const entry of local.values()) entries.set(await api.recordSlot(entry.collection, entry.key), entry);
         for (const [slot, baseline] of baselines) if (!entries.has(slot)) entries.set(slot, { collection: baseline.collection, key: baseline.key, value: null });
@@ -787,41 +1186,52 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             entries.set(slot, { ...remote, value: null });
         }
         const transferred = new Set<string>();
-        for (const collection of lanSyncCollections) {
-            for (const [slot, entry] of entries) {
-                if (entry.collection !== collection) continue;
-                signal.throwIfAborted();
-                const baseline = baselines.get(slot);
-                const revision = indexed.get(slot);
-                if (revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) continue;
-                const remote = revision ? revision === baseline?.revision ? baseline : await api.getRecord(slot, signal) : undefined;
-                const merged = mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
-                let received = remote;
-                if (!sameLanRecord(collection, merged, remote?.value ?? null)) {
-                    await files(merged, "push");
-                    received = await api.putRecord(slot, { ...entry, value: merged }, remote?.revision ?? null, signal);
-                }
-                if (!received) continue;
-                await files(received.value, "pull");
-                const result = received;
-                await queue(async () => {
+        let sharedListDirty = false;
+        try {
+            for (const collection of allowedCollections) {
+                for (const [slot, entry] of entries) {
+                    if (entry.collection !== collection) continue;
                     signal.throwIfAborted();
-                    const raw = await read(collection, entry.key);
-                    const modified = portableLanValue(collection, entry.key, raw);
-                    const value = mergeLanValue(collection, entry.value, modified, result.value);
-                    if (!sameLanRecord(collection, modified, value)) await write(result, retainLanLocalFields(collection, value, raw));
-                    await directory.setItem(prefix + slot, result);
-                    if (!sameLanRecord(collection, value, result.value)) pending = true;
-                });
+                    const baseline = baselines.get(slot);
+                    const revision = indexed.get(slot);
+                    if (revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) continue;
+                    const remote = revision ? revision === baseline?.revision ? baseline : await api.getRecord(slot, signal) : undefined;
+                    const merged = mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
+                    let received = remote;
+                    if (!sameLanRecord(collection, merged, remote?.value ?? null)) {
+                        await files(merged, "push");
+                        received = await api.putRecord(slot, { ...entry, value: merged }, remote?.revision ?? null, signal);
+                    }
+                    if (!received) continue;
+                    await files(received.value, "pull");
+                    const result = received;
+                    if (isShared && collection === "projects" && result.value !== null) {
+                        if (addSharedProject(connection.accountId, connection.workspaceId, entry.key)) sharedListDirty = true;
+                    }
+                    await queue(async () => {
+                        signal.throwIfAborted();
+                        const raw = await read(collection, entry.key);
+                        const modified = portableLanValue(collection, entry.key, raw);
+                        const value = mergeLanValue(collection, entry.value, modified, result.value);
+                        if (!sameLanRecord(collection, modified, value)) await write(result, retainLanLocalFields(collection, value, raw));
+                        await directory.setItem(prefix + slot, result);
+                        if (!sameLanRecord(collection, value, result.value)) pending = true;
+                    });
 
-                async function files(value: unknown, direction: "push" | "pull") {
-                    for (const target of lanMediaReferences(collection, value)) {
-                        const key = JSON.stringify([direction, target.collection, target.key]);
-                        if (transferred.has(key)) continue;
-                        await api.asset(base[target.collection], target, direction, signal);
-                        transferred.add(key);
+                    async function files(value: unknown, direction: "push" | "pull") {
+                        for (const target of lanMediaReferences(collection, value)) {
+                            const key = JSON.stringify([direction, target.collection, target.key]);
+                            if (transferred.has(key)) continue;
+                            await api.asset(base[target.collection], target, direction, signal);
+                            transferred.add(key);
+                        }
                     }
                 }
+            }
+        } finally {
+            if (sharedListDirty) {
+                await directory.setItem(cloudSharedProjectsStorageKey, cloudSharedProjects).catch(() => {});
+                publish(status.phase, status.error);
             }
         }
     }
@@ -829,7 +1239,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
     function synchronize(connection: Connection, signal: AbortSignal, only?: Pick<Entry, "collection" | "key">) {
         const run = syncQueue.then(() => {
             signal.throwIfAborted();
-            const session = cloudSession;
+            const session = cloudWorkspaceClient;
             const apply = () => connection.kind === "cloud" ? reconcileCloud(connection, session!, signal) : reconcile(connection, signal, only);
             return navigator.locks ? navigator.locks.request("infinite-canvas-lan-sync", { signal }, apply) : apply();
         });
@@ -842,7 +1252,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
     change = () => {
         pending = true;
         if (syncing || !current || !controller || controller.signal.aborted) return;
-        if (current.kind === "cloud" && (status.phase === "expired" || status.phase === "stale" || status.phase === "unauthorized")) return;
+        if (current.kind === "cloud" && (status.phase === "unauthorized" || status.phase === "revoked")) return;
         const connection = current, { signal } = controller;
         syncing = true;
         const run = async () => {
@@ -852,17 +1262,19 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 if (!signal.aborted) publish("online");
             }
         };
-        void run().catch((error) => {
+        void run().catch(async (error) => {
             if (!signal.aborted) {
                 pending = false;
                 const reason = error instanceof Error ? error.message : "";
                 if (connection.kind === "cloud") {
-                    if (error instanceof CloudSyncError && error.status === 410) {
-                        suspendCloud("expired", reason);
-                    } else if (error instanceof CloudSyncError && error.status === 401) {
-                        suspendCloud("unauthorized", reason);
+                    if (error instanceof CloudSyncError && error.status === 401) {
+                        suspendCloudUnauthorized(reason);
+                    } else if (error instanceof CloudSyncError && error.status === 403) {
+                        await suspendCloudRevoked(reason);
+                    } else if (error instanceof CloudSyncError && error.status === 409) {
+                        await refreshCloudWorkspaces().catch(() => {});
+                        pending = true;
                     } else if (error instanceof CloudSyncError && (error.status === 507 || error.status === 413 || error.status === 503)) {
-                        // 超额或服务暂停时保留本机保存并提示用户，不反复切断重连。
                         publish("offline", reason);
                     } else {
                         publish("offline", reason || "有记录暂未同步，修改已保存在此设备。");
@@ -879,18 +1291,30 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         });
     };
 
-    function localWrite<T>(fn: () => Promise<T>) {
-        return queue(fn).then((value) => { if (current) change(); return value; });
+    function localWrite<T>(fn: () => Promise<T>, scope?: { collection: LanSyncCollection; key?: string }) {
+        return queue(fn).then((value) => {
+            if (!current) return value;
+            if (current.kind === "cloud" && cloudWorkspaceDetail?.kind === "shared") {
+                if (scope && scope.collection !== "projects") return value;
+                if (scope?.key) {
+                    const allowed = cloudSharedProjects[scopeKey(current.accountId, current.workspaceId)] ?? [];
+                    if (!allowed.includes(scope.key)) return value;
+                }
+            }
+            change();
+            return value;
+        });
     }
 
     function wrapped(storage: StorageCollection, ...collections: LanSyncCollection[]): StorageCollection {
         const callbacks = new Set<(key: string | null) => void>();
         for (const collection of collections) incoming.set(collection, callbacks);
+        const primary = collections[0];
         return {
             getItem: storage.getItem.bind(storage), iterate: storage.iterate.bind(storage),
-            setItem: (key, value) => localWrite(() => storage.setItem(key, value)),
-            removeItem: (key) => localWrite(() => storage.removeItem(key)),
-            clear: () => localWrite(() => storage.clear()),
+            setItem: (key, value) => localWrite(() => storage.setItem(key, value), { collection: primary, key }),
+            removeItem: (key) => localWrite(() => storage.removeItem(key), { collection: primary, key }),
+            clear: () => localWrite(() => storage.clear(), { collection: primary }),
             subscribe(listener) { callbacks.add(listener); return () => { callbacks.delete(listener); }; },
         };
     }
@@ -920,18 +1344,18 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                     const json = JSON.stringify(retainLanLocalFields("scripts", merged, JSON.parse(value)));
                     scriptSnapshot = await base.state.setItem(key, json);
                     return json as T;
-                });
+                }, { collection: "scripts", key: "state" });
             },
         },
         chats: { ...base.chats, ...wrapped(base.chats, "chats"),
-            compareSync: (expected, next) => localWrite(() => base.chats.compareSync(expected, next)),
-            deleteThread: (id, projectId, updatedAt) => localWrite(() => base.chats.deleteThread(id, projectId, updatedAt)),
+            compareSync: (expected, next) => localWrite(() => base.chats.compareSync(expected, next), { collection: "chats" }),
+            deleteThread: (id, projectId, updatedAt) => localWrite(() => base.chats.deleteThread(id, projectId, updatedAt), { collection: "chats", key: id }),
         },
         agentRecords: wrapped(base.agentRecords, "agentRecords"),
         imageRecords: wrapped(base.imageRecords, "imageRecords"),
         videoRecords: wrapped(base.videoRecords, "videoRecords"),
         audioRecords: wrapped(base.audioRecords, "audioRecords"),
-        editAssetLibrary: (edits) => localWrite(() => base.editAssetLibrary(edits)),
+        editAssetLibrary: (edits) => localWrite(() => base.editAssetLibrary(edits), { collection: "library", key: "state" }),
         installArchive: (install, preferences) => localWrite(() => base.installArchive(install, preferences)),
     };
     const channels: ChannelAdapter = {
@@ -943,7 +1367,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 const current = await baseChannels.load();
                 const merged = mergeLanValue("channels", expected, value, current) as ModelChannel[];
                 return channelSnapshot = await baseChannels.save(merged);
-            });
+            }, { collection: "channels", key: "channels" });
         },
         subscribe(listener) { channelListeners.add(listener); return () => { channelListeners.delete(listener); }; },
     };

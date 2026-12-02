@@ -14,7 +14,7 @@ const phaseText = {
     idle: "未连接", connecting: "正在同步", syncing: "正在同步", online: "同步已连接",
     offline: "暂时离线。修改会保存在此设备，重连后继续同步。",
     unauthorized: "配对已失效，请在主机生成新配对码。",
-    expired: "云副本已过期。", stale: "云端配对已失效。",
+    revoked: "云端工作区访问权限已撤销。",
 };
 
 function parseLanHttpsOrigin(value: string) {
