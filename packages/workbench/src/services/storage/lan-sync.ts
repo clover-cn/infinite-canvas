@@ -377,17 +377,17 @@ async function applyBrowserAccountSession(session: CloudAccountSession) {
     publish(current ? status.phase : "idle");
 }
 
-export async function registerCloudAccount(username: string, password: string) {
+export async function registerCloudAccount(username: string, password: string, inviteCode?: string) {
     if (localMode) {
         const result = await requestLocalApi<{ recoveryKey: string; state: LocalLanState }>("/api/lan/cloud/register", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ username, password }),
+            body: JSON.stringify({ username, password, ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}) }),
         });
         receiveLocalLanState(result.state);
         return { recoveryKey: result.recoveryKey };
     }
-    const { session, recoveryKey } = await registerCloudAccountDirect(username, password);
+    const { session, recoveryKey } = await registerCloudAccountDirect(username, password, inviteCode);
     await applyBrowserAccountSession(session);
     return { recoveryKey };
 }

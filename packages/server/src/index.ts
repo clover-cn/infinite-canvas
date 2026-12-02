@@ -191,12 +191,12 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                 }
             });
             app.post("/api/lan/cloud/register", async (req, res) => {
-                const { username, password } = req.body ?? {};
-                if (typeof username !== "string" || typeof password !== "string") {
+                const { username, password, inviteCode } = req.body ?? {};
+                if (typeof username !== "string" || typeof password !== "string" || (inviteCode !== undefined && typeof inviteCode !== "string")) {
                     return void res.status(400).json({ message: "请输入用户名和密码。" });
                 }
                 try {
-                    const result = await queueLan(() => cloudClient.register(username, password));
+                    const result = await queueLan(() => cloudClient.register(username, password, inviteCode));
                     res.json({ recoveryKey: result.recoveryKey, state: lanSnapshot() });
                 } catch (error) {
                     res.status(400).json({ message: error instanceof Error ? error.message : "注册账号失败。" });

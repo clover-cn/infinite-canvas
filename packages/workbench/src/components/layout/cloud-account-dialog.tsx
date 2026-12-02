@@ -37,6 +37,7 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
     const [authTab, setAuthTab] = useState<AuthTab>("login");
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
+    const [inviteCode, setInviteCode] = useState("");
     const [recoveryInput, setRecoveryInput] = useState("");
     const [issuedRecoveryKey, setIssuedRecoveryKey] = useState("");
     const [busy, setBusy] = useState(false);
@@ -201,75 +202,87 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                             ))}
                         </div>
 
-                        {authTab === "register" && !availability.registrationEnabled ? (
-                            <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
-                                当前云服务未开放新账号注册，请联系管理员在后台开启后再注册。
-                            </p>
-                        ) : (
-                            <form
-                                className="space-y-3"
-                                onSubmit={(event) => {
-                                    event.preventDefault();
-                                    if (authTab === "login") {
-                                        void run(async () => {
-                                            await loginCloudAccount(username, password);
-                                            setPassword("");
-                                        }, "登录成功。");
-                                    } else if (authTab === "register") {
-                                        void run(async () => {
-                                            const res = await registerCloudAccount(username, password);
-                                            setIssuedRecoveryKey(res.recoveryKey);
-                                            setPassword("");
-                                        }, "账号已注册并登录，请先保存上方紧急恢复密钥。");
-                                    } else {
-                                        void run(async () => {
-                                            const res = await recoverCloudPassword(username, recoveryInput, password);
-                                            setIssuedRecoveryKey(res.recoveryKey);
-                                            setRecoveryInput("");
-                                            setPassword("");
-                                            setAuthTab("login");
-                                        }, "密码已重设并刷新紧急恢复密钥，原有已加密数据可继续解密。");
-                                    }
-                                }}
-                            >
+                        <form
+                            className="space-y-3"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                if (authTab === "login") {
+                                    void run(async () => {
+                                        await loginCloudAccount(username, password);
+                                        setPassword("");
+                                    }, "登录成功。");
+                                } else if (authTab === "register") {
+                                    void run(async () => {
+                                        const res = await registerCloudAccount(username, password, availability.registrationEnabled ? undefined : inviteCode);
+                                        setIssuedRecoveryKey(res.recoveryKey);
+                                        setPassword("");
+                                        setInviteCode("");
+                                    }, "账号已注册并登录，请先保存上方紧急恢复密钥。");
+                                } else {
+                                    void run(async () => {
+                                        const res = await recoverCloudPassword(username, recoveryInput, password);
+                                        setIssuedRecoveryKey(res.recoveryKey);
+                                        setRecoveryInput("");
+                                        setPassword("");
+                                        setAuthTab("login");
+                                    }, "密码已重设并刷新紧急恢复密钥，原有已加密数据可继续解密。");
+                                }
+                            }}
+                        >
+                            {authTab === "register" && !availability.registrationEnabled && (
+                                <p className="rounded-lg bg-muted/40 p-2.5 text-xs leading-relaxed text-muted-foreground">
+                                    当前未开放公开注册，可输入管理员发放的一次性注册码完成注册。
+                                </p>
+                            )}
+                            <label className="block space-y-1 text-sm">
+                                <span>用户名</span>
+                                <Input
+                                    value={username}
+                                    onChange={(event) => setUsername(event.target.value)}
+                                    placeholder="3–32 位字母、数字、下划线或连字符"
+                                    autoComplete="username"
+                                    required
+                                />
+                            </label>
+                            {authTab === "register" && !availability.registrationEnabled && (
                                 <label className="block space-y-1 text-sm">
-                                    <span>用户名</span>
+                                    <span>一次性注册码</span>
                                     <Input
-                                        value={username}
-                                        onChange={(event) => setUsername(event.target.value)}
-                                        placeholder="3–32 位字母、数字、下划线或连字符"
-                                        autoComplete="username"
+                                        value={inviteCode}
+                                        onChange={(event) => setInviteCode(event.target.value)}
+                                        placeholder="输入管理员发放的注册码（reg1.…）"
+                                        autoComplete="off"
                                         required
                                     />
                                 </label>
-                                {authTab === "recover" && (
-                                    <label className="block space-y-1 text-sm">
-                                        <span>紧急恢复密钥</span>
-                                        <Input
-                                            value={recoveryInput}
-                                            onChange={(event) => setRecoveryInput(event.target.value)}
-                                            placeholder="输入注册时保存的 64 位紧急恢复密钥"
-                                            autoComplete="off"
-                                            required
-                                        />
-                                    </label>
-                                )}
+                            )}
+                            {authTab === "recover" && (
                                 <label className="block space-y-1 text-sm">
-                                    <span>{authTab === "recover" ? "新密码" : "密码"}</span>
+                                    <span>紧急恢复密钥</span>
                                     <Input
-                                        type="password"
-                                        value={password}
-                                        onChange={(event) => setPassword(event.target.value)}
-                                        placeholder="至少 8 位字符"
-                                        autoComplete={authTab === "login" ? "current-password" : "new-password"}
+                                        value={recoveryInput}
+                                        onChange={(event) => setRecoveryInput(event.target.value)}
+                                        placeholder="输入注册时保存的 64 位紧急恢复密钥"
+                                        autoComplete="off"
                                         required
                                     />
                                 </label>
-                                <Button type="submit" className="w-full" disabled={busy}>
-                                    {busy ? "处理中…" : authTab === "login" ? "登录" : authTab === "register" ? "注册账号" : "恢复账号并重设密码"}
-                                </Button>
-                            </form>
-                        )}
+                            )}
+                            <label className="block space-y-1 text-sm">
+                                <span>{authTab === "recover" ? "新密码" : "密码"}</span>
+                                <Input
+                                    type="password"
+                                    value={password}
+                                    onChange={(event) => setPassword(event.target.value)}
+                                    placeholder="至少 8 位字符"
+                                    autoComplete={authTab === "login" ? "current-password" : "new-password"}
+                                    required
+                                />
+                            </label>
+                            <Button type="submit" className="w-full" disabled={busy}>
+                                {busy ? "处理中…" : authTab === "login" ? "登录" : authTab === "register" ? "注册账号" : "恢复账号并重设密码"}
+                            </Button>
+                        </form>
                     </div>
                 )}
 

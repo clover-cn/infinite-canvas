@@ -558,7 +558,7 @@ export class CloudSyncClient {
         this.publish("idle");
     }
 
-    async register(username: string, password: string) {
+    async register(username: string, password: string, inviteCode?: string) {
         const validName = cloudUsernameSchema.parse(username);
         cloudPasswordSchema.parse(password);
         const opaque = await ensureOpaqueReady();
@@ -566,7 +566,11 @@ export class CloudSyncClient {
         const step1 = await this.callPublic<{ challengeId: string; registrationResponse: string }>(
             "/auth/register/start",
             "POST",
-            { username: validName, registrationRequest: started.registrationRequest },
+            {
+                username: validName,
+                registrationRequest: started.registrationRequest,
+                ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
+            },
         );
         const finished = opaque.client.finishRegistration({
             password,

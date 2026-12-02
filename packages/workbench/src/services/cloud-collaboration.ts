@@ -105,7 +105,7 @@ export async function checkCloudAvailability(signal?: AbortSignal) {
     return (await readCloudAvailability(signal)).enabled;
 }
 
-export async function registerCloudAccountDirect(username: string, password: string): Promise<{ session: CloudAccountSession; recoveryKey: string }> {
+export async function registerCloudAccountDirect(username: string, password: string, inviteCode?: string): Promise<{ session: CloudAccountSession; recoveryKey: string }> {
     const address = cloudServerAddress();
     if (!address) throw new Error("此版本未配置云服务地址。");
     const validName = cloudUsernameSchema.parse(username);
@@ -116,7 +116,11 @@ export async function registerCloudAccountDirect(username: string, password: str
         address,
         "/auth/register/start",
         "POST",
-        { username: validName, registrationRequest: started.registrationRequest },
+        {
+            username: validName,
+            registrationRequest: started.registrationRequest,
+            ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
+        },
     );
     const finished = opaque.client.finishRegistration({
         password,

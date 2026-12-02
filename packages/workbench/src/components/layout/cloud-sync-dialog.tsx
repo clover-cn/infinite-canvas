@@ -211,8 +211,9 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                 ? "bg-amber-500"
                 : "bg-muted-foreground/40";
 
-    const personalUsageRatio = personalWorkspace && limits?.workspaceBytes
-        ? Math.min(100, Math.round((personalWorkspace.bytes / limits.workspaceBytes) * 100))
+    const personalQuotaBytes = personalWorkspace?.quotaBytes ?? limits?.workspaceBytes;
+    const personalUsageRatio = personalWorkspace && personalQuotaBytes
+        ? Math.min(100, Math.round((personalWorkspace.bytes / personalQuotaBytes) * 100))
         : 0;
 
     return <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -240,7 +241,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                         </div>
                         <Dialog.Description className="text-xs text-muted-foreground">
                             {loggedIn
-                                ? `账号 @${account!.username}${limits ? ` · 单区上限 ${formatQuotaBytes(limits.workspaceBytes)}` : ""}`
+                                ? `账号 @${account!.username}${personalQuotaBytes ? ` · 单区上限 ${formatQuotaBytes(personalQuotaBytes)}` : ""}`
                                 : "登录账号后自动同步个人空间，或通过协同码加入协作工作区。"}
                         </Dialog.Description>
                     </div>
@@ -376,7 +377,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                     <span className="font-medium text-foreground">云端空间占用</span>
                                                     <span className="tabular-nums text-muted-foreground">
                                                         {formatQuotaBytes(personalWorkspace.bytes)}
-                                                        {limits ? ` / ${formatQuotaBytes(limits.workspaceBytes)}` : ""}
+                                                        {personalQuotaBytes ? ` / ${formatQuotaBytes(personalQuotaBytes)}` : ""}
                                                     </span>
                                                 </div>
                                                 <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -525,6 +526,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                             </div>
                                                             <p className="mt-0.5 text-[11px] text-muted-foreground">
                                                                 {ws.memberCount} 人 · {formatQuotaBytes(ws.bytes)}
+                                                                {ws.quotaBytes ? ` / ${formatQuotaBytes(ws.quotaBytes)}` : ""}
                                                             </p>
                                                         </div>
                                                         <div className="shrink-0">
