@@ -23,7 +23,7 @@ pnpm install --frozen-lockfile
 pnpm build:mobile:web
 ```
 
-改动工作台后重新运行 `pnpm build:mobile:web`。Android 工程直接读取 `apps/web/dist-mobile`，鸿蒙资源同步到模块的 `resources/rawfile/workbench`。
+改动工作台或图标后重新运行 `pnpm build:mobile:web`。这条命令会从根目录的 `assets/favicon.ico` 和 `assets/favicon.png` 同步网页图标，从 `assets/appIcon.png` 生成 Android、鸿蒙的桌面图标和鸿蒙启动图标。Android 工程直接读取 `apps/web/dist-mobile`，鸿蒙网页资源同步到模块的 `resources/rawfile/workbench`。图标更新后重新构建并安装 APK 或 HAP。
 
 ## 匿名使用统计与版本更新
 
