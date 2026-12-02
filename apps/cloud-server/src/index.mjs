@@ -3,6 +3,7 @@ import express from "express";
 import pg from "pg";
 import { cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { serveAdmin } from "./admin.mjs";
+import { createCloudPluginRegistry } from "./plugin-registry.mjs";
 import { initializeReleases, readRelease } from "./releases.mjs";
 import { initializeSync, serveSync, sweepSync, SyncEventHub } from "./sync.mjs";
 import { seedSyncSettings, SyncSettingsStore } from "./sync-config.mjs";
@@ -42,6 +43,8 @@ function scheduleArchive() {
 
 const app = express();
 app.disable("x-powered-by");
+const plugins = await createCloudPluginRegistry(process.env.CLOUD_PLUGINS_DIR || undefined);
+plugins.mount(app);
 const origins = new Set((CLOUD_WEB_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
 if (CLOUD_TRUST_PROXY) app.set("trust proxy", CLOUD_TRUST_PROXY);
 serveAdmin(app, {
@@ -51,6 +54,7 @@ serveAdmin(app, {
     syncSettings,
     syncStorage,
     syncHub,
+    plugins,
 });
 
 app.use("/v1", (req, res, next) => {
@@ -141,6 +145,7 @@ syncSettings.subscribe((current, previous) => {
 void runSweep();
 const server = app.listen(Number(process.env.PORT ?? 8180), process.env.HOST ?? "127.0.0.1");
 server.once("listening", () => {
+    plugins.start();
     console.log("云服务已启动", server.address(), `协同存储=${syncStorage.type}`);
     console.log(`管理后台：http://localhost:${server.address().port}/admin/`);
 });
@@ -149,6 +154,7 @@ function stop() {
     stopping = true;
     clearTimeout(archiveTimer);
     clearTimeout(sweepTimer);
+    plugins.stop();
     syncHub.close();
     server.close(() => { void pool.end(); });
 }

@@ -1,9 +1,10 @@
 import { unpackTar } from "modern-tar";
 import mime from "mime";
 import { nanoid } from "nanoid";
-import { PLUGIN_PACKAGE_MAX_BYTES, assertPluginConflicts, type InstalledPlugin, readPluginClientFiles, DEFAULT_PLUGIN_REGISTRY, PluginError, fetchPluginIndex, fetchPluginTarball, pluginArchiveFiles, readPluginArchive, pluginRegistrySchema, type PluginAdapter, type PluginInstall, type PluginPackageInfo, type PluginRegistryConfig } from "@infinite-canvas/shared/plugins";
+import { PLUGIN_PACKAGE_MAX_BYTES, assertPluginConflicts, type InstalledPlugin, readPluginClientFiles, resolvePluginRegistry, PluginError, fetchPluginIndex, fetchPluginTarball, pluginArchiveFiles, readPluginArchive, pluginRegistrySchema, type PluginAdapter, type PluginInstall, type PluginPackageInfo, type PluginRegistryConfig } from "@infinite-canvas/shared/plugins";
 import { storage } from "@workbench/services/storage/runtime";
 import { requestNetwork } from "@workbench/services/network/runtime";
+import { cloudServerAddress } from "../cloud-runtime";
 
 type BrowserPlugin = InstalledPlugin & { sourceId?: string };
 
@@ -34,7 +35,7 @@ export function createBrowserPlugins(): PluginAdapter {
             }
         }
     };
-    const config = async () => (await collection.getItem<PluginRegistryConfig>("config")) ?? { registry: DEFAULT_PLUGIN_REGISTRY };
+    const config = async () => ({ registry: resolvePluginRegistry(cloudServerAddress(), (await collection.getItem<PluginRegistryConfig>("config"))?.registry) });
     const fetchResource = async (url: string, signal?: AbortSignal) => {
         const response = await requestNetwork(url, { signal });
         if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
@@ -104,7 +105,7 @@ export function createBrowserPlugins(): PluginAdapter {
         install: async (request: PluginInstall, signal) => {
             try {
                 const previous = (await records()).find((item) => item.package.name === request.name);
-                const registry = previous?.registry || (await config()).registry;
+                const registry = previous?.registry ? resolvePluginRegistry(cloudServerAddress(), previous.registry) : (await config()).registry;
                 const { bytes } = await fetchPluginTarball(fetchResource, registry, request, signal);
                 const { record, files, source } = await archiveRecord(bytes, registry, signal, request.name);
                 return await commit(record, files, source, signal);

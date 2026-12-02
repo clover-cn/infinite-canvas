@@ -23,10 +23,11 @@ export type LocalWeb = { directory: string } | { create: (http: Server) => Promi
 export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"]; cloudServiceUrl?: string }) {
     if ("directory" in options.web) await access(path.join(options.web.directory, "index.html"));
     const storage = await FsStorage.open(options.dataDirectory);
-    const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
+    const cloudServiceUrl = options.cloudServiceUrl || process.env.CLOUD_SERVICE_URL || process.env.VITE_CLOUD_SERVICE_URL;
+    const plugins = new PluginManager(storage, options.skipThirdPartyPlugins, cloudServiceUrl);
     const runs = new WorkspaceRuns(storage);
     const lanClient = new LanSyncClient(storage);
-    const cloudClient = new CloudSyncClient(storage, options.cloudServiceUrl || process.env.CLOUD_SERVICE_URL || process.env.VITE_CLOUD_SERVICE_URL || "");
+    const cloudClient = new CloudSyncClient(storage, cloudServiceUrl);
     const lanStateListeners = new Set<(state: unknown) => void>();
     let tasks: ModelTasks | undefined;
     const config: ServerConfig = { url: `http://127.0.0.1:${options.port}`, mcp: options.mcp };

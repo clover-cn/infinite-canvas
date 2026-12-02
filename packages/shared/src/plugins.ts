@@ -3,6 +3,20 @@ import { maxSatisfying, satisfies } from "semver";
 import { digestSha2 } from "./utils/sha2.js";
 
 export const DEFAULT_PLUGIN_REGISTRY = "https://raw.githubusercontent.com/basketikun/infinite-canvas/plugins-dist-v1/index.json";
+export const CLOUD_PLUGIN_REGISTRY_PATH = "/v1/plugins/index.json";
+
+export function resolvePluginRegistry(cloudUrl?: string, registry?: string) {
+    if (registry && registry !== DEFAULT_PLUGIN_REGISTRY) return registry;
+    if (cloudUrl) {
+        try {
+            const cloud = new URL(cloudUrl);
+            if (["http:", "https:"].includes(cloud.protocol)) return new URL(CLOUD_PLUGIN_REGISTRY_PATH, cloud).href;
+        } catch {
+            return DEFAULT_PLUGIN_REGISTRY;
+        }
+    }
+    return DEFAULT_PLUGIN_REGISTRY;
+}
 /** 宿主提供的插件 API 版本；插件版本声明的 pluginApi 必须与之相等才可安装。 */
 export const PLUGIN_API_VERSION = 3;
 export const PLUGIN_PACKAGE_MAX_BYTES = 30 * 1024 * 1024;

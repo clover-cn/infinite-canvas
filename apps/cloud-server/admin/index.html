@@ -30,6 +30,7 @@
                 <button type="button" data-screen="usage" aria-current="page">使用统计</button>
                 <button type="button" data-screen="releases">软件更新</button>
                 <button type="button" data-screen="sync">云端协同</button>
+                <button type="button" data-screen="plugins">插件管理</button>
             </nav>
             <button id="logout" class="logout" type="button">退出后台</button>
         </aside>
@@ -112,6 +113,41 @@
                         <p id="sync-message" class="message" role="status"></p>
                     </div>
                 </form>
+            </section>
+            <section id="plugins" aria-labelledby="plugins-title" hidden>
+                <header class="section-head">
+                    <div><h1 id="plugins-title" tabindex="-1">插件管理</h1><p>自动镜像 GitHub 插件，也可以上传插件到云端下载源。</p></div>
+                    <div class="form-actions">
+                        <button id="plugins-refresh" class="secondary" type="button">刷新列表</button>
+                        <button id="plugins-sync" class="primary" type="button">手动同步</button>
+                    </div>
+                </header>
+                <div class="panel plugin-source">
+                    <label>客户端下载源<input id="plugin-index-url" readonly></label>
+                    <p id="plugins-status" class="message" role="status"></p>
+                </div>
+                <form id="plugin-upload" class="panel plugin-upload">
+                    <h2>上传插件</h2>
+                    <div class="pair">
+                        <label>插件包<input name="package" type="file" accept=".tgz" required></label>
+                        <label>兼容的软件版本<input name="host" placeholder="例如 &gt;=1.0.0 &lt;2.0.0" required></label>
+                    </div>
+                    <div class="form-actions">
+                        <button class="primary" type="submit">上传并发布</button>
+                        <p id="plugin-upload-message" class="message" role="status"></p>
+                    </div>
+                </form>
+                <div class="panel">
+                    <h2>已发布插件</h2>
+                    <p id="plugin-list-message" class="message" role="status"></p>
+                    <p id="plugin-visibility-message" class="message" role="status"></p>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th scope="col">插件</th><th scope="col">版本</th><th scope="col">兼容范围</th><th scope="col">插件 API</th><th scope="col">来源</th><th scope="col">客户端可见</th></tr></thead>
+                            <tbody id="plugin-rows"></tbody>
+                        </table>
+                    </div>
+                </div>
             </section>
         </main>
     </div>

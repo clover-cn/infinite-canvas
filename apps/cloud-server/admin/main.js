@@ -8,11 +8,14 @@ const releaseForm = $("release-form");
 const releaseFields = releaseForm.elements;
 const syncForm = $("sync-form");
 const syncFields = syncForm.elements;
+const pluginUpload = $("plugin-upload");
 const MiB = 1024 * 1024;
 const GiB = 1024 * 1024 * 1024;
 let session;
 let usageRequest;
 let syncRequest;
+let pluginRequest;
+const pendingPluginVisibility = new Set();
 
 function status(target, text, error = false) {
     $(target).textContent = text;
@@ -45,6 +48,13 @@ function logout(message = "") {
     $("sync-storage-info").textContent = "";
     releaseForm.reset();
     syncForm.reset();
+    pluginUpload.reset();
+    $("plugin-rows").replaceChildren();
+    $("plugin-index-url").value = "";
+    status("plugins-status", "");
+    status("plugin-list-message", "");
+    status("plugin-visibility-message", "");
+    status("plugin-upload-message", "");
     status("usage-message", "");
     status("release-message", "");
     status("sync-message", "");
@@ -183,6 +193,87 @@ async function loadSync() {
     }
 }
 
+function renderPlugins(data) {
+    $("plugin-index-url").value = new URL(data.indexPath, location.href).href;
+    const lastSync = data.lastSync ? new Date(data.lastSync).toLocaleString("zh-CN") : "";
+    const message = data.syncing ? "正在从 GitHub 同步…"
+        : data.syncError ? `同步失败：${data.syncError}`
+        : lastSync ? `最近同步成功：${lastSync}` : "尚未完成首次同步。";
+    status("plugins-status", message, !data.syncing && Boolean(data.syncError));
+    status("plugin-list-message", data.releases.length ? "" : "暂无已发布插件。");
+    const focusedPlugin = document.activeElement?.dataset.pluginVisibility;
+    const versionCounts = new Map();
+    for (const { name } of data.releases) versionCounts.set(name, (versionCounts.get(name) ?? 0) + 1);
+    let focusTarget;
+    const rows = data.releases.map((release) => {
+        const row = document.createElement("tr");
+        const name = element("td", release.title);
+        name.append(document.createElement("br"), element("small", release.name));
+        row.append(name, ...[release.version, release.host, release.pluginApi, release.source === "upload" ? "手动上传" : "GitHub"].map((value) => element("td", value)));
+        const versions = versionCounts.get(release.name);
+        if (versions) {
+            versionCounts.delete(release.name);
+            const cell = document.createElement("td");
+            cell.rowSpan = versions;
+            const button = element("button", release.enabled ? "已启用" : "已禁用");
+            button.type = "button";
+            button.className = "secondary";
+            button.dataset.pluginVisibility = release.name;
+            button.setAttribute("role", "switch");
+            button.setAttribute("aria-label", `${release.title}在客户端可见`);
+            button.setAttribute("aria-checked", String(release.enabled));
+            if (pendingPluginVisibility.has(release.name)) button.setAttribute("aria-disabled", "true");
+            button.addEventListener("click", () => void setPluginVisibility(release, button));
+            if (focusedPlugin === release.name) focusTarget = button;
+            cell.append(button);
+            row.append(cell);
+        }
+        return row;
+    });
+    $("plugin-rows").replaceChildren(...rows);
+    focusTarget?.focus();
+}
+
+async function setPluginVisibility(release, button) {
+    const active = session;
+    if (pendingPluginVisibility.has(release.name)) return;
+    const enabled = !release.enabled;
+    pendingPluginVisibility.add(release.name);
+    button.setAttribute("aria-disabled", "true");
+    status("plugin-visibility-message", "正在保存插件状态…");
+    try {
+        await request("plugins/visibility", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: release.name, enabled }),
+        }, active);
+        if (session === active) status("plugin-visibility-message", `${release.title}已${enabled ? "启用" : "禁用"}。`);
+    } catch (error) {
+        if (session === active) status("plugin-visibility-message", error.message, true);
+    } finally {
+        if (session === active) await loadPlugins();
+        pendingPluginVisibility.delete(release.name);
+        for (const control of $("plugin-rows").querySelectorAll("[data-plugin-visibility]")) {
+            if (control.dataset.pluginVisibility === release.name) control.removeAttribute("aria-disabled");
+        }
+    }
+}
+
+async function loadPlugins(manual = false) {
+    const active = session;
+    const current = pluginRequest = Symbol();
+    const button = $("plugins-sync");
+    if (manual) button.disabled = true;
+    try {
+        const data = await request(manual ? "plugins/sync" : "plugins", manual ? { method: "POST" } : {}, active);
+        if (session === active && pluginRequest === current) renderPlugins(data);
+    } catch (error) {
+        if (session === active && pluginRequest === current) status("plugins-status", error.message, true);
+    } finally {
+        if (manual) button.disabled = false;
+    }
+}
+
 dates.from.value = dates.through.value = day;
 updateReleaseFields();
 $("login-form").addEventListener("submit", async (event) => {
@@ -213,6 +304,32 @@ $("logout").addEventListener("click", () => logout());
 for (const button of document.querySelectorAll("[data-screen]")) button.addEventListener("click", () => {
     screen(button.dataset.screen);
     if (button.dataset.screen === "sync" && session) void loadSync();
+    if (button.dataset.screen === "plugins" && session) void loadPlugins();
+});
+$("plugins-sync").addEventListener("click", () => void loadPlugins(true));
+$("plugins-refresh").addEventListener("click", () => void loadPlugins());
+pluginUpload.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const active = session;
+    const { host, package: file } = Object.fromEntries(new FormData(pluginUpload));
+    const button = pluginUpload.querySelector("button[type=submit]");
+    button.disabled = true;
+    status("plugin-upload-message", "正在上传并校验插件包…");
+    try {
+        await request(`plugins?${new URLSearchParams({ host })}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: file,
+        }, active);
+        if (session !== active) return;
+        pluginUpload.reset();
+        status("plugin-upload-message", "插件已发布。");
+        await loadPlugins();
+    } catch (error) {
+        if (session === active) status("plugin-upload-message", error.message, true);
+    } finally {
+        button.disabled = false;
+    }
 });
 $("sync-refresh").addEventListener("click", () => {
     status("sync-message", "");

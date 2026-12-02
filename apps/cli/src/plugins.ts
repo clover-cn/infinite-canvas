@@ -7,9 +7,9 @@ import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 /**
  * 停止本地工作台后管理插件；工作区目录独占由既有存储锁负责。
  */
-export async function runPluginCommand(args: string[], directory: string, registry?: string) {
+export async function runPluginCommand(args: string[], directory: string, registry?: string, cloudServiceUrl?: string) {
     const storage = await FsStorage.open(directory);
-    const manager = new PluginManager(storage);
+    const manager = new PluginManager(storage, false, cloudServiceUrl);
     try {
         if (registry) await manager.configure({ registry });
         const [command, value] = args;

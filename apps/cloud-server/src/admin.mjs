@@ -2,6 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { cloudReleaseSchema, cloudUsageDay } from "@infinite-canvas/shared/cloud-service";
+import { PLUGIN_PACKAGE_MAX_BYTES, PluginError } from "@infinite-canvas/shared/plugins";
+import { PluginUploadError } from "./plugin-registry.mjs";
 import { publishRelease, readReleases } from "./releases.mjs";
 import { readSyncStats } from "./sync.mjs";
 import { readUsage } from "./usage.mjs";
@@ -15,7 +17,7 @@ function validDay(value) {
     return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncStorage, syncHub }) {
+export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncStorage, syncHub, plugins }) {
     app.get("/", (_req, res) => res.redirect("/admin/"));
     app.use("/admin", (_req, res, next) => {
         res.set({
@@ -64,6 +66,29 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
             res.json(await syncPayload());
         } catch (error) {
             res.status(400).json({ error: error instanceof Error ? error.message : "保存云端协同配置失败。" });
+        }
+    });
+    admin.get("/plugins", (_req, res) => res.json(plugins.snapshot()));
+    admin.put("/plugins/visibility", express.json(), async (req, res) => {
+        const { name, enabled } = req.body ?? {};
+        if (typeof name !== "string" || !name || typeof enabled !== "boolean") {
+            return void res.status(400).json({ error: "请提供插件名称和有效的启用状态。" });
+        }
+        if (!await plugins.setEnabled(name, enabled)) return void res.status(404).json({ error: "找不到该插件。" });
+        res.json(plugins.snapshot());
+    });
+    admin.post("/plugins/sync", (_req, res) => {
+        void plugins.sync();
+        res.status(202).json(plugins.snapshot());
+    });
+    admin.post("/plugins", express.raw({ type: "application/octet-stream", limit: PLUGIN_PACKAGE_MAX_BYTES, inflate: false }), async (req, res) => {
+        try {
+            const host = typeof req.query.host === "string" ? req.query.host.trim() : "";
+            await plugins.upload(req.body, host);
+            res.status(201).json(plugins.snapshot());
+        } catch (error) {
+            if (!(error instanceof PluginError || error instanceof PluginUploadError)) throw error;
+            res.status(400).json({ error: error.message });
         }
     });
     app.use("/v1/admin", admin);
