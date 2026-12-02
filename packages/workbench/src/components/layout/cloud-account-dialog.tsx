@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Cloud, Copy, KeyRound, LogOut, User } from "lucide-react";
+import { Cloud, Copy, KeyRound, LogOut, User, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -99,14 +99,21 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
         </Dialog.Trigger>
         <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/45" />
-            <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(440px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg">
-                <div className="space-y-1">
-                    <Dialog.Title className="text-base font-semibold">{loggedIn ? "云端账号" : "账号登录"}</Dialog.Title>
-                    <Dialog.Description className="text-sm text-muted-foreground">
-                        {loggedIn
-                            ? "已登录账号可在多端直接接续个人工作区同步，也可通过云端同步加入协作工作区。"
-                            : "登录同一账号即可在 Web、Android、鸿蒙、CLI 和桌面端自动接续同步，无需输入配对码。"}
-                    </Dialog.Description>
+            <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(420px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-2xl border bg-popover p-5 text-popover-foreground shadow-xl">
+                <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                        <Dialog.Title className="text-base font-semibold tracking-tight">{loggedIn ? "云端账号" : "账号登录"}</Dialog.Title>
+                        <Dialog.Description className="text-xs text-muted-foreground">
+                            {loggedIn
+                                ? "已登录账号可在多端直接接续个人工作区同步。"
+                                : "登录同一账号即可在 Web、Android、鸿蒙、CLI 和桌面端自动接续同步。"}
+                        </Dialog.Description>
+                    </div>
+                    <Dialog.Close asChild>
+                        <Button type="button" size="icon-xs" variant="ghost" aria-label="关闭">
+                            <X className="size-4" />
+                        </Button>
+                    </Dialog.Close>
                 </div>
 
                 {issuedRecoveryKey && (
@@ -266,12 +273,8 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                     </div>
                 )}
 
-                {notice && <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
-                {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
-
-                <div className="flex justify-end gap-2">
-                    <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
-                </div>
+                {notice && <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">{notice}</p>}
+                {message && <p role="alert" className="text-xs text-destructive">{message}</p>}
             </Dialog.Content>
         </Dialog.Portal>
     </Dialog.Root>;
