@@ -7,6 +7,7 @@ import { readSyncStats } from "./sync.mjs";
 import { readUsage } from "./usage.mjs";
 
 const directory = fileURLToPath(new URL("../admin/", import.meta.url));
+const assetsDirectory = fileURLToPath(new URL("../assets/", import.meta.url));
 
 function validDay(value) {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -19,12 +20,14 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
     app.use("/admin", (_req, res, next) => {
         res.set({
             "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
         });
         next();
-    }, express.static(directory, { cacheControl: false, dotfiles: "deny" }));
+    });
+    app.use("/admin/assets", express.static(assetsDirectory, { cacheControl: false, dotfiles: "deny", index: false, redirect: false }));
+    app.use("/admin", express.static(directory, { cacheControl: false, dotfiles: "deny" }));
 
     const admin = express.Router();
     const expected = Buffer.from(`Bearer ${token}`);

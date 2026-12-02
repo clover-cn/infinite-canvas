@@ -71,6 +71,7 @@ const deployPkg = {
 await writeFile(path.join(stageDir, "package.json"), JSON.stringify(deployPkg, null, 2) + "\n", "utf8");
 
 await cp(path.join(root, "admin"), path.join(stageDir, "admin"), { recursive: true });
+await cp(path.join(root, "assets"), path.join(stageDir, "assets"), { recursive: true });
 await cp(path.join(root, ".env.example"), path.join(stageDir, ".env.example"));
 await cp(path.join(root, "releases.example.json"), path.join(stageDir, "releases.example.json"));
 await writeFile(path.join(stageDir, "releases.json"), "[]\n", "utf8");

@@ -9,12 +9,17 @@
 </head>
 <body>
     <div id="login" class="login">
-        <form id="login-form" class="login-panel">
-            <p class="brand"><span></span> 万象工坊</p>
-            <h1>云服务管理</h1>
-            <label for="token">管理令牌</label>
-            <input id="token" type="password" autocomplete="off" required>
-            <button class="primary" type="submit">进入后台</button>
+        <form id="login-form" class="login-panel" aria-labelledby="login-title">
+            <header class="login-heading">
+                <p class="login-brand"><img src="/admin/assets/logo.png" width="54" height="24" alt="">万象工坊</p>
+                <h1 id="login-title">云服务管理</h1>
+                <p class="login-description">集中管理 · 服务部署 · 资源监控</p>
+            </header>
+            <label class="login-field">
+                <span class="login-user-icon" aria-hidden="true"></span>
+                <input id="token" type="password" aria-label="管理令牌" placeholder="管理令牌" autocomplete="off" required>
+            </label>
+            <button class="login-submit" type="submit">进入后台<span class="login-arrow" aria-hidden="true"></span></button>
             <p id="login-error" class="message" role="alert"></p>
         </form>
     </div>
