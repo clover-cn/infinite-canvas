@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@infinite-canvas/shared": "workspace:*",
+    "@serenity-kit/opaque": "^1.1.0",
     "aws4fetch": "1.0.20",
     "express": "^5.1.0",
     "ipaddr.js": "^2.5.0",

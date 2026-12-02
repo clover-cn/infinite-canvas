@@ -19,6 +19,7 @@
     "@rc-component/image": "1.10.0",
     "@rc-component/pagination": "1.4.0",
     "@rc-component/select": "1.10.1",
+    "@serenity-kit/opaque": "^1.1.0",
     "@tanstack/react-query": "^5.100.9",
     "@uiw/react-codemirror": "^4.25.9",
     "ai": "^7.0.155",
