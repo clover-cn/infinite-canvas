@@ -1,12 +1,14 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
-import { Cloud, Copy, FolderPlus, KeyRound, LogOut, Plus, RefreshCw, Trash2, UserMinus, Users } from "lucide-react";
+import QRCode from "qrcode";
+import { Cloud, Copy, FolderPlus, LogIn, Plus, RefreshCw, ScanLine, Trash2, UserMinus, Users } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
-import type { CloudAvailability, CloudLimits } from "@infinite-canvas/shared/cloud-sync";
+import { parseCloudInviteCode, type CloudAvailability, type CloudLimits } from "@infinite-canvas/shared/cloud-sync";
 import { readCloudAvailability } from "@workbench/services/cloud-collaboration";
 import { storage } from "@workbench/services/storage/runtime";
+import { isNativeWorkbench } from "@workbench/services/workbench-device";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import {
@@ -21,16 +23,14 @@ import {
     dismissLegacyCloudPairing,
     getLanSyncStatus,
     leaveCloudWorkspace,
-    loginCloudAccount,
-    logoutCloudAccount,
     readLocalCloudAvailability,
-    recoverCloudPassword,
     redeemCloudInvite,
     refreshCloudWorkspaces,
-    registerCloudAccount,
     revokeCloudMember,
     subscribeLanSyncStatus,
 } from "@workbench/services/storage/lan-sync";
+
+type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
 
 const descriptions = {
     idle: "云端同步未连接。",
@@ -38,11 +38,9 @@ const descriptions = {
     syncing: "正在同步工作区数据和资源…",
     online: "云端工作区已连接。",
     offline: "暂时无法同步，修改已保存到本机。",
-    unauthorized: "登录会话已过期或失效，请重新登录。",
+    unauthorized: "登录会话已过期，请点击右上角账号重新登录。",
     revoked: "您已失去该协作工作区的访问权限，本机已下载的副本仍保留。",
 };
-
-type AuthTab = "login" | "register" | "recover";
 
 function formatQuotaBytes(bytes: number) {
     const gib = 1024 * 1024 * 1024;
@@ -54,22 +52,27 @@ function formatQuotaBytes(bytes: number) {
     return `${bytes} B`;
 }
 
-export function CloudSyncDialog({ className, style }: { className: string; style?: React.CSSProperties }) {
+type CloudSyncDialogProps = {
+    className: string;
+    style?: React.CSSProperties;
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onOpenAccount: () => void;
+};
+
+/** 顶栏云朵按钮弹窗：聚焦云端工作区同步、协作区连接（移动端扫码 / PC 与网页输入协同码）及成员管理。 */
+export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAccount }: CloudSyncDialogProps) {
     const status = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const projects = useCanvasStore((state) => state.projects);
     const copyText = useCopyText();
+    const native = isNativeWorkbench();
+    const scanner = native ? (window as Window & { CanvasLanScan?: Scanner }).CanvasLanScan : undefined;
     const serverMode = storage.kind === "server";
     const hostSharing = serverMode && Boolean(status.hostSharing);
-    const [open, setOpen] = useState(false);
     const [availability, setAvailability] = useState<CloudAvailability>();
-    const [authTab, setAuthTab] = useState<AuthTab>("login");
-    const [username, setUsername] = useState("");
-    const [password, setPassword] = useState("");
-    const [recoveryInput, setRecoveryInput] = useState("");
-    const [issuedRecoveryKey, setIssuedRecoveryKey] = useState("");
     const [newSharedName, setNewSharedName] = useState("");
     const [inviteInput, setInviteInput] = useState("");
-    const [generatedInvite, setGeneratedInvite] = useState<{ code: string; expiresAt: string } | null>(null);
+    const [generatedInvite, setGeneratedInvite] = useState<{ code: string; expiresAt: string; qr: string } | null>(null);
     const [selectedCopyProjectId, setSelectedCopyProjectId] = useState("");
     const [confirmAction, setConfirmAction] = useState<
         | { type: "clear"; workspaceId: string; name: string }
@@ -83,6 +86,7 @@ export function CloudSyncDialog({ className, style }: { className: string; style
     const check = useRef<AbortController | null>(null);
 
     const account = status.cloudAccount ?? null;
+    const loggedIn = Boolean(account && status.phase !== "unauthorized");
     const workspaces = status.cloudWorkspaces ?? [];
     const personalWorkspace = workspaces.find((item) => item.kind === "personal");
     const sharedWorkspaces = workspaces.filter((item) => item.kind === "shared");
@@ -103,10 +107,9 @@ export function CloudSyncDialog({ className, style }: { className: string; style
         [allSharedIds, projects],
     );
 
-    function changeOpen(next: boolean) {
-        setOpen(next);
+    useEffect(() => {
         check.current?.abort();
-        if (!next) return;
+        if (!open) return;
         setAvailability(undefined);
         setMessage("");
         setNotice("");
@@ -118,13 +121,37 @@ export function CloudSyncDialog({ className, style }: { className: string; style
         void loader.then((info) => {
             if (controller.signal.aborted) return;
             setAvailability(info);
-            if (info.enabled && account) void refreshCloudWorkspaces().catch(() => {});
+            if (info.enabled && loggedIn) void refreshCloudWorkspaces().catch(() => {});
         }, () => {
             if (controller.signal.aborted) return;
             setAvailability({ enabled: false, registrationEnabled: false });
             setMessage("无法连接云服务，请检查网络后重新打开。");
         });
-    }
+        return () => controller.abort();
+    }, [open, serverMode]);
+
+    // Android 与鸿蒙原生扫码回调：读取协同码二维码并自动填充到协同码输入框。
+    useEffect(() => {
+        if (!open || !scanner) return;
+        const read = (raw: string) => {
+            const text = raw.trim();
+            if (!text) return;
+            if (!parseCloudInviteCode(text)) {
+                setMessage("未识别到有效的云端协同码二维码，也可手动粘贴协同码。");
+                return;
+            }
+            setInviteInput(text);
+            setMessage("");
+            setNotice("已识别协同码，点击「兑换连接」即可加入协作工作区。");
+        };
+        const receive = (event: Event) => read((event as CustomEvent<string>).detail);
+        if (scanner.postMessage) scanner.onmessage = (event) => read(event.data);
+        window.addEventListener("canvas-lan-scan", receive);
+        return () => {
+            window.removeEventListener("canvas-lan-scan", receive);
+            if (scanner.postMessage) scanner.onmessage = undefined;
+        };
+    }, [open, scanner]);
 
     async function run(action: () => Promise<unknown>, successText = "") {
         try {
@@ -144,11 +171,9 @@ export function CloudSyncDialog({ className, style }: { className: string; style
         ? "云端同步（本机正在共享）"
         : connected && status.phase === "online"
             ? `云端同步（已连接 · ${activeWorkspace?.name || "工作区"}）`
-            : account
-                ? `云端同步（已登录 · ${account.username}）`
-                : "云端同步";
+            : "云端同步";
 
-    return <Dialog.Root open={open} onOpenChange={changeOpen}>
+    return <Dialog.Root open={open} onOpenChange={onOpenChange}>
         <Dialog.Trigger asChild>
             <button type="button" className={className} style={style} title={triggerTitle} aria-label={triggerTitle}>
                 <Cloud className="size-4" />
@@ -158,9 +183,11 @@ export function CloudSyncDialog({ className, style }: { className: string; style
             <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/45" />
             <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(520px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg">
                 <div className="space-y-1">
-                    <Dialog.Title className="text-base font-semibold">云端协同</Dialog.Title>
+                    <Dialog.Title className="text-base font-semibold">云端同步</Dialog.Title>
                     <Dialog.Description className="text-sm text-muted-foreground">
-                        登录账号后，个人工作区在多端自动接续同步；需要与同事协作时可创建协作工作区并生成一次性协同码。
+                        {native
+                            ? "登录账号后自动同步个人工作区，也可扫码或输入协同码加入同事的协作工作区。"
+                            : "登录账号后自动同步个人工作区，也可输入协同码加入协作工作区或生成二维码邀请同事。"}
                     </Dialog.Description>
                 </div>
 
@@ -168,27 +195,6 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                     <p className="text-xs text-muted-foreground">
                         工作区上限 {formatQuotaBytes(limits.workspaceBytes)} · 单素材 {formatQuotaBytes(limits.assetBytes)} · 协作区最多 {limits.members} 人。账号工作区长期保留，超额时本机修改仍完整保留。
                     </p>
-                )}
-
-                {issuedRecoveryKey && (
-                    <div role="status" className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-                        <div className="flex items-center gap-2 font-medium">
-                            <KeyRound className="size-4 shrink-0" />
-                            <span>请立即保存您的紧急恢复密钥</span>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                            此恢复密钥仅展示一次，用于在忘记密码时恢复账号与已加密数据，云端不保存其明文。
-                        </p>
-                        <div className="flex items-center gap-2">
-                            <Input value={issuedRecoveryKey} readOnly className="font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
-                            <Button type="button" size="sm" variant="outline" onClick={() => void copyText(issuedRecoveryKey, "紧急恢复密钥已复制")}>
-                                <Copy className="size-3.5" />复制
-                            </Button>
-                        </div>
-                        <div className="flex justify-end">
-                            <Button type="button" size="sm" variant="ghost" onClick={() => setIssuedRecoveryKey("")}>我已妥善保存</Button>
-                        </div>
-                    </div>
                 )}
 
                 {hostSharing ? (
@@ -200,7 +206,7 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                         <div className="flex justify-end gap-2">
                             <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
                             <Button asChild variant="outline">
-                                <Link to="/lan" onClick={() => setOpen(false)}>前往局域网工作区</Link>
+                                <Link to="/lan" onClick={() => onOpenChange(false)}>前往局域网工作区</Link>
                             </Button>
                         </div>
                     </div>
@@ -208,126 +214,46 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                     <p className="text-sm text-muted-foreground" role="status">正在检查云服务…</p>
                 ) : !availability.enabled ? (
                     <p className="text-sm text-muted-foreground" role="status">云服务当前未开放协同，修改已保存在本机。</p>
-                ) : !account || status.phase === "unauthorized" ? (
-                    <div className="space-y-3">
-                        {status.phase === "unauthorized" && account && (
-                            <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
-                                <span>{status.error || descriptions.unauthorized}</span>
-                                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => logoutCloudAccount())}>退出账号</Button>
-                            </div>
-                        )}
+                ) : !loggedIn ? (
+                    <div className="space-y-4">
                         {status.cloudHasLegacyPairing && (
                             <div role="status" className="space-y-1 rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
                                 <p className="font-medium text-foreground">检测到本机存在旧版配对云同步配置</p>
-                                <p>本机画布、素材和配置已完整保留。请确认本机副本完整后登录账号，并建立新的个人账号工作区与新密钥；原恢复码不再用于协同，如需协作请在登录后创建协作工作区重新生成协同码。</p>
+                                <p>本机画布、素材和配置已完整保留。请先登录账号，再确认从本机建立新的个人账号工作区与新密钥。</p>
                             </div>
                         )}
-                        <div className="flex gap-1 rounded-lg bg-muted/60 p-1">
-                            {([
-                                ["login", "登录"],
-                                ["register", "注册"],
-                                ["recover", "找回密码"],
-                            ] as const).map(([tab, label]) => (
-                                <button
-                                    key={tab}
-                                    type="button"
-                                    className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition ${authTab === tab ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
-                                    onClick={() => { setAuthTab(tab); setMessage(""); setNotice(""); }}
-                                >
-                                    {label}
-                                </button>
-                            ))}
-                        </div>
-
-                        {authTab === "register" && !availability.registrationEnabled ? (
-                            <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
-                                当前云服务未开放新账号注册，请联系管理员在后台开启后再注册。
+                        <div role="status" className="space-y-3 rounded-lg border bg-muted/30 p-4 text-sm">
+                            <p className="font-medium text-foreground">
+                                {status.phase === "unauthorized" ? "当前账号会话已过期" : "请先登录账号以开启云端协同"}
                             </p>
-                        ) : (
-                            <form
-                                className="space-y-3"
-                                onSubmit={(event) => {
-                                    event.preventDefault();
-                                    if (authTab === "login") {
-                                        void run(async () => {
-                                            await loginCloudAccount(username, password);
-                                            setPassword("");
-                                        }, "登录成功。");
-                                    } else if (authTab === "register") {
-                                        void run(async () => {
-                                            const res = await registerCloudAccount(username, password);
-                                            setIssuedRecoveryKey(res.recoveryKey);
-                                            setPassword("");
-                                        }, "账号已注册并登录，请先保存上方紧急恢复密钥。");
-                                    } else {
-                                        void run(async () => {
-                                            const res = await recoverCloudPassword(username, recoveryInput, password);
-                                            setIssuedRecoveryKey(res.recoveryKey);
-                                            setRecoveryInput("");
-                                            setPassword("");
-                                            setAuthTab("login");
-                                        }, "密码已重设并已刷新紧急恢复密钥，原有已加密数据可继续解密。");
-                                    }
+                            <p className="text-xs text-muted-foreground">
+                                登录后同一账号的个人工作区会在多端自动接续同步；如需加入同事的协作工作区，请先登录自己的账号再{native ? "扫码或输入协同码" : "输入协同码"}。
+                            </p>
+                            <Button
+                                type="button"
+                                onClick={() => {
+                                    onOpenChange(false);
+                                    onOpenAccount();
                                 }}
                             >
-                                <label className="block space-y-1 text-sm">
-                                    <span>用户名</span>
-                                    <Input
-                                        value={username}
-                                        onChange={(event) => setUsername(event.target.value)}
-                                        placeholder="3–32 位字母、数字、下划线或连字符"
-                                        autoComplete="username"
-                                        required
-                                    />
-                                </label>
-                                {authTab === "recover" && (
-                                    <label className="block space-y-1 text-sm">
-                                        <span>紧急恢复密钥</span>
-                                        <Input
-                                            value={recoveryInput}
-                                            onChange={(event) => setRecoveryInput(event.target.value)}
-                                            placeholder="输入注册时保存的 64 位紧急恢复密钥"
-                                            autoComplete="off"
-                                            required
-                                        />
-                                    </label>
-                                )}
-                                <label className="block space-y-1 text-sm">
-                                    <span>{authTab === "recover" ? "新密码" : "密码"}</span>
-                                    <Input
-                                        type="password"
-                                        value={password}
-                                        onChange={(event) => setPassword(event.target.value)}
-                                        placeholder="至少 8 位字符"
-                                        autoComplete={authTab === "login" ? "current-password" : "new-password"}
-                                        required
-                                    />
-                                </label>
-                                <Button type="submit" className="w-full" disabled={busy}>
-                                    {busy ? "处理中…" : authTab === "login" ? "登录并接续同步" : authTab === "register" ? "注册账号" : "恢复账号并重设密码"}
-                                </Button>
-                            </form>
-                        )}
+                                <LogIn className="size-4" />前往登录 / 注册
+                            </Button>
+                        </div>
                     </div>
                 ) : (
                     <div className="space-y-4">
                         <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
                             <div className="min-w-0">
-                                <p className="truncate font-medium">当前账号：{account.username}</p>
+                                <p className="truncate font-medium">已登录：{account!.username}</p>
                                 <p className="text-xs text-muted-foreground" role="status">
                                     {status.kind === "lan"
                                         ? "当前使用局域网同步，连接云端工作区后会切换同步方式。"
                                         : status.error || descriptions[status.phase]}
                                 </p>
                             </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                                <Button type="button" size="icon-xs" variant="ghost" disabled={busy} title="刷新工作区" aria-label="刷新工作区" onClick={() => void run(() => refreshCloudWorkspaces())}>
-                                    <RefreshCw className="size-3.5" />
-                                </Button>
-                                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => logoutCloudAccount())}>
-                                    <LogOut className="size-3.5" />退出
-                                </Button>
-                            </div>
+                            <Button type="button" size="icon-xs" variant="ghost" disabled={busy} title="刷新工作区" aria-label="刷新工作区" onClick={() => void run(() => refreshCloudWorkspaces())}>
+                                <RefreshCw className="size-3.5" />
+                            </Button>
                         </div>
 
                         {status.cloudHasLegacyPairing && (
@@ -351,11 +277,9 @@ export function CloudSyncDialog({ className, style }: { className: string; style
 
                         {/* 个人工作区 */}
                         <section className="space-y-2 rounded-lg border p-3">
-                            <div className="flex items-center justify-between gap-2">
-                                <div>
-                                    <h3 className="text-sm font-medium">个人工作区</h3>
-                                    <p className="text-xs text-muted-foreground">同步个人画布、素材库、创作记录、模型渠道、API Key 与自定义脚本。</p>
-                                </div>
+                            <div>
+                                <h3 className="text-sm font-medium">个人工作区</h3>
+                                <p className="text-xs text-muted-foreground">同账号多端自动接续同步个人画布、素材库、创作记录、模型渠道、API Key 与自定义脚本。</p>
                             </div>
                             {personalWorkspace ? (
                                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
@@ -391,7 +315,7 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                             )}
                         </section>
 
-                        {/* 协作工作区 */}
+                        {/* 协作工作区与协同码连接 */}
                         <section className="space-y-3 rounded-lg border p-3">
                             <div>
                                 <h3 className="flex items-center gap-1.5 text-sm font-medium">
@@ -402,40 +326,66 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                                 </p>
                             </div>
 
-                            <div className="grid gap-2 sm:grid-cols-2">
-                                <form
-                                    className="flex gap-1.5"
-                                    onSubmit={(event) => {
-                                        event.preventDefault();
-                                        if (!newSharedName.trim()) return;
-                                        void run(async () => {
-                                            await createCloudWorkspace("shared", newSharedName.trim());
-                                            setNewSharedName("");
-                                        }, "协作工作区已创建并连接。");
-                                    }}
-                                >
-                                    <Input value={newSharedName} onChange={(event) => setNewSharedName(event.target.value)} placeholder="新协作区名称" className="h-8 text-xs" />
-                                    <Button type="submit" size="sm" variant="outline" disabled={busy || !newSharedName.trim()}>
-                                        <Plus className="size-3.5" />新建
+                            {/* 扫码或输入协同码加入 */}
+                            <form
+                                className="space-y-2 rounded-md border bg-muted/20 p-2.5"
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    if (!inviteInput.trim()) return;
+                                    void run(async () => {
+                                        await redeemCloudInvite(inviteInput.trim());
+                                        setInviteInput("");
+                                    }, "已兑换协同码并连接协作工作区。");
+                                }}
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-medium">加入同事的协作工作区</span>
+                                    {scanner && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={busy}
+                                            onClick={() => {
+                                                setMessage("");
+                                                if (scanner.scan) scanner.scan();
+                                                else scanner.postMessage?.("scan");
+                                            }}
+                                        >
+                                            <ScanLine className="size-3.5" />扫描协同码
+                                        </Button>
+                                    )}
+                                </div>
+                                <div className="flex gap-1.5">
+                                    <Input
+                                        value={inviteInput}
+                                        onChange={(event) => setInviteInput(event.target.value)}
+                                        placeholder={scanner ? "扫码或粘贴一次性协同码（ic1.…）" : "输入或粘贴一次性协同码（ic1.…）"}
+                                        className="h-8 text-xs"
+                                    />
+                                    <Button type="submit" size="sm" disabled={busy || !inviteInput.trim()}>
+                                        兑换连接
                                     </Button>
-                                </form>
-                                <form
-                                    className="flex gap-1.5"
-                                    onSubmit={(event) => {
-                                        event.preventDefault();
-                                        if (!inviteInput.trim()) return;
-                                        void run(async () => {
-                                            await redeemCloudInvite(inviteInput.trim());
-                                            setInviteInput("");
-                                        }, "已兑换协同码并加入协作工作区。");
-                                    }}
-                                >
-                                    <Input value={inviteInput} onChange={(event) => setInviteInput(event.target.value)} placeholder="粘贴协同码加入" className="h-8 text-xs" />
-                                    <Button type="submit" size="sm" variant="outline" disabled={busy || !inviteInput.trim()}>
-                                        兑换
-                                    </Button>
-                                </form>
-                            </div>
+                                </div>
+                            </form>
+
+                            {/* 新建协作区 */}
+                            <form
+                                className="flex gap-1.5"
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    if (!newSharedName.trim()) return;
+                                    void run(async () => {
+                                        await createCloudWorkspace("shared", newSharedName.trim());
+                                        setNewSharedName("");
+                                    }, "协作工作区已创建并连接。");
+                                }}
+                            >
+                                <Input value={newSharedName} onChange={(event) => setNewSharedName(event.target.value)} placeholder="输入名称新建协作工作区" className="h-8 text-xs" />
+                                <Button type="submit" size="sm" variant="outline" disabled={busy || !newSharedName.trim()}>
+                                    <Plus className="size-3.5" />新建协作区
+                                </Button>
+                            </form>
 
                             {sharedWorkspaces.length ? (
                                 <ul className="space-y-2">
@@ -470,7 +420,7 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                                     })}
                                 </ul>
                             ) : (
-                                <p className="text-xs text-muted-foreground">暂无协作工作区。可新建协作区邀请同事，或粘贴同事发来的协同码加入。</p>
+                                <p className="text-xs text-muted-foreground">暂无协作工作区。</p>
                             )}
 
                             {/* 当前已连接协作工作区的详细管理 */}
@@ -517,7 +467,7 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                                         )}
                                     </div>
 
-                                    {/* 协同码管理（所有者） */}
+                                    {/* 协同码与二维码管理（所有者） */}
                                     {activeWorkspace.role === "owner" && (
                                         <div className="space-y-2">
                                             <div className="flex items-center justify-between gap-2">
@@ -529,23 +479,27 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                                                     disabled={busy}
                                                     onClick={() => void run(async () => {
                                                         const created = await createCloudInvite(activeWorkspace.id);
-                                                        setGeneratedInvite({ code: created.code, expiresAt: created.expiresAt });
-                                                    }, "协同码已生成，可复制发给同事兑换。")}
+                                                        const qr = await QRCode.toDataURL(created.code, { width: 180, margin: 1 });
+                                                        setGeneratedInvite({ code: created.code, expiresAt: created.expiresAt, qr });
+                                                    }, "协同码已生成，可让同事扫码或复制后兑换。")}
                                                 >
                                                     生成协同码
                                                 </Button>
                                             </div>
                                             {generatedInvite && (
-                                                <div className="space-y-1 rounded-md border bg-muted/30 p-2">
-                                                    <div className="flex items-center gap-1.5">
-                                                        <Input value={generatedInvite.code} readOnly className="h-7 font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
-                                                        <Button type="button" size="sm" variant="outline" onClick={() => void copyText(generatedInvite.code, "协同码已复制")}>
-                                                            <Copy className="size-3.5" />复制
-                                                        </Button>
+                                                <div className="grid items-start gap-3 rounded-md border bg-muted/30 p-3 sm:grid-cols-[120px_1fr]">
+                                                    <img src={generatedInvite.qr} alt="协作工作区协同码二维码" width={120} height={120} className="rounded border bg-white" />
+                                                    <div className="min-w-0 space-y-2">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <Input value={generatedInvite.code} readOnly className="h-7 font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
+                                                            <Button type="button" size="sm" variant="outline" onClick={() => void copyText(generatedInvite.code, "协同码已复制")}>
+                                                                <Copy className="size-3.5" />复制
+                                                            </Button>
+                                                        </div>
+                                                        <p className="text-muted-foreground">
+                                                            Android / 鸿蒙可直接扫码，PC 或网页端复制协同码输入连接。有效至 {new Date(generatedInvite.expiresAt).toLocaleString("zh-CN")}，仅可兑换一次。
+                                                        </p>
                                                     </div>
-                                                    <p className="text-muted-foreground">
-                                                        有效至 {new Date(generatedInvite.expiresAt).toLocaleString("zh-CN")}，仅可兑换一次。
-                                                    </p>
                                                 </div>
                                             )}
                                             {activeWorkspace.invites.length > 0 && (
@@ -576,7 +530,7 @@ export function CloudSyncDialog({ className, style }: { className: string; style
                                                         {member.username}
                                                         <span className="ml-1.5 text-muted-foreground">
                                                             {member.role === "owner" ? "所有者" : "编辑"}
-                                                            {member.accountId === account.id ? " · 我" : ""}
+                                                            {member.accountId === account!.id ? " · 我" : ""}
                                                         </span>
                                                     </span>
                                                     {activeWorkspace.role === "owner" && member.role !== "owner" && (

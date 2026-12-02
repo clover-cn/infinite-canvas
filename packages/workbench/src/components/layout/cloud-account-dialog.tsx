@@ -1,0 +1,278 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Cloud, Copy, KeyRound, LogOut, User } from "lucide-react";
+import { Dialog } from "radix-ui";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import type { CloudAvailability } from "@infinite-canvas/shared/cloud-sync";
+import { readCloudAvailability } from "@workbench/services/cloud-collaboration";
+import { storage } from "@workbench/services/storage/runtime";
+import { useCopyText } from "@workbench/hooks/use-copy-text";
+import {
+    getLanSyncStatus,
+    loginCloudAccount,
+    logoutCloudAccount,
+    readLocalCloudAvailability,
+    recoverCloudPassword,
+    refreshCloudWorkspaces,
+    registerCloudAccount,
+    subscribeLanSyncStatus,
+} from "@workbench/services/storage/lan-sync";
+
+type AuthTab = "login" | "register" | "recover";
+
+type CloudAccountDialogProps = {
+    className: string;
+    style?: React.CSSProperties;
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onOpenCloudSync?: () => void;
+};
+
+/** 顶栏最右侧独立的云端账号弹窗，负责登录、注册、找回密码、紧急恢复密钥展示与退出登录。 */
+export function CloudAccountDialog({ className, style, open, onOpenChange, onOpenCloudSync }: CloudAccountDialogProps) {
+    const status = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
+    const copyText = useCopyText();
+    const serverMode = storage.kind === "server";
+    const [availability, setAvailability] = useState<CloudAvailability>();
+    const [authTab, setAuthTab] = useState<AuthTab>("login");
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
+    const [recoveryInput, setRecoveryInput] = useState("");
+    const [issuedRecoveryKey, setIssuedRecoveryKey] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [message, setMessage] = useState("");
+    const [notice, setNotice] = useState("");
+    const check = useRef<AbortController | null>(null);
+
+    const account = status.cloudAccount ?? null;
+    const sessionExpired = Boolean(account && status.phase === "unauthorized");
+    const loggedIn = Boolean(account && !sessionExpired);
+
+    useEffect(() => {
+        check.current?.abort();
+        if (!open) return;
+        setAvailability(undefined);
+        setMessage("");
+        setNotice("");
+        const controller = new AbortController();
+        check.current = controller;
+        const loader = serverMode ? readLocalCloudAvailability(controller.signal) : readCloudAvailability(controller.signal);
+        void loader.then((info) => {
+            if (controller.signal.aborted) return;
+            setAvailability(info);
+            if (info.enabled && account && !sessionExpired) void refreshCloudWorkspaces().catch(() => {});
+        }, () => {
+            if (controller.signal.aborted) return;
+            setAvailability({ enabled: false, registrationEnabled: false });
+            setMessage("无法连接云服务，请检查网络后重新打开。");
+        });
+        return () => controller.abort();
+    }, [open, serverMode]);
+
+    async function run(action: () => Promise<unknown>, successText = "") {
+        try {
+            setBusy(true);
+            setMessage("");
+            setNotice("");
+            await action();
+            if (successText) setNotice(successText);
+        } catch (error) {
+            setMessage(error instanceof Error ? error.message : "操作失败，请重试。");
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    const triggerTitle = loggedIn
+        ? `账号：${account!.username}`
+        : sessionExpired
+            ? "账号登录已过期，点击重新登录"
+            : "登录 / 注册账号";
+
+    return <Dialog.Root open={open} onOpenChange={onOpenChange}>
+        <Dialog.Trigger asChild>
+            <button type="button" className={`${className} relative`} style={style} title={triggerTitle} aria-label={triggerTitle}>
+                <User className="size-4" />
+                {loggedIn && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-emerald-500" aria-hidden />}
+                {sessionExpired && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-amber-500" aria-hidden />}
+            </button>
+        </Dialog.Trigger>
+        <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/45" />
+            <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(440px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg">
+                <div className="space-y-1">
+                    <Dialog.Title className="text-base font-semibold">{loggedIn ? "云端账号" : "账号登录"}</Dialog.Title>
+                    <Dialog.Description className="text-sm text-muted-foreground">
+                        {loggedIn
+                            ? "已登录账号可在多端直接接续个人工作区同步，也可通过云端同步加入协作工作区。"
+                            : "登录同一账号即可在 Web、Android、鸿蒙、CLI 和桌面端自动接续同步，无需输入配对码。"}
+                    </Dialog.Description>
+                </div>
+
+                {issuedRecoveryKey && (
+                    <div role="status" className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+                        <div className="flex items-center gap-2 font-medium">
+                            <KeyRound className="size-4 shrink-0" />
+                            <span>请立即保存您的紧急恢复密钥</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                            此恢复密钥仅展示一次，用于在忘记密码时恢复账号与已加密数据，云端不保存其明文。
+                        </p>
+                        <div className="flex items-center gap-2">
+                            <Input value={issuedRecoveryKey} readOnly className="font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
+                            <Button type="button" size="sm" variant="outline" onClick={() => void copyText(issuedRecoveryKey, "紧急恢复密钥已复制")}>
+                                <Copy className="size-3.5" />复制
+                            </Button>
+                        </div>
+                        <div className="flex justify-end">
+                            <Button type="button" size="sm" variant="ghost" onClick={() => setIssuedRecoveryKey("")}>我已妥善保存</Button>
+                        </div>
+                    </div>
+                )}
+
+                {availability === undefined ? (
+                    <p className="text-sm text-muted-foreground" role="status">正在检查云服务…</p>
+                ) : !availability.enabled ? (
+                    <p className="text-sm text-muted-foreground" role="status">云服务当前未开放协同登录，本机功能可继续正常使用。</p>
+                ) : loggedIn ? (
+                    <div className="space-y-4">
+                        <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-sm">
+                            <p className="font-medium text-foreground">用户名：{account!.username}</p>
+                            <p className="text-xs text-muted-foreground">
+                                {status.kind === "cloud" && status.cloudWorkspace
+                                    ? `当前已连接：${status.cloudWorkspace.name}（${status.cloudWorkspace.kind === "personal" ? "个人工作区" : "协作工作区"}）`
+                                    : `已关联 ${(status.cloudWorkspaces ?? []).length} 个云端工作区`}
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            {onOpenCloudSync && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={busy}
+                                    onClick={() => {
+                                        onOpenChange(false);
+                                        onOpenCloudSync();
+                                    }}
+                                >
+                                    <Cloud className="size-4" />管理云端同步
+                                </Button>
+                            )}
+                            <Button type="button" variant="outline" disabled={busy} onClick={() => void run(() => logoutCloudAccount(), "已退出登录并停止云同步连接。")}>
+                                <LogOut className="size-4" />退出登录
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="space-y-3">
+                        {sessionExpired && (
+                            <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
+                                <span>{status.error || "登录会话已过期，请重新登录。"}</span>
+                                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => logoutCloudAccount())}>清除会话</Button>
+                            </div>
+                        )}
+                        {status.cloudHasLegacyPairing && (
+                            <div role="status" className="space-y-1 rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
+                                <p className="font-medium text-foreground">检测到本机存在旧版配对云同步配置</p>
+                                <p>本机画布、素材和配置已完整保留。请确认本机副本完整后登录账号，再在「云端同步」中建立新的个人账号工作区与新密钥。</p>
+                            </div>
+                        )}
+                        <div className="flex gap-1 rounded-lg bg-muted/60 p-1">
+                            {([
+                                ["login", "登录"],
+                                ["register", "注册"],
+                                ["recover", "找回密码"],
+                            ] as const).map(([tab, label]) => (
+                                <button
+                                    key={tab}
+                                    type="button"
+                                    className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition ${authTab === tab ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+                                    onClick={() => { setAuthTab(tab); setMessage(""); setNotice(""); }}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+
+                        {authTab === "register" && !availability.registrationEnabled ? (
+                            <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
+                                当前云服务未开放新账号注册，请联系管理员在后台开启后再注册。
+                            </p>
+                        ) : (
+                            <form
+                                className="space-y-3"
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    if (authTab === "login") {
+                                        void run(async () => {
+                                            await loginCloudAccount(username, password);
+                                            setPassword("");
+                                        }, "登录成功。");
+                                    } else if (authTab === "register") {
+                                        void run(async () => {
+                                            const res = await registerCloudAccount(username, password);
+                                            setIssuedRecoveryKey(res.recoveryKey);
+                                            setPassword("");
+                                        }, "账号已注册并登录，请先保存上方紧急恢复密钥。");
+                                    } else {
+                                        void run(async () => {
+                                            const res = await recoverCloudPassword(username, recoveryInput, password);
+                                            setIssuedRecoveryKey(res.recoveryKey);
+                                            setRecoveryInput("");
+                                            setPassword("");
+                                            setAuthTab("login");
+                                        }, "密码已重设并刷新紧急恢复密钥，原有已加密数据可继续解密。");
+                                    }
+                                }}
+                            >
+                                <label className="block space-y-1 text-sm">
+                                    <span>用户名</span>
+                                    <Input
+                                        value={username}
+                                        onChange={(event) => setUsername(event.target.value)}
+                                        placeholder="3–32 位字母、数字、下划线或连字符"
+                                        autoComplete="username"
+                                        required
+                                    />
+                                </label>
+                                {authTab === "recover" && (
+                                    <label className="block space-y-1 text-sm">
+                                        <span>紧急恢复密钥</span>
+                                        <Input
+                                            value={recoveryInput}
+                                            onChange={(event) => setRecoveryInput(event.target.value)}
+                                            placeholder="输入注册时保存的 64 位紧急恢复密钥"
+                                            autoComplete="off"
+                                            required
+                                        />
+                                    </label>
+                                )}
+                                <label className="block space-y-1 text-sm">
+                                    <span>{authTab === "recover" ? "新密码" : "密码"}</span>
+                                    <Input
+                                        type="password"
+                                        value={password}
+                                        onChange={(event) => setPassword(event.target.value)}
+                                        placeholder="至少 8 位字符"
+                                        autoComplete={authTab === "login" ? "current-password" : "new-password"}
+                                        required
+                                    />
+                                </label>
+                                <Button type="submit" className="w-full" disabled={busy}>
+                                    {busy ? "处理中…" : authTab === "login" ? "登录" : authTab === "register" ? "注册账号" : "恢复账号并重设密码"}
+                                </Button>
+                            </form>
+                        )}
+                    </div>
+                )}
+
+                {notice && <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
+                {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
+
+                <div className="flex justify-end gap-2">
+                    <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
+                </div>
+            </Dialog.Content>
+        </Dialog.Portal>
+    </Dialog.Root>;
+}
