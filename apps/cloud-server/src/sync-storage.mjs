@@ -146,13 +146,13 @@ export function createSyncStorage(env, secret) {
                     return void res.status(403).json({ error: "素材下载链接已过期，请重试。" });
                 }
                 const { rows } = await pool.query(
-                    `SELECT a.id FROM cloud_sync_assets a
-                     JOIN cloud_sync_workspaces w ON w.id = a.workspace
-                     WHERE a.id = $1 AND a.workspace = $2 AND a.epoch = $3
-                       AND a.ready AND NOT a.obsolete AND NOT w.purged AND w.expires_at > clock_timestamp()`,
+                    `SELECT a.id FROM cloud_workspace_assets a
+                     JOIN cloud_workspaces w ON w.id = a.workspace_id
+                     WHERE a.id = $1 AND a.storage_workspace_id = $2 AND a.epoch = $3
+                       AND a.ready AND NOT a.obsolete`,
                     [parsed.id, parsed.workspace, parsed.epoch],
                 );
-                if (!rows.length) return void res.status(404).json({ error: "云端素材不存在或已过期。" });
+                if (!rows.length) return void res.status(404).json({ error: "云端素材不存在或已被清理。" });
                 const file = objectFile(parsed.key);
                 let info;
                 try { info = await stat(file); }
@@ -190,10 +190,10 @@ export function createSyncStorage(env, secret) {
                 }
                 const activeAsset = async () => {
                     const { rows } = await pool.query(
-                        `SELECT a.ready FROM cloud_sync_assets a
-                         JOIN cloud_sync_workspaces w ON w.id = a.workspace
-                         WHERE a.id = $1 AND a.workspace = $2 AND a.epoch = $3
-                           AND NOT a.obsolete AND a.lease_until > clock_timestamp() AND w.expires_at > clock_timestamp()`,
+                        `SELECT a.ready FROM cloud_workspace_assets a
+                         JOIN cloud_workspaces w ON w.id = a.workspace_id
+                         WHERE a.id = $1 AND a.storage_workspace_id = $2 AND a.epoch = $3
+                           AND NOT a.obsolete AND a.lease_until > clock_timestamp()`,
                         [parsed.id, parsed.workspace, parsed.epoch],
                     );
                     return rows[0] ?? null;

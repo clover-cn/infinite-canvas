@@ -82,7 +82,7 @@
             </section>
             <section id="sync" aria-labelledby="sync-title" hidden>
                 <header class="section-head">
-                    <div><h1 id="sync-title" tabindex="-1">云端协同</h1><p>实时开关云端协同服务，并调整工作区配额、限时链接与清理参数。</p></div>
+                    <div><h1 id="sync-title" tabindex="-1">云端协同</h1><p>实时开关云端协同与账号注册，并调整工作区配额、成员上限、限时链接与清理参数。</p></div>
                     <button id="sync-refresh" class="secondary" type="button">刷新状态</button>
                 </header>
                 <div id="sync-summary" class="platforms" aria-live="polite"></div>
@@ -90,7 +90,11 @@
                     <h2>协同配置</h2>
                     <label class="toggle">
                         <input type="checkbox" name="enabled">
-                        <span>开启云端协同（关闭后会暂停同步并断开在线长连接，已配对设备的本机数据不会丢失）</span>
+                        <span>开启云端协同（关闭后会暂停同步并断开在线长连接，已登录设备的本机数据不会丢失）</span>
+                    </label>
+                    <label class="toggle">
+                        <input type="checkbox" name="registrationEnabled">
+                        <span>开放账号注册（默认关闭，仅在需要允许新用户注册时开启）</span>
                     </label>
                     <p id="sync-storage-info" class="hint"></p>
                     <div class="pair">
@@ -102,11 +106,14 @@
                         <label>单条加密记录上限（MiB）<input type="number" name="recordMiB" min="1" max="128" step="1" required></label>
                     </div>
                     <div class="pair">
-                        <label>单工作区设备上限（台）<input type="number" name="devices" min="1" max="100" step="1" required></label>
-                        <label>限时链接有效期（分钟）<input type="number" name="linkMinutes" min="1" max="10080" step="1" required></label>
+                        <label>单协作工作区成员上限（人）<input type="number" name="members" min="2" max="100" step="1" required></label>
+                        <label>单账号协作工作区上限（个）<input type="number" name="sharedWorkspaces" min="1" max="100" step="1" required></label>
                     </div>
                     <div class="pair">
+                        <label>限时链接有效期（分钟）<input type="number" name="linkMinutes" min="1" max="10080" step="1" required></label>
                         <label>单来源请求限流（次/分钟）<input type="number" name="requestsPerMinute" min="10" max="100000" step="1" required></label>
+                    </div>
+                    <div class="pair">
                         <label>过期清理巡检间隔（秒）<input type="number" name="sweepSeconds" min="10" max="86400" step="1" required></label>
                     </div>
                     <div class="form-actions">

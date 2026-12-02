@@ -1,12 +1,18 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import express from "express";
-import { cloudCipherBytes } from "@infinite-canvas/shared/cloud-sync";
+import {
+    CLOUD_INVITE_TTL_SECONDS,
+    cloudCipherBytes,
+    cloudWorkspaceNameSchema,
+} from "@infinite-canvas/shared/cloud-sync";
+import { AuthError, authenticateSession, initializeAuth, mountAuthRoutes, sweepAuth } from "./auth.mjs";
 
-const lifetime = "interval '72 hours'";
 const credential = /^[0-9a-f]{64}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const wrappedKeyPattern = /^[A-Za-z0-9_-]{32,16384}$/;
+const inviteTokenPattern = /^[A-Za-z0-9_-]{32,128}$/;
 const digest = (value) => createHash("sha256").update(value).digest("hex");
-const token = () => randomBytes(32).toString("hex");
+const randomUrlToken = () => randomBytes(32).toString("base64url");
 const sseHeartbeatMs = 25_000;
 
 class SyncError extends Error {
@@ -16,8 +22,8 @@ class SyncError extends Error {
     }
 }
 
-function requireInput(condition) {
-    if (!condition) throw new SyncError(400, "云同步请求格式有误。");
+function requireInput(condition, message = "云同步请求格式有误。") {
+    if (!condition) throw new SyncError(400, message);
 }
 
 async function transact(pool, fn) {
@@ -138,25 +144,39 @@ export class SyncEventHub {
             }
             return;
         }
+        if (event.type === "session_revoked") {
+            for (const entry of [...this.#all]) {
+                if (entry.sessionId === event.sessionId) {
+                    this.#send(entry.res, { type: "session_revoked" });
+                    entry.res.end();
+                }
+            }
+            return;
+        }
+        if (event.type === "account_revoked") {
+            for (const entry of [...this.#all]) {
+                if (entry.accountId === event.accountId) {
+                    this.#send(entry.res, { type: "session_revoked" });
+                    entry.res.end();
+                }
+            }
+            return;
+        }
         const group = this.#workspaces.get(event.workspace);
         if (!group) return;
         for (const entry of [...group]) {
-            if (event.type === "revoked") {
-                if (entry.deviceId === event.deviceId) {
+            if (event.type === "member_revoked") {
+                if (entry.accountId === event.accountId) {
                     this.#send(entry.res, { type: "revoked" });
                     entry.res.end();
                 } else {
-                    this.#send(entry.res, { type: "status" });
+                    this.#send(entry.res, { type: "key_rotated", epoch: event.epoch });
                 }
                 continue;
             }
-            if (event.type === "stale") {
-                if (entry.epoch < event.epoch) {
-                    this.#send(entry.res, { type: "stale", epoch: event.epoch });
-                    entry.res.end();
-                } else {
-                    this.#send(entry.res, { type: "status" });
-                }
+            if (event.type === "deleted") {
+                this.#send(entry.res, { type: "deleted" });
+                entry.res.end();
                 continue;
             }
             this.#send(entry.res, event);
@@ -167,6 +187,14 @@ export class SyncEventHub {
         this.#deliver(event);
         const payload = JSON.stringify({ ...event, origin: this.#instanceId });
         void this.pool.query("SELECT pg_notify('cloud_sync_events', $1)", [payload]).catch(() => {});
+    }
+
+    disconnectSession(sessionId) {
+        this.publish({ type: "session_revoked", sessionId });
+    }
+
+    disconnectAccount(accountId) {
+        this.publish({ type: "account_revoked", accountId });
     }
 
     notifyDisabled() {
@@ -188,120 +216,219 @@ export class SyncEventHub {
     }
 }
 
-export async function initializeSync(pool) {
+export async function initializeSync(pool, { secret, configuredSetup }) {
+    const serverSetup = await initializeAuth(pool, { secret, configuredSetup });
     await pool.query(`
-        CREATE TABLE IF NOT EXISTS cloud_sync_workspaces (
-            id uuid PRIMARY KEY, recovery text NOT NULL UNIQUE,
-            epoch integer NOT NULL DEFAULT 1, expires_at timestamptz NOT NULL,
-            purged boolean NOT NULL DEFAULT false, bytes bigint NOT NULL DEFAULT 0 CHECK (bytes >= 0)
+        CREATE TABLE IF NOT EXISTS cloud_workspaces (
+            id uuid PRIMARY KEY,
+            kind text NOT NULL CHECK (kind IN ('personal', 'shared')),
+            name text NOT NULL,
+            owner_id uuid NOT NULL REFERENCES cloud_accounts ON DELETE CASCADE,
+            epoch integer NOT NULL DEFAULT 1 CHECK (epoch >= 1),
+            bytes bigint NOT NULL DEFAULT 0 CHECK (bytes >= 0),
+            created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+            updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
         );
-        CREATE INDEX IF NOT EXISTS cloud_sync_due ON cloud_sync_workspaces (expires_at) WHERE NOT purged;
-        CREATE TABLE IF NOT EXISTS cloud_sync_devices (
-            id uuid PRIMARY KEY, workspace uuid NOT NULL REFERENCES cloud_sync_workspaces,
-            epoch integer NOT NULL, token text NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        CREATE UNIQUE INDEX IF NOT EXISTS cloud_workspaces_personal_owner
+            ON cloud_workspaces (owner_id) WHERE kind = 'personal';
+        CREATE TABLE IF NOT EXISTS cloud_workspace_members (
+            workspace_id uuid NOT NULL REFERENCES cloud_workspaces ON DELETE CASCADE,
+            account_id uuid NOT NULL REFERENCES cloud_accounts ON DELETE CASCADE,
+            role text NOT NULL CHECK (role IN ('owner', 'editor')),
+            joined_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+            PRIMARY KEY (workspace_id, account_id)
         );
-        CREATE INDEX IF NOT EXISTS cloud_sync_workspace_devices ON cloud_sync_devices (workspace, epoch);
-        CREATE TABLE IF NOT EXISTS cloud_sync_records (
-            workspace uuid NOT NULL REFERENCES cloud_sync_workspaces, slot text NOT NULL,
-            revision uuid NOT NULL, cipher bytea NOT NULL, PRIMARY KEY (workspace, slot)
+        CREATE INDEX IF NOT EXISTS cloud_workspace_members_account ON cloud_workspace_members (account_id);
+        CREATE TABLE IF NOT EXISTS cloud_workspace_member_keys (
+            workspace_id uuid NOT NULL,
+            account_id uuid NOT NULL,
+            epoch integer NOT NULL CHECK (epoch >= 1),
+            wrapped_key text NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+            PRIMARY KEY (workspace_id, account_id, epoch),
+            FOREIGN KEY (workspace_id, account_id) REFERENCES cloud_workspace_members (workspace_id, account_id) ON DELETE CASCADE
         );
-        CREATE TABLE IF NOT EXISTS cloud_sync_assets (
-            id uuid PRIMARY KEY, workspace uuid NOT NULL REFERENCES cloud_sync_workspaces,
-            epoch integer NOT NULL, slot text NOT NULL, bytes bigint NOT NULL CHECK (bytes > 0),
-            plaintext_bytes bigint NOT NULL CHECK (plaintext_bytes >= 0), mime text NOT NULL,
-            lease_until timestamptz NOT NULL, ready boolean NOT NULL DEFAULT false,
-            obsolete boolean NOT NULL DEFAULT false
+        CREATE TABLE IF NOT EXISTS cloud_workspace_invites (
+            id uuid PRIMARY KEY,
+            workspace_id uuid NOT NULL REFERENCES cloud_workspaces ON DELETE CASCADE,
+            created_by uuid NOT NULL REFERENCES cloud_accounts ON DELETE CASCADE,
+            token_hash text NOT NULL UNIQUE,
+            encrypted_bundle text NOT NULL,
+            expires_at timestamptz NOT NULL,
+            claimed_by uuid REFERENCES cloud_accounts ON DELETE SET NULL,
+            claimed_at timestamptz,
+            redeemed_at timestamptz,
+            revoked_at timestamptz,
+            created_at timestamptz NOT NULL DEFAULT clock_timestamp()
         );
-        CREATE UNIQUE INDEX IF NOT EXISTS cloud_sync_asset_slot ON cloud_sync_assets (workspace, epoch, slot) WHERE NOT obsolete;
-        CREATE INDEX IF NOT EXISTS cloud_sync_asset_cleanup ON cloud_sync_assets (lease_until) WHERE obsolete OR NOT ready;
+        CREATE INDEX IF NOT EXISTS cloud_workspace_invites_workspace ON cloud_workspace_invites (workspace_id, expires_at);
+        CREATE TABLE IF NOT EXISTS cloud_workspace_records (
+            workspace_id uuid NOT NULL REFERENCES cloud_workspaces ON DELETE CASCADE,
+            slot text NOT NULL,
+            key_epoch integer NOT NULL DEFAULT 1,
+            revision uuid NOT NULL,
+            cipher bytea NOT NULL,
+            updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+            PRIMARY KEY (workspace_id, slot)
+        );
+        CREATE TABLE IF NOT EXISTS cloud_workspace_assets (
+            id uuid PRIMARY KEY,
+            workspace_id uuid REFERENCES cloud_workspaces ON DELETE SET NULL,
+            storage_workspace_id uuid NOT NULL,
+            epoch integer NOT NULL CHECK (epoch >= 1),
+            slot text NOT NULL,
+            bytes bigint NOT NULL CHECK (bytes > 0),
+            plaintext_bytes bigint NOT NULL CHECK (plaintext_bytes >= 0),
+            mime text NOT NULL,
+            lease_until timestamptz NOT NULL,
+            ready boolean NOT NULL DEFAULT false,
+            obsolete boolean NOT NULL DEFAULT false,
+            counted_in_workspace boolean NOT NULL DEFAULT true
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS cloud_workspace_asset_slot
+            ON cloud_workspace_assets (workspace_id, epoch, slot) WHERE NOT obsolete AND workspace_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS cloud_workspace_asset_lookup
+            ON cloud_workspace_assets (workspace_id, slot, epoch DESC) WHERE ready AND NOT obsolete AND workspace_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS cloud_workspace_asset_cleanup
+            ON cloud_workspace_assets (lease_until) WHERE obsolete OR NOT ready;
         CREATE TABLE IF NOT EXISTS cloud_sync_totals (
-            singleton boolean PRIMARY KEY CHECK (singleton), bytes bigint NOT NULL CHECK (bytes >= 0)
+            singleton boolean PRIMARY KEY CHECK (singleton),
+            bytes bigint NOT NULL CHECK (bytes >= 0)
         );
         INSERT INTO cloud_sync_totals VALUES (true, 0) ON CONFLICT DO NOTHING;
-        CREATE TABLE IF NOT EXISTS cloud_sync_sources (source text PRIMARY KEY, minute bigint NOT NULL, count integer NOT NULL);
+        CREATE TABLE IF NOT EXISTS cloud_sync_sources (
+            source text PRIMARY KEY,
+            minute bigint NOT NULL,
+            count integer NOT NULL
+        );
     `);
+    return { serverSetup };
 }
 
-function state(row) {
-    return { workspace: row.workspace ?? row.id, epoch: row.epoch, expiresAt: row.expires_at, expired: row.expired };
-}
-
-async function newDevice(db, workspace, epoch, maximum) {
-    const { rows } = await db.query("SELECT count(*)::int AS count FROM cloud_sync_devices WHERE workspace = $1 AND epoch = $2", [workspace, epoch]);
-    if (rows[0].count >= maximum) throw new SyncError(409, `此工作区已达到配对设备上限（${maximum} 台），请先移除旧设备后重试。`);
-    const id = randomUUID(), bearer = token();
-    await db.query("INSERT INTO cloud_sync_devices (id, workspace, epoch, token) VALUES ($1, $2, $3, $4)", [id, workspace, epoch, digest(bearer)]);
-    return { id, token: bearer };
-}
-
-async function adjust(db, limits, workspace, amount) {
+async function adjust(db, limits, workspaceId, amount) {
     if (amount === 0) return;
-    const result = await db.query("UPDATE cloud_sync_totals SET bytes = bytes + $1::bigint WHERE ($1::bigint <= 0 OR bytes + $1::bigint <= $2::bigint)", [amount, limits.totalBytes]);
-    if (!result.rowCount) throw new SyncError(507, "全站云存储已达上限，修改已保存到本机，请稍后重试。");
-    if (workspace) {
-        const local = await db.query("UPDATE cloud_sync_workspaces SET bytes = bytes + $2::bigint WHERE id = $1 AND ($2::bigint <= 0 OR bytes + $2::bigint <= $3::bigint)", [workspace, amount, limits.workspaceBytes]);
+    const total = await db.query(
+        "UPDATE cloud_sync_totals SET bytes = GREATEST(0, bytes + $1::bigint) WHERE ($1::bigint <= 0 OR bytes + $1::bigint <= $2::bigint)",
+        [amount, limits.totalBytes],
+    );
+    if (!total.rowCount) throw new SyncError(507, "全站云存储已达上限，修改已保存到本机，请稍后重试。");
+    if (workspaceId) {
+        const local = await db.query(
+            "UPDATE cloud_workspaces SET bytes = GREATEST(0, bytes + $2::bigint) WHERE id = $1 AND ($2::bigint <= 0 OR bytes + $2::bigint <= $3::bigint)",
+            [workspaceId, amount, limits.workspaceBytes],
+        );
         if (!local.rowCount) throw new SyncError(507, "工作区云存储已达上限，修改已保存到本机，请清理部分画布或素材后重试。");
     }
 }
 
-async function touch(db, id) {
-    const { rows } = await db.query(`UPDATE cloud_sync_workspaces SET expires_at = clock_timestamp() + ${lifetime}
-        WHERE id = $1 AND expires_at > clock_timestamp() RETURNING expires_at`, [id]);
-    if (!rows.length) throw new SyncError(410, "云副本已经过期，请从仍保有数据的设备手动恢复。");
-    return rows[0].expires_at;
-}
-
-async function expire(db, limits, id) {
-    const result = await db.query("DELETE FROM cloud_sync_records WHERE workspace = $1 RETURNING octet_length(cipher) AS bytes", [id]);
-    await adjust(db, limits, null, -result.rows.reduce((sum, row) => sum + row.bytes, 0));
-    await db.query("UPDATE cloud_sync_assets SET obsolete = true WHERE workspace = $1 AND NOT obsolete", [id]);
-    await db.query("UPDATE cloud_sync_workspaces SET bytes = 0, purged = true WHERE id = $1", [id]);
-}
-
 function objectKey(row) {
-    return `${row.workspace}/${row.epoch}/${row.id}`;
+    return `${row.storage_workspace_id}/${row.epoch}/${row.id}`;
 }
 
-function secondsRemaining(row, limits) {
-    const seconds = Math.min(limits.linkSeconds, Math.floor((row.expires_at.getTime() - Date.now()) / 1000));
-    if (seconds < 1) throw new SyncError(410, "云副本已经过期，请从仍保有数据的设备手动恢复。");
-    return seconds;
-}
-
-async function authorize(db, req, mode) {
-    const input = /^Bearer ([0-9a-f]{64})$/.exec(req.get("authorization") ?? "")?.[1];
-    if (!input) throw new SyncError(401, "请配对此设备。");
-    const { rows } = await db.query(`SELECT d.id, d.workspace, d.epoch AS device_epoch, w.epoch, w.expires_at, w.purged,
-            w.expires_at <= clock_timestamp() AS expired
-        FROM cloud_sync_devices d JOIN cloud_sync_workspaces w ON w.id = d.workspace
-        WHERE d.token = $1 FOR ${mode === "write" || mode === "restore" ? "UPDATE" : "SHARE"} OF w`, [digest(input)]);
-    const row = rows[0];
-    if (!row) throw new SyncError(401, "此设备已断开配对。");
-    if (mode !== "status") {
-        if (req.get("x-canvas-epoch") !== String(row.epoch) || row.device_epoch !== row.epoch) throw new SyncError(409, "工作区代际已变化，旧同步队列不能写入。");
-        if (row.expired && mode !== "restore") throw new SyncError(410, "云副本已经过期，请从仍保有数据的设备手动恢复。");
+async function authorizeMember(db, req, workspaceId, mode) {
+    requireInput(uuid.test(workspaceId), "工作区标识无效。");
+    const session = await authenticateSession(db, req);
+    const lock = mode === "write" || mode === "owner" ? "FOR UPDATE OF w" : "FOR SHARE OF w";
+    const { rows } = await db.query(
+        `SELECT w.id, w.kind, w.name, w.owner_id, w.epoch, w.bytes, w.updated_at, m.role
+         FROM cloud_workspaces w
+         JOIN cloud_workspace_members m ON m.workspace_id = w.id AND m.account_id = $2
+         WHERE w.id = $1 ${lock}`,
+        [workspaceId, session.account_id],
+    );
+    const workspace = rows[0];
+    if (!workspace) throw new SyncError(403, "您不是该工作区的有效成员或工作区已移除。");
+    if (mode === "owner" && workspace.role !== "owner") {
+        throw new SyncError(403, "仅工作区所有者可以执行此操作。");
     }
-    return row;
+    if (mode === "write") {
+        if (req.get("x-canvas-epoch") !== String(workspace.epoch)) {
+            throw new SyncError(409, "工作区密钥已轮换，请刷新工作区密钥后继续同步。");
+        }
+    }
+    return { session, workspace };
+}
+
+async function readWorkspaceDetail(db, workspace, accountId) {
+    const [membersResult, keysResult, invitesResult] = await Promise.all([
+        db.query(
+            `SELECT m.account_id, a.display_name AS username, a.public_key, m.role, m.joined_at
+             FROM cloud_workspace_members m
+             JOIN cloud_accounts a ON a.id = m.account_id
+             WHERE m.workspace_id = $1
+             ORDER BY CASE WHEN m.role = 'owner' THEN 0 ELSE 1 END, m.joined_at`,
+            [workspace.id],
+        ),
+        db.query(
+            `SELECT epoch, wrapped_key
+             FROM cloud_workspace_member_keys
+             WHERE workspace_id = $1 AND account_id = $2
+             ORDER BY epoch`,
+            [workspace.id, accountId],
+        ),
+        workspace.role === "owner" && workspace.kind === "shared"
+            ? db.query(
+                `SELECT i.id, i.expires_at, i.created_at, a.display_name AS claimed_by
+                 FROM cloud_workspace_invites i
+                 LEFT JOIN cloud_accounts a ON a.id = i.claimed_by
+                 WHERE i.workspace_id = $1
+                   AND i.redeemed_at IS NULL
+                   AND i.revoked_at IS NULL
+                   AND i.expires_at > clock_timestamp()
+                 ORDER BY i.created_at DESC`,
+                [workspace.id],
+            )
+            : Promise.resolve({ rows: [] }),
+    ]);
+    return {
+        id: workspace.id,
+        kind: workspace.kind,
+        name: workspace.name,
+        role: workspace.role,
+        epoch: workspace.epoch,
+        bytes: Number(workspace.bytes),
+        memberCount: membersResult.rows.length,
+        updatedAt: workspace.updated_at instanceof Date ? workspace.updated_at.toISOString() : String(workspace.updated_at),
+        members: membersResult.rows.map((row) => ({
+            accountId: row.account_id,
+            username: row.username,
+            publicKey: row.public_key,
+            role: row.role,
+            joinedAt: row.joined_at instanceof Date ? row.joined_at.toISOString() : String(row.joined_at),
+        })),
+        invites: invitesResult.rows.map((row) => ({
+            id: row.id,
+            expiresAt: row.expires_at instanceof Date ? row.expires_at.toISOString() : String(row.expires_at),
+            createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+            claimedBy: row.claimed_by ?? null,
+        })),
+        keys: keysResult.rows.map((row) => ({
+            epoch: row.epoch,
+            wrappedKey: row.wrapped_key,
+        })),
+    };
 }
 
 export async function readSyncStats(pool, hub) {
-    const [totals, workspaces, devices, assets] = await Promise.all([
+    const [totals, accounts, workspaces, members, assets] = await Promise.all([
         pool.query("SELECT bytes FROM cloud_sync_totals WHERE singleton = true"),
-        pool.query("SELECT count(*)::int AS total, count(*) FILTER (WHERE NOT purged AND expires_at > clock_timestamp())::int AS active FROM cloud_sync_workspaces"),
-        pool.query("SELECT count(*)::int AS count FROM cloud_sync_devices"),
-        pool.query("SELECT count(*)::int AS count FROM cloud_sync_assets WHERE ready AND NOT obsolete"),
+        pool.query("SELECT count(*)::int AS count FROM cloud_accounts"),
+        pool.query("SELECT count(*)::int AS total, count(*) FILTER (WHERE kind = 'shared')::int AS shared FROM cloud_workspaces"),
+        pool.query("SELECT count(*)::int AS count FROM cloud_workspace_members"),
+        pool.query("SELECT count(*)::int AS count FROM cloud_workspace_assets WHERE ready AND NOT obsolete"),
     ]);
     return {
         totalBytes: Number(totals.rows[0]?.bytes ?? 0),
+        accounts: accounts.rows[0]?.count ?? 0,
         workspaces: workspaces.rows[0]?.total ?? 0,
-        activeWorkspaces: workspaces.rows[0]?.active ?? 0,
-        devices: devices.rows[0]?.count ?? 0,
+        sharedWorkspaces: workspaces.rows[0]?.shared ?? 0,
+        members: members.rows[0]?.count ?? 0,
         assets: assets.rows[0]?.count ?? 0,
         sseConnections: hub.connectionCount(),
     };
 }
 
-export function serveSync(app, { pool, settings, storage, hub, secret }) {
+export function serveSync(app, { pool, settings, storage, hub, secret, serverSetup }) {
     storage.mountRoutes(app, { pool, settings });
 
     const router = express.Router();
@@ -311,10 +438,12 @@ export function serveSync(app, { pool, settings, storage, hub, secret }) {
         const cfg = settings.get();
         res.json({
             enabled: cfg.enabled,
+            registrationEnabled: cfg.registrationEnabled,
             limits: {
                 workspaceBytes: cfg.workspaceBytes,
                 assetBytes: cfg.assetBytes,
-                devices: cfg.devices,
+                members: cfg.members,
+                sharedWorkspaces: cfg.sharedWorkspaces,
                 linkSeconds: cfg.linkSeconds,
             },
         });
@@ -340,20 +469,396 @@ export function serveSync(app, { pool, settings, storage, hub, secret }) {
         next();
     });
 
-    const json = express.json();
-    const operation = (mode, fn) => async (req, res) => {
-        const result = await transact(pool, async (db) => fn(db, await authorize(db, req, mode), req));
-        res.json(result);
-    };
+    mountAuthRoutes(router, { pool, settings, hub, secret, serverSetup, transact });
 
-    router.get("/events", async (req, res) => {
-        const initial = await transact(pool, async (db) => {
-            const row = await authorize(db, req, "status");
+    const json = express.json({ limit: "256kb" });
+
+    // 旧版无账号配对接口明确返回 410，引导客户端升级并通过账号从本机重建。
+    router.post(["/devices", "/restore", "/devices/:id/revoke"], (_req, res) => {
+        res.status(410).json({ error: "云端协同已升级为账号登录，请更新客户端并登录账号后从本机建立工作区。" });
+    });
+
+    router.get("/workspaces", async (req, res) => {
+        const session = await authenticateSession(pool, req);
+        const { rows } = await pool.query(
+            `SELECT w.id, w.kind, w.name, m.role, w.epoch, w.bytes, w.updated_at,
+                    (SELECT count(*)::int FROM cloud_workspace_members mm WHERE mm.workspace_id = w.id) AS member_count
+             FROM cloud_workspaces w
+             JOIN cloud_workspace_members m ON m.workspace_id = w.id AND m.account_id = $1
+             ORDER BY CASE WHEN w.kind = 'personal' THEN 0 ELSE 1 END, w.created_at ASC`,
+            [session.account_id],
+        );
+        res.json(rows.map((row) => ({
+            id: row.id,
+            kind: row.kind,
+            name: row.name,
+            role: row.role,
+            epoch: row.epoch,
+            bytes: Number(row.bytes),
+            memberCount: row.member_count,
+            updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
+        })));
+    });
+
+    router.post("/workspaces", json, async (req, res) => {
+        const kind = req.body?.kind;
+        const wrappedKey = req.body?.wrappedKey;
+        requireInput((kind === "personal" || kind === "shared") && typeof wrappedKey === "string" && wrappedKeyPattern.test(wrappedKey), "工作区参数或密钥封套格式有误。");
+        const nameParsed = cloudWorkspaceNameSchema.safeParse(kind === "personal" ? (req.body?.name || "个人工作区") : req.body?.name);
+        if (!nameParsed.success) throw new SyncError(400, nameParsed.error.issues[0]?.message || "工作区名称无效。");
+        const limits = settings.get();
+
+        const detail = await transact(pool, async (db) => {
+            const session = await authenticateSession(db, req);
+            if (kind === "personal") {
+                const existing = await db.query(
+                    "SELECT id FROM cloud_workspaces WHERE owner_id = $1 AND kind = 'personal'",
+                    [session.account_id],
+                );
+                if (existing.rows.length) throw new SyncError(409, "此账号已开启个人工作区同步。");
+            } else {
+                const count = await db.query(
+                    "SELECT count(*)::int AS count FROM cloud_workspaces WHERE owner_id = $1 AND kind = 'shared'",
+                    [session.account_id],
+                );
+                if (count.rows[0].count >= limits.sharedWorkspaces) {
+                    throw new SyncError(409, `每个账号最多创建 ${limits.sharedWorkspaces} 个协作工作区，请先清理旧工作区。`);
+                }
+            }
+            const workspaceId = randomUUID();
             const { rows } = await db.query(
-                "SELECT id, created_at FROM cloud_sync_devices WHERE workspace = $1 AND epoch = $2 ORDER BY created_at",
-                [row.workspace, row.epoch],
+                `INSERT INTO cloud_workspaces (id, kind, name, owner_id, epoch, bytes)
+                 VALUES ($1, $2, $3, $4, 1, 0)
+                 RETURNING id, kind, name, owner_id, epoch, bytes, updated_at`,
+                [workspaceId, kind, nameParsed.data, session.account_id],
             );
-            return { row, status: { ...state(row), device: row.id, devices: rows } };
+            await db.query(
+                "INSERT INTO cloud_workspace_members (workspace_id, account_id, role) VALUES ($1, $2, 'owner')",
+                [workspaceId, session.account_id],
+            );
+            await db.query(
+                "INSERT INTO cloud_workspace_member_keys (workspace_id, account_id, epoch, wrapped_key) VALUES ($1, $2, 1, $3)",
+                [workspaceId, session.account_id, wrappedKey],
+            );
+            return readWorkspaceDetail(db, { ...rows[0], role: "owner" }, session.account_id);
+        });
+        res.status(201).json(detail);
+    });
+
+    router.get("/workspaces/:workspaceId", async (req, res) => {
+        const detail = await transact(pool, async (db) => {
+            const { session, workspace } = await authorizeMember(db, req, req.params.workspaceId, "read");
+            return readWorkspaceDetail(db, workspace, session.account_id);
+        });
+        res.json(detail);
+    });
+
+    router.post("/workspaces/:workspaceId/clear", async (req, res) => {
+        const limits = settings.get();
+        const detail = await transact(pool, async (db) => {
+            const { session, workspace } = await authorizeMember(db, req, req.params.workspaceId, "owner");
+            const deletedRecords = await db.query(
+                "DELETE FROM cloud_workspace_records WHERE workspace_id = $1 RETURNING octet_length(cipher) AS bytes",
+                [workspace.id],
+            );
+            const recordBytes = deletedRecords.rows.reduce((sum, row) => sum + Number(row.bytes), 0);
+            if (recordBytes > 0) await adjust(db, limits, null, -recordBytes);
+            await db.query(
+                `UPDATE cloud_workspace_assets
+                 SET obsolete = true,
+                     counted_in_workspace = false,
+                     lease_until = LEAST(lease_until, clock_timestamp())
+                 WHERE workspace_id = $1 AND (NOT obsolete OR counted_in_workspace)`,
+                [workspace.id],
+            );
+            const { rows } = await db.query(
+                "UPDATE cloud_workspaces SET bytes = 0, updated_at = clock_timestamp() WHERE id = $1 RETURNING *",
+                [workspace.id],
+            );
+            return readWorkspaceDetail(db, { ...rows[0], role: workspace.role }, session.account_id);
+        });
+        hub.publish({ type: "cleared", workspace: req.params.workspaceId });
+        res.json(detail);
+    });
+
+    router.delete("/workspaces/:workspaceId", async (req, res) => {
+        const limits = settings.get();
+        await transact(pool, async (db) => {
+            const { workspace } = await authorizeMember(db, req, req.params.workspaceId, "owner");
+            if (workspace.kind !== "shared") throw new SyncError(400, "个人工作区不能删除，如需释放空间请清理云副本。");
+            const deletedRecords = await db.query(
+                "DELETE FROM cloud_workspace_records WHERE workspace_id = $1 RETURNING octet_length(cipher) AS bytes",
+                [workspace.id],
+            );
+            const recordBytes = deletedRecords.rows.reduce((sum, row) => sum + Number(row.bytes), 0);
+            if (recordBytes > 0) await adjust(db, limits, null, -recordBytes);
+            await db.query(
+                `UPDATE cloud_workspace_assets
+                 SET obsolete = true,
+                     counted_in_workspace = false,
+                     lease_until = LEAST(lease_until, clock_timestamp())
+                 WHERE workspace_id = $1`,
+                [workspace.id],
+            );
+            await db.query("DELETE FROM cloud_workspaces WHERE id = $1", [workspace.id]);
+        });
+        hub.publish({ type: "deleted", workspace: req.params.workspaceId });
+        res.json({ ok: true });
+    });
+
+    router.post("/workspaces/:workspaceId/invites", json, async (req, res) => {
+        const encryptedBundle = req.body?.encryptedBundle;
+        requireInput(typeof encryptedBundle === "string" && wrappedKeyPattern.test(encryptedBundle), "协同码加密载荷无效。");
+        const limits = settings.get();
+        const invite = await transact(pool, async (db) => {
+            const { session, workspace } = await authorizeMember(db, req, req.params.workspaceId, "owner");
+            if (workspace.kind !== "shared") throw new SyncError(400, "个人工作区不支持邀请他人，请先创建协作工作区。");
+            const count = await db.query(
+                "SELECT count(*)::int AS count FROM cloud_workspace_members WHERE workspace_id = $1",
+                [workspace.id],
+            );
+            if (count.rows[0].count >= limits.members) {
+                throw new SyncError(409, `该协作工作区已达到成员上限（${limits.members} 人），请先移除旧成员。`);
+            }
+            const id = randomUUID();
+            const token = randomUrlToken();
+            const { rows } = await db.query(
+                `INSERT INTO cloud_workspace_invites (
+                    id, workspace_id, created_by, token_hash, encrypted_bundle, expires_at
+                ) VALUES (
+                    $1, $2, $3, $4, $5, clock_timestamp() + ($6 * interval '1 second')
+                ) RETURNING id, expires_at, created_at`,
+                [id, workspace.id, session.account_id, digest(token), encryptedBundle, CLOUD_INVITE_TTL_SECONDS],
+            );
+            return {
+                id: rows[0].id,
+                token,
+                expiresAt: rows[0].expires_at instanceof Date ? rows[0].expires_at.toISOString() : String(rows[0].expires_at),
+                createdAt: rows[0].created_at instanceof Date ? rows[0].created_at.toISOString() : String(rows[0].created_at),
+            };
+        });
+        hub.publish({ type: "status", workspace: req.params.workspaceId });
+        res.status(201).json(invite);
+    });
+
+    router.delete("/workspaces/:workspaceId/invites/:inviteId", async (req, res) => {
+        requireInput(uuid.test(req.params.inviteId), "邀请标识无效。");
+        await transact(pool, async (db) => {
+            const { workspace } = await authorizeMember(db, req, req.params.workspaceId, "owner");
+            const updated = await db.query(
+                `UPDATE cloud_workspace_invites
+                 SET revoked_at = clock_timestamp()
+                 WHERE id = $1 AND workspace_id = $2 AND redeemed_at IS NULL AND revoked_at IS NULL`,
+                [req.params.inviteId, workspace.id],
+            );
+            if (!updated.rowCount) throw new SyncError(404, "该协同码不存在、已兑换或已取消。");
+        });
+        hub.publish({ type: "status", workspace: req.params.workspaceId });
+        res.json({ ok: true });
+    });
+
+    // 协同码兑换第一步：在事务中锁定领取账号（防并发抢兑），返回客户端待解密的密钥包。
+    router.post("/invites/claim", json, async (req, res) => {
+        const token = req.body?.token;
+        requireInput(typeof token === "string" && inviteTokenPattern.test(token), "协同码格式无效。");
+        const limits = settings.get();
+        const claimed = await transact(pool, async (db) => {
+            const session = await authenticateSession(db, req);
+            const { rows } = await db.query(
+                `SELECT i.*, w.name AS workspace_name, w.epoch AS workspace_epoch, w.kind AS workspace_kind
+                 FROM cloud_workspace_invites i
+                 JOIN cloud_workspaces w ON w.id = i.workspace_id
+                 WHERE i.token_hash = $1
+                 FOR UPDATE OF i, w`,
+                [digest(token)],
+            );
+            const invite = rows[0];
+            if (!invite || invite.workspace_kind !== "shared") throw new SyncError(404, "协同码无效或已失效。");
+            if (invite.revoked_at) throw new SyncError(410, "该协同码已被所有者取消。");
+            if (invite.redeemed_at) throw new SyncError(409, "该协同码已被兑换。");
+            if (new Date(invite.expires_at).getTime() <= Date.now()) throw new SyncError(410, "该协同码已超过 24 小时有效期。");
+            const existing = await db.query(
+                "SELECT 1 FROM cloud_workspace_members WHERE workspace_id = $1 AND account_id = $2",
+                [invite.workspace_id, session.account_id],
+            );
+            if (existing.rows.length) throw new SyncError(409, "您已经是该协作工作区的成员。");
+            if (invite.claimed_by && invite.claimed_by !== session.account_id) {
+                throw new SyncError(409, "该协同码正在被其他账号兑换或已被占用。");
+            }
+            const count = await db.query(
+                "SELECT count(*)::int AS count FROM cloud_workspace_members WHERE workspace_id = $1",
+                [invite.workspace_id],
+            );
+            if (count.rows[0].count >= limits.members) {
+                throw new SyncError(409, `该协作工作区已达到成员上限（${limits.members} 人）。`);
+            }
+            if (!invite.claimed_by) {
+                await db.query(
+                    "UPDATE cloud_workspace_invites SET claimed_by = $2, claimed_at = clock_timestamp() WHERE id = $1",
+                    [invite.id, session.account_id],
+                );
+            }
+            return {
+                inviteId: invite.id,
+                workspace: { id: invite.workspace_id, name: invite.workspace_name, epoch: invite.workspace_epoch },
+                encryptedBundle: invite.encrypted_bundle,
+            };
+        });
+        res.json(claimed);
+    });
+
+    // 协同码兑换第二步：校验领取锁定归属后，保存成员自己的密钥封套并完成入会。
+    router.post("/invites/:inviteId/complete", json, async (req, res) => {
+        requireInput(uuid.test(req.params.inviteId), "邀请标识无效。");
+        const { token, memberKeys } = req.body ?? {};
+        requireInput(
+            typeof token === "string" && inviteTokenPattern.test(token) &&
+            Array.isArray(memberKeys) && memberKeys.length > 0 && memberKeys.length <= 256 &&
+            memberKeys.every((item) => item && Number.isSafeInteger(item.epoch) && item.epoch >= 1 && typeof item.wrappedKey === "string" && wrappedKeyPattern.test(item.wrappedKey)),
+            "成员密钥封套格式有误。",
+        );
+        const limits = settings.get();
+        const detail = await transact(pool, async (db) => {
+            const session = await authenticateSession(db, req);
+            const { rows } = await db.query(
+                `SELECT i.*, w.id AS w_id, w.kind, w.name, w.owner_id, w.epoch, w.bytes, w.updated_at
+                 FROM cloud_workspace_invites i
+                 JOIN cloud_workspaces w ON w.id = i.workspace_id
+                 WHERE i.id = $1 AND i.token_hash = $2
+                 FOR UPDATE OF i, w`,
+                [req.params.inviteId, digest(token)],
+            );
+            const row = rows[0];
+            if (!row) throw new SyncError(404, "协同码无效或已失效。");
+            if (row.revoked_at) throw new SyncError(410, "该协同码已被所有者取消。");
+            if (row.redeemed_at) throw new SyncError(409, "该协同码已被兑换。");
+            if (new Date(row.expires_at).getTime() <= Date.now()) throw new SyncError(410, "该协同码已过期。");
+            if (row.claimed_by !== session.account_id) throw new SyncError(409, "此协同码已由其他账号锁定。");
+            const epochs = new Set(memberKeys.map((item) => item.epoch));
+            if (epochs.size !== memberKeys.length || !epochs.has(row.epoch)) {
+                throw new SyncError(409, "工作区密钥已更新，请让所有者重新生成协同码。");
+            }
+            const count = await db.query(
+                "SELECT count(*)::int AS count FROM cloud_workspace_members WHERE workspace_id = $1",
+                [row.workspace_id],
+            );
+            if (count.rows[0].count >= limits.members) {
+                throw new SyncError(409, `该协作工作区已达到成员上限（${limits.members} 人）。`);
+            }
+            await db.query(
+                "INSERT INTO cloud_workspace_members (workspace_id, account_id, role) VALUES ($1, $2, 'editor')",
+                [row.workspace_id, session.account_id],
+            );
+            for (const entry of memberKeys) {
+                await db.query(
+                    "INSERT INTO cloud_workspace_member_keys (workspace_id, account_id, epoch, wrapped_key) VALUES ($1, $2, $3, $4)",
+                    [row.workspace_id, session.account_id, entry.epoch, entry.wrappedKey],
+                );
+            }
+            await db.query("UPDATE cloud_workspace_invites SET redeemed_at = clock_timestamp() WHERE id = $1", [row.id]);
+            return readWorkspaceDetail(db, {
+                id: row.w_id,
+                kind: row.kind,
+                name: row.name,
+                owner_id: row.owner_id,
+                epoch: row.epoch,
+                bytes: row.bytes,
+                updated_at: row.updated_at,
+                role: "editor",
+            }, session.account_id);
+        });
+        hub.publish({ type: "status", workspace: detail.id });
+        res.json(detail);
+    });
+
+    // 所有者撤销成员并轮换工作区密钥：新 epoch 密钥封套覆盖全部剩余成员，同时取消旧未兑换协同码。
+    router.post("/workspaces/:workspaceId/members/:accountId/revoke", json, async (req, res) => {
+        requireInput(uuid.test(req.params.accountId), "成员标识无效。");
+        const { expectedEpoch, memberKeys } = req.body ?? {};
+        requireInput(
+            Number.isSafeInteger(expectedEpoch) && expectedEpoch >= 1 &&
+            Array.isArray(memberKeys) && memberKeys.length > 0 &&
+            memberKeys.every((item) => item && typeof item.accountId === "string" && uuid.test(item.accountId) &&
+                typeof item.wrappedKey === "string" && wrappedKeyPattern.test(item.wrappedKey)),
+            "轮换密钥参数有误。",
+        );
+
+        const outcome = await transact(pool, async (db) => {
+            const { session, workspace } = await authorizeMember(db, req, req.params.workspaceId, "owner");
+            if (workspace.kind !== "shared") throw new SyncError(400, "个人工作区无协作成员可撤销。");
+            if (req.params.accountId === session.account_id) throw new SyncError(400, "不能撤销工作区所有者自己。");
+            if (workspace.epoch !== expectedEpoch) throw new SyncError(409, "工作区成员或密钥已发生变化，请刷新后重试。");
+
+            const removed = await db.query(
+                "DELETE FROM cloud_workspace_members WHERE workspace_id = $1 AND account_id = $2 RETURNING account_id",
+                [workspace.id, req.params.accountId],
+            );
+            if (!removed.rowCount) throw new SyncError(404, "该成员已不在工作区中。");
+
+            const remaining = await db.query(
+                "SELECT account_id FROM cloud_workspace_members WHERE workspace_id = $1",
+                [workspace.id],
+            );
+            const expectedIds = new Set(remaining.rows.map((row) => row.account_id));
+            const providedIds = new Set(memberKeys.map((item) => item.accountId));
+            if (expectedIds.size !== providedIds.size || [...expectedIds].some((id) => !providedIds.has(id))) {
+                throw new SyncError(409, "成员列表已变更，请刷新后重试。");
+            }
+
+            const nextEpoch = workspace.epoch + 1;
+            const { rows } = await db.query(
+                "UPDATE cloud_workspaces SET epoch = $2, updated_at = clock_timestamp() WHERE id = $1 RETURNING *",
+                [workspace.id, nextEpoch],
+            );
+            for (const entry of memberKeys) {
+                await db.query(
+                    "INSERT INTO cloud_workspace_member_keys (workspace_id, account_id, epoch, wrapped_key) VALUES ($1, $2, $3, $4)",
+                    [workspace.id, entry.accountId, nextEpoch, entry.wrappedKey],
+                );
+            }
+            // 密钥轮换后使未兑换的旧邀请自动作废，避免旧包不包含新 epoch 密钥。
+            await db.query(
+                "UPDATE cloud_workspace_invites SET revoked_at = clock_timestamp() WHERE workspace_id = $1 AND redeemed_at IS NULL AND revoked_at IS NULL",
+                [workspace.id],
+            );
+            const detail = await readWorkspaceDetail(db, { ...rows[0], role: workspace.role }, session.account_id);
+            return { detail, nextEpoch };
+        });
+
+        hub.publish({
+            type: "member_revoked",
+            workspace: req.params.workspaceId,
+            accountId: req.params.accountId,
+            epoch: outcome.nextEpoch,
+        });
+        res.json(outcome.detail);
+    });
+
+    router.post("/workspaces/:workspaceId/leave", async (req, res) => {
+        const sessionInfo = await transact(pool, async (db) => {
+            const { session, workspace } = await authorizeMember(db, req, req.params.workspaceId, "read");
+            if (workspace.role === "owner") throw new SyncError(400, "所有者不能退出自己的工作区，如需终止请解散工作区。");
+            await db.query(
+                "DELETE FROM cloud_workspace_members WHERE workspace_id = $1 AND account_id = $2",
+                [workspace.id, session.account_id],
+            );
+            return { accountId: session.account_id, epoch: workspace.epoch };
+        });
+        hub.publish({
+            type: "member_revoked",
+            workspace: req.params.workspaceId,
+            accountId: sessionInfo.accountId,
+            epoch: sessionInfo.epoch,
+        });
+        res.json({ ok: true });
+    });
+
+    // SSE 实时事件流：支持工作区记录、素材、成员变更、密钥轮换、撤销与服务暂停推送。
+    router.get("/workspaces/:workspaceId/events", async (req, res) => {
+        const initial = await transact(pool, async (db) => {
+            const { session, workspace } = await authorizeMember(db, req, req.params.workspaceId, "read");
+            const detail = await readWorkspaceDetail(db, workspace, session.account_id);
+            return { session, workspace, detail };
         });
         res.set({
             "Content-Type": "text/event-stream; charset=utf-8",
@@ -364,199 +869,238 @@ export function serveSync(app, { pool, settings, storage, hub, secret }) {
         res.flushHeaders();
         const detach = hub.attach({
             res,
-            workspace: initial.row.workspace,
-            deviceId: initial.row.id,
-            epoch: initial.row.device_epoch,
+            workspace: initial.workspace.id,
+            accountId: initial.session.account_id,
+            sessionId: initial.session.session_id,
+            epoch: initial.workspace.epoch,
         });
         res.once("close", detach);
-        res.write(`data: ${JSON.stringify({ type: "ready", status: initial.status })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: "ready", workspace: initial.detail })}\n\n`);
     });
 
-    router.post("/workspaces", json, async (req, res) => {
-        requireInput(credential.test(req.body?.recovery ?? ""));
-        const limits = settings.get();
-        const result = await transact(pool, async (db) => {
-            const id = randomUUID();
-            const { rows } = await db.query(`INSERT INTO cloud_sync_workspaces (id, recovery, expires_at)
-                VALUES ($1, $2, clock_timestamp() + ${lifetime}) ON CONFLICT (recovery) DO NOTHING RETURNING *`, [id, digest(req.body.recovery)]);
-            if (!rows.length) throw new SyncError(409, "恢复码已用于另一工作区。");
-            return { ...state(rows[0]), ...await newDevice(db, id, rows[0].epoch, limits.devices) };
+    router.get("/workspaces/:workspaceId/records", async (req, res) => {
+        const rows = await transact(pool, async (db) => {
+            const { workspace } = await authorizeMember(db, req, req.params.workspaceId, "read");
+            const result = await db.query(
+                "SELECT slot, revision, key_epoch FROM cloud_workspace_records WHERE workspace_id = $1",
+                [workspace.id],
+            );
+            return result.rows.map((row) => ({ slot: row.slot, revision: row.revision, keyEpoch: row.key_epoch }));
         });
-        res.status(201).json(result);
+        res.json(rows);
     });
 
-    router.post("/devices", json, async (req, res) => {
-        requireInput(credential.test(req.body?.recovery ?? ""));
-        const limits = settings.get();
-        const result = await transact(pool, async (db) => {
-            const { rows } = await db.query(`SELECT *, expires_at <= clock_timestamp() AS expired
-                FROM cloud_sync_workspaces WHERE recovery = $1 FOR UPDATE`, [digest(req.body.recovery)]);
-            if (!rows.length || rows[0].expired) throw new SyncError(401, "恢复码无效或云副本已过期。");
-            return { ...state(rows[0]), ...await newDevice(db, rows[0].id, rows[0].epoch, limits.devices) };
+    router.get("/workspaces/:workspaceId/records/:slot", async (req, res) => {
+        requireInput(credential.test(req.params.slot));
+        const record = await transact(pool, async (db) => {
+            const { workspace } = await authorizeMember(db, req, req.params.workspaceId, "read");
+            const { rows } = await db.query(
+                "SELECT revision, key_epoch, cipher FROM cloud_workspace_records WHERE workspace_id = $1 AND slot = $2",
+                [workspace.id, req.params.slot],
+            );
+            if (!rows.length) throw new SyncError(404, "云端记录不存在。");
+            return { revision: rows[0].revision, keyEpoch: rows[0].key_epoch, cipher: rows[0].cipher.toString("base64url") };
         });
-        hub.publish({ type: "status", workspace: result.workspace });
-        res.status(201).json(result);
+        res.json(record);
     });
 
-    router.get("/status", operation("status", async (db, row) => {
-        const { rows } = await db.query("SELECT id, created_at FROM cloud_sync_devices WHERE workspace = $1 AND epoch = $2 ORDER BY created_at", [row.workspace, row.epoch]);
-        return { ...state(row), device: row.id, devices: rows };
-    }));
-
-    router.post("/restore", async (req, res) => {
-        const limits = settings.get();
-        const result = await transact(pool, async (db) => {
-            const row = await authorize(db, req, "restore");
-            if (!row.expired) throw new SyncError(409, "云副本尚未过期。");
-            if (!row.purged) await expire(db, limits, row.workspace);
-            const { rows } = await db.query(`UPDATE cloud_sync_workspaces SET epoch = epoch + 1,
-                purged = false, expires_at = clock_timestamp() + ${lifetime} WHERE id = $1 RETURNING *`, [row.workspace]);
-            await db.query("UPDATE cloud_sync_devices SET epoch = $2 WHERE id = $1", [row.id, rows[0].epoch]);
-            return state(rows[0]);
-        });
-        hub.publish({ type: "stale", workspace: result.workspace, epoch: result.epoch });
-        res.json(result);
-    });
-
-    router.post("/devices/:id/revoke", async (req, res) => {
-        requireInput(uuid.test(req.params.id));
-        const workspace = await transact(pool, async (db) => {
-            const row = await authorize(db, req, "write");
-            await db.query("DELETE FROM cloud_sync_devices WHERE id = $1 AND workspace = $2", [req.params.id, row.workspace]);
-            return row.workspace;
-        });
-        hub.publish({ type: "revoked", workspace, deviceId: req.params.id });
-        res.json({ ok: true });
-    });
-
-    router.get("/records", operation("read", async (db, row) => {
-        const { rows } = await db.query("SELECT slot, revision FROM cloud_sync_records WHERE workspace = $1", [row.workspace]);
-        return rows;
-    }));
-
-    router.get("/records/:slot", operation("read", async (db, row, req) => {
-        const { rows } = await db.query("SELECT revision, cipher FROM cloud_sync_records WHERE workspace = $1 AND slot = $2", [row.workspace, req.params.slot]);
-        if (!rows.length) throw new SyncError(404, "云端记录不存在。");
-        return { revision: rows[0].revision, cipher: rows[0].cipher.toString("base64url") };
-    }));
-
-    // 动态读取当前单条加密记录上限，确保后台修改后立即生效。
-    router.put("/records/:slot", async (req, res, next) => {
-        await authorize(pool, req, "read");
+    router.put("/workspaces/:workspaceId/records/:slot", async (req, res, next) => {
+        await authorizeMember(pool, req, req.params.workspaceId, "read");
         const limit = Math.ceil(settings.get().recordBytes * 4 / 3) + 256;
         express.json({ limit })(req, res, next);
     }, async (req, res) => {
         const limits = settings.get();
-        const { result, workspace, sourceDevice, expiresAt } = await transact(pool, async (db) => {
-            const row = await authorize(db, req, "write");
+        const { result, workspaceId, sourceSession } = await transact(pool, async (db) => {
+            const { session, workspace } = await authorizeMember(db, req, req.params.workspaceId, "write");
             const { revision, cipher } = req.body ?? {};
             const slot = req.params.slot;
-            requireInput(credential.test(slot) && (revision === null || typeof revision === "string" && uuid.test(revision)) &&
-                typeof cipher === "string" && /^[A-Za-z0-9_-]+$/.test(cipher));
+            requireInput(
+                credential.test(slot) &&
+                (revision === null || (typeof revision === "string" && uuid.test(revision))) &&
+                typeof cipher === "string" && /^[A-Za-z0-9_-]+$/.test(cipher),
+            );
             const encoded = Buffer.from(cipher, "base64url");
             requireInput(encoded.byteLength >= 30);
-            if (encoded.byteLength > limits.recordBytes) throw new SyncError(413, "单条加密记录超过云端大小限制，修改已保存到本机。");
-            const { rows } = await db.query("SELECT revision, octet_length(cipher) AS bytes FROM cloud_sync_records WHERE workspace = $1 AND slot = $2", [row.workspace, slot]);
-            if ((rows[0]?.revision ?? null) !== revision) throw new SyncError(409, "云端记录已更新，请重新读取后合并。");
-            await adjust(db, limits, row.workspace, encoded.byteLength - (rows[0]?.bytes ?? 0));
+            if (encoded.byteLength > limits.recordBytes) {
+                throw new SyncError(413, "单条加密记录超过云端大小限制，修改已保存到本机。");
+            }
+            const { rows } = await db.query(
+                "SELECT revision, octet_length(cipher) AS bytes FROM cloud_workspace_records WHERE workspace_id = $1 AND slot = $2",
+                [workspace.id, slot],
+            );
+            if ((rows[0]?.revision ?? null) !== revision) {
+                throw new SyncError(409, "云端记录已更新，请重新读取后合并。");
+            }
+            await adjust(db, limits, workspace.id, encoded.byteLength - Number(rows[0]?.bytes ?? 0));
             const updated = randomUUID();
-            await db.query(`INSERT INTO cloud_sync_records VALUES ($1, $2, $3, $4)
-                ON CONFLICT (workspace, slot) DO UPDATE SET revision = EXCLUDED.revision, cipher = EXCLUDED.cipher`, [row.workspace, slot, updated, encoded]);
-            const nextExpiry = await touch(db, row.workspace);
-            return { result: { revision: updated }, workspace: row.workspace, sourceDevice: row.id, expiresAt: nextExpiry };
+            await db.query(
+                `INSERT INTO cloud_workspace_records (workspace_id, slot, key_epoch, revision, cipher, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, clock_timestamp())
+                 ON CONFLICT (workspace_id, slot) DO UPDATE SET
+                    key_epoch = EXCLUDED.key_epoch,
+                    revision = EXCLUDED.revision,
+                    cipher = EXCLUDED.cipher,
+                    updated_at = clock_timestamp()`,
+                [workspace.id, slot, workspace.epoch, updated, encoded],
+            );
+            await db.query("UPDATE cloud_workspaces SET updated_at = clock_timestamp() WHERE id = $1", [workspace.id]);
+            return { result: { revision: updated, keyEpoch: workspace.epoch }, workspaceId: workspace.id, sourceSession: session.session_id };
         });
-        hub.publish({ type: "record", workspace, slot: req.params.slot, revision: result.revision, sourceDevice, expiresAt });
+        hub.publish({ type: "record", workspace: workspaceId, slot: req.params.slot, revision: result.revision, sourceSession });
         res.json(result);
     });
 
-    router.get("/assets/:slot", operation("read", async (db, row, req) => {
+    router.get("/workspaces/:workspaceId/assets/:slot", async (req, res) => {
+        requireInput(credential.test(req.params.slot));
         const limits = settings.get();
-        const { rows } = await db.query("SELECT * FROM cloud_sync_assets WHERE workspace = $1 AND epoch = $2 AND slot = $3 AND ready AND NOT obsolete", [row.workspace, row.epoch, req.params.slot]);
-        if (!rows.length) throw new SyncError(404, "云端素材不存在。");
-        const asset = rows[0];
-        return { url: await storage.link(objectKey(asset), "GET", secondsRemaining(row, limits), undefined, req), bytes: Number(asset.plaintext_bytes), mime: asset.mime };
-    }));
+        const asset = await transact(pool, async (db) => {
+            const { workspace } = await authorizeMember(db, req, req.params.workspaceId, "read");
+            const { rows } = await db.query(
+                `SELECT * FROM cloud_workspace_assets
+                 WHERE workspace_id = $1 AND slot = $2 AND ready AND NOT obsolete
+                 ORDER BY epoch DESC LIMIT 1`,
+                [workspace.id, req.params.slot],
+            );
+            if (!rows.length) throw new SyncError(404, "云端素材不存在。");
+            const row = rows[0];
+            return {
+                url: await storage.link(objectKey(row), "GET", limits.linkSeconds, undefined, req),
+                bytes: Number(row.plaintext_bytes),
+                mime: row.mime,
+                keyEpoch: row.epoch,
+            };
+        });
+        res.json(asset);
+    });
 
-    router.post("/assets/:slot", json, operation("write", async (db, row, req) => {
+    router.post("/workspaces/:workspaceId/assets/:slot", json, async (req, res) => {
         const limits = settings.get();
-        const { bytes, plaintextBytes, mime } = req.body ?? {};
-        const slot = req.params.slot;
-        requireInput(credential.test(slot) && Number.isSafeInteger(bytes) && Number.isSafeInteger(plaintextBytes) && plaintextBytes >= 0 && bytes === cloudCipherBytes(plaintextBytes) &&
-            typeof mime === "string" && mime.length <= 255 && /^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+$/.test(mime));
-        if (plaintextBytes > limits.assetBytes || bytes > limits.workspaceBytes) {
-            throw new SyncError(413, "单个素材超过云端大小限制，修改已保存到本机，请清理或压缩素材后重试。");
-        }
-        const query = [row.workspace, row.epoch, slot];
-        const { rows } = await db.query("SELECT * FROM cloud_sync_assets WHERE workspace = $1 AND epoch = $2 AND slot = $3 AND NOT obsolete", query);
-        const asset = rows[0];
-        if (asset) {
-            if (asset.bytes !== String(bytes) || asset.mime !== mime) throw new SyncError(409, "云端已使用此素材标识保存了不同文件。");
-            if (asset.ready) return { ready: true };
-            const remaining = Math.floor((asset.lease_until.getTime() - Date.now()) / 1000);
-            if (remaining < 1) throw new SyncError(409, "上次上传凭证已过期，清理后可重试。");
-            return { id: asset.id, url: await storage.link(objectKey(asset), "PUT", Math.min(remaining, secondsRemaining(row, limits)), bytes, req) };
-        }
-        await adjust(db, limits, row.workspace, bytes);
-        const ttl = secondsRemaining(row, limits);
-        const id = randomUUID();
-        await db.query(`INSERT INTO cloud_sync_assets (id, workspace, epoch, slot, bytes, plaintext_bytes, mime, lease_until)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp() + $8 * interval '1 second')`, [id, ...query, bytes, plaintextBytes, mime, ttl]);
-        return { id, url: await storage.link(objectKey({ ...row, id }), "PUT", ttl, bytes, req) };
-    }));
+        const outcome = await transact(pool, async (db) => {
+            const { workspace } = await authorizeMember(db, req, req.params.workspaceId, "write");
+            const { bytes, plaintextBytes, mime } = req.body ?? {};
+            const slot = req.params.slot;
+            requireInput(
+                credential.test(slot) &&
+                Number.isSafeInteger(bytes) &&
+                Number.isSafeInteger(plaintextBytes) &&
+                plaintextBytes >= 0 &&
+                bytes === cloudCipherBytes(plaintextBytes) &&
+                typeof mime === "string" && mime.length <= 255 &&
+                /^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+$/.test(mime),
+            );
+            if (plaintextBytes > limits.assetBytes || bytes > limits.workspaceBytes) {
+                throw new SyncError(413, "单个素材超过云端大小限制，修改已保存到本机，请清理或压缩素材后重试。");
+            }
+            // 先查是否已有任意有效代际的就绪素材（所有现存成员均持有历史 epoch 密钥，无需重复上传同一内容）。
+            const existingReady = await db.query(
+                `SELECT bytes, mime FROM cloud_workspace_assets
+                 WHERE workspace_id = $1 AND slot = $2 AND ready AND NOT obsolete
+                 ORDER BY epoch DESC LIMIT 1`,
+                [workspace.id, slot],
+            );
+            if (existingReady.rows.length) {
+                if (existingReady.rows[0].bytes !== String(bytes) || existingReady.rows[0].mime !== mime) {
+                    throw new SyncError(409, "云端已使用此素材标识保存了不同文件。");
+                }
+                return { ready: true };
+            }
+            const { rows } = await db.query(
+                `SELECT * FROM cloud_workspace_assets
+                 WHERE workspace_id = $1 AND epoch = $2 AND slot = $3 AND NOT obsolete`,
+                [workspace.id, workspace.epoch, slot],
+            );
+            const asset = rows[0];
+            if (asset) {
+                if (asset.bytes !== String(bytes) || asset.mime !== mime) {
+                    throw new SyncError(409, "云端已使用此素材标识保存了不同文件。");
+                }
+                if (asset.ready) return { ready: true };
+                const remaining = Math.floor((new Date(asset.lease_until).getTime() - Date.now()) / 1000);
+                if (remaining < 1) throw new SyncError(409, "上次上传凭证已过期，清理后可重试。");
+                return { id: asset.id, url: await storage.link(objectKey(asset), "PUT", Math.min(remaining, limits.linkSeconds), bytes, req) };
+            }
+            await adjust(db, limits, workspace.id, bytes);
+            const id = randomUUID();
+            await db.query(
+                `INSERT INTO cloud_workspace_assets (
+                    id, workspace_id, storage_workspace_id, epoch, slot, bytes, plaintext_bytes, mime, lease_until
+                ) VALUES (
+                    $1, $2, $2, $3, $4, $5, $6, $7, clock_timestamp() + ($8 * interval '1 second')
+                )`,
+                [id, workspace.id, workspace.epoch, slot, bytes, plaintextBytes, mime, limits.linkSeconds],
+            );
+            return {
+                id,
+                url: await storage.link(objectKey({ storage_workspace_id: workspace.id, epoch: workspace.epoch, id }), "PUT", limits.linkSeconds, bytes, req),
+            };
+        });
+        res.json(outcome);
+    });
 
-    router.post("/uploads/:id/commit", async (req, res) => {
+    router.post("/workspaces/:workspaceId/uploads/:id/commit", async (req, res) => {
         requireInput(uuid.test(req.params.id));
         const outcome = await transact(pool, async (db) => {
-            const row = await authorize(db, req, "write");
-            const { rows } = await db.query("SELECT * FROM cloud_sync_assets WHERE workspace = $1 AND epoch = $2 AND id = $3 AND NOT obsolete", [row.workspace, row.epoch, req.params.id]);
+            const { session, workspace } = await authorizeMember(db, req, req.params.workspaceId, "write");
+            const { rows } = await db.query(
+                `SELECT * FROM cloud_workspace_assets
+                 WHERE workspace_id = $1 AND epoch = $2 AND id = $3 AND NOT obsolete`,
+                [workspace.id, workspace.epoch, req.params.id],
+            );
             if (!rows.length) throw new SyncError(404, "上传凭证已失效。");
             if (rows[0].ready) return { ready: true };
-            if (await storage.size(objectKey(rows[0])) !== String(rows[0].bytes)) throw new SyncError(409, "对象尚未上传完成或大小不符。");
-            await db.query("UPDATE cloud_sync_assets SET ready = true WHERE id = $1", [req.params.id]);
-            const expiresAt = await touch(db, row.workspace);
-            return { ready: true, workspace: row.workspace, slot: rows[0].slot, sourceDevice: row.id, expiresAt };
+            if (await storage.size(objectKey(rows[0])) !== String(rows[0].bytes)) {
+                throw new SyncError(409, "对象尚未上传完成或大小不符。");
+            }
+            await db.query("UPDATE cloud_workspace_assets SET ready = true WHERE id = $1", [req.params.id]);
+            await db.query("UPDATE cloud_workspaces SET updated_at = clock_timestamp() WHERE id = $1", [workspace.id]);
+            return { ready: true, workspace: workspace.id, slot: rows[0].slot, sourceSession: session.session_id };
         });
         if (outcome.workspace) {
-            hub.publish({ type: "asset", workspace: outcome.workspace, slot: outcome.slot, sourceDevice: outcome.sourceDevice, expiresAt: outcome.expiresAt });
+            hub.publish({ type: "asset", workspace: outcome.workspace, slot: outcome.slot, sourceSession: outcome.sourceSession });
         }
         res.json({ ready: true });
     });
 
     router.use((error, _req, res, next) => {
-        if (!(error instanceof SyncError)) return next(error);
-        res.status(error.status).json({ error: error.message });
+        if (error instanceof SyncError || error instanceof AuthError) {
+            return void res.status(error.status).json({ error: error.message });
+        }
+        next(error);
     });
 }
 
+/** 定期清理过期认证挑战/会话、过期未兑换协同码及过期或已清理的素材对象（不再按 72 小时清理账号工作区）。 */
 export async function sweepSync(pool, settings, storage) {
     const limits = settings.get();
     await pool.query("DELETE FROM cloud_sync_sources WHERE minute < floor(extract(epoch from clock_timestamp())/60)");
-    for (;;) {
-        const expired = await transact(pool, async (db) => {
-            const { rows } = await db.query("SELECT id FROM cloud_sync_workspaces WHERE NOT purged AND expires_at <= clock_timestamp() ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED");
-            if (!rows.length) return false;
-            await expire(db, limits, rows[0].id);
-            return true;
-        });
-        if (!expired) break;
-    }
+    await sweepAuth(pool);
+    await pool.query("DELETE FROM cloud_workspace_invites WHERE expires_at <= clock_timestamp() AND redeemed_at IS NULL");
+
     let cursor = null;
     for (;;) {
-        const { rows } = await pool.query(`SELECT id, workspace FROM cloud_sync_assets
-            WHERE lease_until <= clock_timestamp() AND (obsolete OR NOT ready) AND ($1::uuid IS NULL OR id > $1)
-            ORDER BY id LIMIT 256`, [cursor]);
+        const { rows } = await pool.query(
+            `SELECT id, workspace_id FROM cloud_workspace_assets
+             WHERE lease_until <= clock_timestamp() AND (obsolete OR NOT ready)
+               AND ($1::uuid IS NULL OR id > $1)
+             ORDER BY id LIMIT 256`,
+            [cursor],
+        );
         if (!rows.length) break;
-        for (const { id, workspace } of rows) {
+        for (const { id, workspace_id } of rows) {
             await transact(pool, async (db) => {
-                const locked = await db.query("SELECT epoch, purged FROM cloud_sync_workspaces WHERE id = $1 FOR UPDATE SKIP LOCKED", [workspace]);
-                if (!locked.rows.length) return;
-                const result = await db.query("SELECT * FROM cloud_sync_assets WHERE id = $1 AND lease_until <= clock_timestamp() AND (obsolete OR NOT ready) FOR UPDATE", [id]);
+                if (workspace_id) {
+                    const locked = await db.query("SELECT id FROM cloud_workspaces WHERE id = $1 FOR UPDATE SKIP LOCKED", [workspace_id]);
+                    if (!locked.rows.length) return;
+                }
+                const result = await db.query(
+                    "SELECT * FROM cloud_workspace_assets WHERE id = $1 AND lease_until <= clock_timestamp() AND (obsolete OR NOT ready) FOR UPDATE",
+                    [id],
+                );
                 const asset = result.rows[0];
                 if (!asset) return;
                 await storage.remove(objectKey(asset));
-                const current = locked.rows[0];
-                await adjust(db, limits, current.epoch === asset.epoch && !current.purged ? workspace : null, -Number(asset.bytes));
-                await db.query("DELETE FROM cloud_sync_assets WHERE id = $1", [id]);
+                await adjust(db, limits, asset.counted_in_workspace && asset.workspace_id ? asset.workspace_id : null, -Number(asset.bytes));
+                await db.query("DELETE FROM cloud_workspace_assets WHERE id = $1", [id]);
             }).catch(() => console.error("云端协同对象清理失败，将在后续重试。"));
             cursor = id;
         }

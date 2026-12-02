@@ -163,9 +163,9 @@ function formatBytes(bytes) {
 function renderSync(data) {
     const { config, storage, usage } = data;
     const cards = [
-        ["服务状态", config.enabled ? "已开启" : "已关闭", storage.type === "local" ? "云端本地磁盘存储" : "私有 S3 对象存储"],
+        ["服务状态", config.enabled ? "已开启" : "已关闭", `注册${config.registrationEnabled ? "已开放" : "已关闭"} · ${storage.type === "local" ? "本地磁盘" : "私有 S3"}`],
         ["全站占用", formatBytes(usage.totalBytes), `上限 ${formatBytes(config.totalBytes)} · 素材 ${numbers.format(usage.assets)} 个`],
-        ["活跃工作区", numbers.format(usage.activeWorkspaces), `设备 ${numbers.format(usage.devices)} 台 · 在线 SSE ${numbers.format(usage.sseConnections)}`],
+        ["账号与工作区", `${numbers.format(usage.accounts)} 账号`, `工作区 ${numbers.format(usage.workspaces)}（协作 ${numbers.format(usage.sharedWorkspaces)}）· 成员 ${numbers.format(usage.members)} · SSE ${numbers.format(usage.sseConnections)}`],
     ];
     $("sync-summary").replaceChildren(...cards.map(([title, value, note]) => {
         const card = document.createElement("article");
@@ -173,14 +173,16 @@ function renderSync(data) {
         return card;
     }));
     $("sync-storage-info").textContent = storage.type === "local"
-        ? `当前素材目录：${storage.location}（下载与上传通过云服务自签限时链接传输，受工作区到期时间约束）`
+        ? `当前素材目录：${storage.location}（下载与上传通过云服务自签限时链接传输，账号工作区长期保留直至所有者主动清理）`
         : `当前 S3 存储位置：${storage.location}`;
     syncFields.enabled.checked = Boolean(config.enabled);
+    syncFields.registrationEnabled.checked = Boolean(config.registrationEnabled);
     syncFields.workspaceMiB.value = Math.max(1, Math.round(config.workspaceBytes / MiB));
     syncFields.totalGiB.value = Math.max(1, Math.round(config.totalBytes / GiB));
     syncFields.assetMiB.value = Math.max(1, Math.round(config.assetBytes / MiB));
     syncFields.recordMiB.value = Math.max(1, Math.round(config.recordBytes / MiB));
-    syncFields.devices.value = config.devices;
+    syncFields.members.value = config.members;
+    syncFields.sharedWorkspaces.value = config.sharedWorkspaces;
     syncFields.linkMinutes.value = Math.max(1, Math.round(config.linkSeconds / 60));
     syncFields.requestsPerMinute.value = config.requestsPerMinute;
     syncFields.sweepSeconds.value = config.sweepSeconds;
@@ -344,11 +346,13 @@ syncForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const payload = {
         enabled: syncFields.enabled.checked,
+        registrationEnabled: syncFields.registrationEnabled.checked,
         workspaceBytes: Number(syncFields.workspaceMiB.value) * MiB,
         totalBytes: Number(syncFields.totalGiB.value) * GiB,
         assetBytes: Number(syncFields.assetMiB.value) * MiB,
         recordBytes: Number(syncFields.recordMiB.value) * MiB,
-        devices: Number(syncFields.devices.value),
+        members: Number(syncFields.members.value),
+        sharedWorkspaces: Number(syncFields.sharedWorkspaces.value),
         linkSeconds: Number(syncFields.linkMinutes.value) * 60,
         requestsPerMinute: Number(syncFields.requestsPerMinute.value),
         sweepSeconds: Number(syncFields.sweepSeconds.value),

@@ -23,10 +23,10 @@ const syncStorage = createSyncStorage(process.env, CLOUD_USAGE_SECRET);
 const syncSettings = new SyncSettingsStore(pool, seedSyncSettings(process.env));
 const syncHub = new SyncEventHub(pool, () => syncSettings.reload(true));
 
-await Promise.all([
+const [, , syncAuth] = await Promise.all([
     initializeUsage(pool),
     initializeReleases(pool, CLOUD_RELEASES_FILE),
-    initializeSync(pool),
+    initializeSync(pool, { secret: CLOUD_USAGE_SECRET, configuredSetup: process.env.CLOUD_OPAQUE_SERVER_SETUP }),
     syncStorage.initialize(),
 ]);
 await syncSettings.initialize();
@@ -69,7 +69,7 @@ app.use("/v1", (req, res, next) => {
     if (origin) {
         res.set({
             "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+            "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
             "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Canvas-Epoch, If-None-Match",
         });
     }
@@ -82,6 +82,7 @@ serveSync(app, {
     storage: syncStorage,
     hub: syncHub,
     secret: CLOUD_USAGE_SECRET,
+    serverSetup: syncAuth.serverSetup,
 });
 
 let minute = 0;
