@@ -7,6 +7,7 @@ import {
     CLOUD_LOGIN_FAIL_LIMIT,
     CLOUD_LOGIN_FAIL_WINDOW_SECONDS,
     CLOUD_LOGIN_LOCKOUT_SECONDS,
+    CLOUD_REGISTRATION_INVITE_PREFIX,
     CLOUD_SESSION_MAX_TTL_SECONDS,
     cloudUsernameSchema,
     normalizeCloudUsername,
@@ -16,6 +17,7 @@ const opaque = opaqueModule.default ?? opaqueModule;
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hex64Pattern = /^[0-9a-f]{64}$/;
 const base64urlPattern = /^[A-Za-z0-9_-]{16,8192}$/;
+const regInvitePattern = /^reg1\.[A-Za-z0-9_-]{32,128}$/;
 const maxSessionsPerAccount = 10;
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -67,7 +69,7 @@ function accountView(row) {
     };
 }
 
-/** 初始化 OPAQUE 服务端配置及账号/会话/挑战/限流数据表，返回服务端 OPAQUE setup 字符串。 */
+/** 初始化 OPAQUE 服务端配置及账号/会话/挑战/限流/注册码数据表，返回服务端 OPAQUE setup 字符串。 */
 export async function initializeAuth(pool, { secret, configuredSetup }) {
     await opaque.ready;
     await pool.query(`
@@ -86,19 +88,37 @@ export async function initializeAuth(pool, { secret, configuredSetup }) {
             recovery_verifier text NOT NULL,
             public_key text NOT NULL,
             encrypted_private_key text NOT NULL,
+            disabled boolean NOT NULL DEFAULT false,
+            workspace_bytes_override bigint CHECK (workspace_bytes_override IS NULL OR workspace_bytes_override >= 1048576),
             created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
             updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
         );
+        ALTER TABLE cloud_accounts ADD COLUMN IF NOT EXISTS disabled boolean NOT NULL DEFAULT false;
+        ALTER TABLE cloud_accounts ADD COLUMN IF NOT EXISTS workspace_bytes_override bigint;
+        CREATE TABLE IF NOT EXISTS cloud_registration_invites (
+            id uuid PRIMARY KEY,
+            code_hash text NOT NULL UNIQUE,
+            code_hint text NOT NULL,
+            note text NOT NULL DEFAULT '',
+            expires_at timestamptz NOT NULL,
+            used_by uuid REFERENCES cloud_accounts ON DELETE SET NULL,
+            used_at timestamptz,
+            revoked_at timestamptz,
+            created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        );
+        CREATE INDEX IF NOT EXISTS cloud_registration_invites_expires ON cloud_registration_invites (expires_at);
         CREATE TABLE IF NOT EXISTS cloud_auth_challenges (
             id uuid PRIMARY KEY,
             kind text NOT NULL CHECK (kind IN ('register', 'login', 'recover')),
             username text NOT NULL,
             display_name text NOT NULL,
             account_id uuid,
+            registration_invite_id uuid,
             state text NOT NULL,
             expires_at timestamptz NOT NULL,
             created_at timestamptz NOT NULL DEFAULT clock_timestamp()
         );
+        ALTER TABLE cloud_auth_challenges ADD COLUMN IF NOT EXISTS registration_invite_id uuid;
         CREATE INDEX IF NOT EXISTS cloud_auth_challenges_expires ON cloud_auth_challenges (expires_at);
         CREATE TABLE IF NOT EXISTS cloud_auth_failures (
             bucket text PRIMARY KEY,
@@ -134,13 +154,13 @@ export async function initializeAuth(pool, { secret, configuredSetup }) {
     return decryptServerSetup(secret, reload.rows[0].encrypted_setup);
 }
 
-/** 校验访问令牌并返回会话和账号信息。 */
+/** 校验访问令牌并返回会话和账号信息，已禁用账号直接拒绝访问。 */
 export async function authenticateSession(db, req) {
     const bearer = /^Bearer ([0-9a-f]{64})$/.exec(req.get("authorization") ?? "")?.[1];
     if (!bearer) throw new AuthError(401, "请先登录云端协同账号。");
     const { rows } = await db.query(
         `SELECT s.id AS session_id, s.account_id, s.access_expires_at, s.absolute_expires_at,
-                a.username, a.display_name, a.public_key
+                a.username, a.display_name, a.public_key, a.disabled
          FROM cloud_account_sessions s
          JOIN cloud_accounts a ON a.id = s.account_id
          WHERE s.access_token_hash = $1
@@ -149,6 +169,7 @@ export async function authenticateSession(db, req) {
         [digest(bearer)],
     );
     if (!rows.length) throw new AuthError(401, "登录已过期，请刷新会话或重新登录。");
+    if (rows[0].disabled) throw new AuthError(403, "此账号已被管理员禁用。");
     return rows[0];
 }
 
@@ -214,7 +235,6 @@ async function createSession(db, accountId) {
         ) RETURNING id, access_expires_at, absolute_expires_at`,
         [id, accountId, digest(accessToken), CLOUD_ACCESS_TOKEN_TTL_SECONDS, digest(refreshToken), CLOUD_SESSION_MAX_TTL_SECONDS],
     );
-    // 超出单账号活跃会话上限时自动淘汰最早不活跃的会话，不阻断新设备登录。
     const evicted = await db.query(
         `DELETE FROM cloud_account_sessions
          WHERE id IN (
@@ -241,14 +261,43 @@ function validUsername(raw) {
     return { displayName: parsed.data, username: normalizeCloudUsername(parsed.data) };
 }
 
-/** 挂载账号注册、OPAQUE 登录、密码恢复、令牌续期与退出路由。 */
+async function validateRegistrationInvite(db, inviteCode) {
+    if (typeof inviteCode !== "string" || !inviteCode.trim()) return null;
+    const trimmed = inviteCode.trim();
+    if (!trimmed.startsWith(CLOUD_REGISTRATION_INVITE_PREFIX) || !regInvitePattern.test(trimmed)) {
+        throw new AuthError(400, "一次性注册码格式无效。");
+    }
+    const { rows } = await db.query(
+        `SELECT id, expires_at, used_at, revoked_at
+         FROM cloud_registration_invites
+         WHERE code_hash = $1`,
+        [digest(trimmed)],
+    );
+    const invite = rows[0];
+    if (!invite) throw new AuthError(403, "一次性注册码无效。");
+    if (invite.revoked_at) throw new AuthError(403, "该注册码已被管理员取消。");
+    if (invite.used_at) throw new AuthError(403, "该注册码已被使用。");
+    if (new Date(invite.expires_at).getTime() <= Date.now()) throw new AuthError(403, "该注册码已过期。");
+    return invite.id;
+}
+
+/** 挂载账号注册（支持公开注册与后台一次性注册码）、OPAQUE 登录、密码恢复、令牌续期与退出路由。 */
 export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSetup, transact }) {
     const json = express.json({ limit: "256kb" });
 
     router.post("/auth/register/start", json, async (req, res) => {
-        if (!settings.get().registrationEnabled) {
-            throw new AuthError(403, "当前未开放账号注册，请联系管理员开启。");
+        const publicOpen = settings.get().registrationEnabled;
+        const inviteCode = typeof req.body?.inviteCode === "string" ? req.body.inviteCode.trim() : "";
+        let inviteId = null;
+        if (!publicOpen) {
+            if (!inviteCode) {
+                throw new AuthError(403, "当前未开放公开注册，请输入管理员发放的一次性注册码。");
+            }
+            inviteId = await validateRegistrationInvite(pool, inviteCode);
+        } else if (inviteCode) {
+            inviteId = await validateRegistrationInvite(pool, inviteCode);
         }
+
         const { displayName, username } = validUsername(req.body?.username);
         const registrationRequest = req.body?.registrationRequest;
         requireInput(typeof registrationRequest === "string" && base64urlPattern.test(registrationRequest), "注册请求格式无效。");
@@ -269,17 +318,14 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
 
         const challengeId = randomUUID();
         await pool.query(
-            `INSERT INTO cloud_auth_challenges (id, kind, username, display_name, state, expires_at)
-             VALUES ($1, 'register', $2, $3, '', clock_timestamp() + ($4 * interval '1 second'))`,
-            [challengeId, username, displayName, CLOUD_CHALLENGE_TTL_SECONDS],
+            `INSERT INTO cloud_auth_challenges (id, kind, username, display_name, registration_invite_id, state, expires_at)
+             VALUES ($1, 'register', $2, $3, $4, '', clock_timestamp() + ($5 * interval '1 second'))`,
+            [challengeId, username, displayName, inviteId, CLOUD_CHALLENGE_TTL_SECONDS],
         );
         res.json({ challengeId, registrationResponse: response.registrationResponse });
     });
 
     router.post("/auth/register/finish", json, async (req, res) => {
-        if (!settings.get().registrationEnabled) {
-            throw new AuthError(403, "当前未开放账号注册，请联系管理员开启。");
-        }
         const {
             challengeId,
             registrationRecord,
@@ -304,11 +350,14 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
             const consumed = await db.query(
                 `DELETE FROM cloud_auth_challenges
                  WHERE id = $1 AND kind = 'register' AND expires_at > clock_timestamp()
-                 RETURNING username, display_name`,
+                 RETURNING username, display_name, registration_invite_id`,
                 [challengeId],
             );
             if (!consumed.rows.length) throw new AuthError(401, "注册会话已过期，请重新提交。");
-            const { username, display_name } = consumed.rows[0];
+            const { username, display_name, registration_invite_id } = consumed.rows[0];
+            if (!settings.get().registrationEnabled && !registration_invite_id) {
+                throw new AuthError(403, "当前未开放公开注册，请使用管理员发放的一次性注册码。");
+            }
             const accountId = randomUUID();
             const inserted = await db.query(
                 `INSERT INTO cloud_accounts (
@@ -321,6 +370,17 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
                 [accountId, username, display_name, registrationRecord, encryptedAccountKey, recoveryEncryptedAccountKey, recoveryVerifier, publicKey, encryptedPrivateKey],
             );
             if (!inserted.rows.length) throw new AuthError(409, "该用户名已被注册。");
+            if (registration_invite_id) {
+                const redeemed = await db.query(
+                    `UPDATE cloud_registration_invites
+                     SET used_by = $2, used_at = clock_timestamp()
+                     WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > clock_timestamp()`,
+                    [registration_invite_id, accountId],
+                );
+                if (!redeemed.rowCount) {
+                    throw new AuthError(403, "一次性注册码已失效或已被他人使用。");
+                }
+            }
             const session = await createSession(db, accountId);
             return { accountRow: inserted.rows[0], session };
         });
@@ -345,10 +405,11 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
         await ensureNotLocked(pool, bucket);
 
         const { rows } = await pool.query(
-            "SELECT id, display_name, registration_record FROM cloud_accounts WHERE username = $1",
+            "SELECT id, display_name, registration_record, disabled FROM cloud_accounts WHERE username = $1",
             [username],
         );
         const account = rows[0] ?? null;
+        if (account?.disabled) throw new AuthError(403, "此账号已被管理员禁用。");
 
         let started;
         try {
@@ -407,10 +468,11 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
         const result = await transact(pool, async (db) => {
             await clearFailure(db, bucket);
             const { rows } = await db.query(
-                "SELECT id, display_name, public_key, encrypted_account_key, encrypted_private_key FROM cloud_accounts WHERE id = $1",
+                "SELECT id, display_name, public_key, encrypted_account_key, encrypted_private_key, disabled FROM cloud_accounts WHERE id = $1",
                 [challenge.account_id],
             );
             if (!rows.length) throw new AuthError(401, "账号不存在。");
+            if (rows[0].disabled) throw new AuthError(403, "此账号已被管理员禁用。");
             const session = await createSession(db, rows[0].id);
             return { accountRow: rows[0], session };
         });
@@ -443,11 +505,12 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
         await ensureNotLocked(pool, bucket);
 
         const { rows } = await pool.query(
-            `SELECT id, display_name, recovery_verifier, recovery_encrypted_account_key, public_key, encrypted_private_key
+            `SELECT id, display_name, recovery_verifier, recovery_encrypted_account_key, public_key, encrypted_private_key, disabled
              FROM cloud_accounts WHERE username = $1`,
             [username],
         );
         const account = rows[0];
+        if (account?.disabled) throw new AuthError(403, "此账号已被管理员禁用。");
         const expected = account ? Buffer.from(account.recovery_verifier, "hex") : null;
         const actual = Buffer.from(recoveryVerifier, "hex");
         if (!account || !expected || expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
@@ -517,12 +580,11 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
                      recovery_encrypted_account_key = $4,
                      recovery_verifier = $5,
                      updated_at = clock_timestamp()
-                 WHERE id = $1
+                 WHERE id = $1 AND NOT disabled
                  RETURNING id, display_name, public_key, encrypted_account_key, encrypted_private_key`,
                 [account_id, registrationRecord, encryptedAccountKey, recoveryEncryptedAccountKey, recoveryVerifier],
             );
-            if (!updated.rows.length) throw new AuthError(404, "账号不存在。");
-            // 密码恢复成功后撤销该账号所有旧会话，强迫其他端重新用新密码登录。
+            if (!updated.rows.length) throw new AuthError(403, "账号不存在或已被禁用。");
             await db.query("DELETE FROM cloud_account_sessions WHERE account_id = $1", [account_id]);
             const session = await createSession(db, account_id);
             return { accountRow: updated.rows[0], session };
@@ -547,7 +609,7 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
 
         const result = await transact(pool, async (db) => {
             const { rows } = await db.query(
-                `SELECT s.id, s.account_id, s.absolute_expires_at, a.display_name, a.public_key
+                `SELECT s.id, s.account_id, s.absolute_expires_at, a.display_name, a.public_key, a.disabled
                  FROM cloud_account_sessions s
                  JOIN cloud_accounts a ON a.id = s.account_id
                  WHERE s.refresh_token_hash = $1 AND s.absolute_expires_at > clock_timestamp()
@@ -556,6 +618,7 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
             );
             if (!rows.length) throw new AuthError(401, "登录会话已超过 30 天或已失效，请重新登录。");
             const current = rows[0];
+            if (current.disabled) throw new AuthError(403, "此账号已被管理员禁用。");
             const nextAccessToken = randomToken();
             const nextRefreshToken = randomToken();
             const updated = await db.query(
@@ -610,10 +673,11 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
     });
 }
 
-/** 清理已过期的认证挑战、过期会话及过期登录失败记录。 */
+/** 清理已过期的认证挑战、过期会话、过期未使用注册码及过期登录失败记录。 */
 export async function sweepAuth(pool) {
     await pool.query("DELETE FROM cloud_auth_challenges WHERE expires_at <= clock_timestamp()");
     await pool.query("DELETE FROM cloud_account_sessions WHERE absolute_expires_at <= clock_timestamp()");
+    await pool.query("DELETE FROM cloud_registration_invites WHERE expires_at <= clock_timestamp() AND used_at IS NULL");
     await pool.query(
         `DELETE FROM cloud_auth_failures
          WHERE window_started_at + ($1 * interval '1 second') <= clock_timestamp()

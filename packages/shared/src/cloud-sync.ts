@@ -18,6 +18,8 @@ export const CLOUD_LOGIN_FAIL_LIMIT = 5;
 export const CLOUD_LOGIN_LOCKOUT_SECONDS = 5 * 60;
 export const CLOUD_INVITE_TTL_SECONDS = 24 * 60 * 60;
 export const CLOUD_INVITE_PREFIX = "ic1.";
+export const CLOUD_REGISTRATION_INVITE_TTL_SECONDS = 24 * 60 * 60;
+export const CLOUD_REGISTRATION_INVITE_PREFIX = "reg1.";
 
 /** 协作工作区仅同步共享画布及其引用的素材，个人空间其余数据不进入协作区。 */
 export const cloudSharedSyncCollections = ["projects"] as const;
@@ -63,6 +65,7 @@ export type CloudWorkspaceSummary = {
     role: CloudWorkspaceRole;
     epoch: number;
     bytes: number;
+    quotaBytes?: number;
     memberCount: number;
     updatedAt: string;
 };

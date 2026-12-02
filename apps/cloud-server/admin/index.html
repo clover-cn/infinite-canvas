@@ -30,6 +30,7 @@
                 <button type="button" data-screen="usage" aria-current="page">使用统计</button>
                 <button type="button" data-screen="releases">软件更新</button>
                 <button type="button" data-screen="sync">云端协同</button>
+                <button type="button" data-screen="users">用户管理</button>
                 <button type="button" data-screen="plugins">插件管理</button>
                 <button type="button" data-screen="prompts">提示词管理</button>
             </nav>
@@ -121,6 +122,64 @@
                         <p id="sync-message" class="message" role="status"></p>
                     </div>
                 </form>
+            </section>
+            <section id="users" aria-labelledby="users-title" hidden>
+                <header class="section-head">
+                    <div><h1 id="users-title" tabindex="-1">用户管理</h1><p>查看云端协同账号、调整单用户云空间上限、管控会话与发放一次性注册码。</p></div>
+                    <button id="users-refresh" class="secondary" type="button">刷新列表</button>
+                </header>
+                <div id="users-summary" class="platforms" aria-live="polite"></div>
+                <div class="panel user-invite-panel">
+                    <h2>一次性注册码</h2>
+                    <p class="hint">关闭公开注册时，可生成 24 小时有效、仅可注册一次的注册码定向发放给同事（密码与密钥仍在用户本机生成）。</p>
+                    <form id="reg-invite-form" class="date-form">
+                        <label>备注（可选）<input id="reg-invite-note" placeholder="例如：发给设计师小王" maxlength="80"></label>
+                        <button class="primary" type="submit">生成一次性注册码</button>
+                    </form>
+                    <div id="reg-invite-issued" class="user-issued-code" hidden>
+                        <label>新注册码（仅此一次完整展示）<input id="reg-invite-code" readonly></label>
+                        <button id="reg-invite-copy" class="secondary" type="button">复制注册码</button>
+                    </div>
+                    <p id="reg-invite-message" class="message" role="status"></p>
+                    <div id="reg-invite-list" class="user-invite-list"></div>
+                </div>
+                <div id="user-quota-panel" class="panel user-quota-panel" hidden>
+                    <h2 id="user-quota-title">调整用户云空间上限</h2>
+                    <p id="user-quota-hint" class="hint"></p>
+                    <form id="user-quota-form" class="date-form">
+                        <label>单工作区空间上限（MiB）<input id="user-quota-mib" type="number" min="1" step="1" required></label>
+                        <button class="primary" type="submit">保存上限</button>
+                        <button id="user-quota-reset" class="secondary" type="button">恢复全局默认</button>
+                        <button id="user-quota-cancel" class="secondary" type="button">取消</button>
+                    </form>
+                </div>
+                <div class="panel">
+                    <div class="prompt-heading">
+                        <h2>账号列表</h2>
+                        <form id="user-search-form" class="date-form">
+                            <input id="user-search-input" type="search" placeholder="按用户名搜索" aria-label="按用户名搜索">
+                            <button class="secondary" type="submit">搜索</button>
+                        </form>
+                    </div>
+                    <p id="users-message" class="message" role="status"></p>
+                    <p id="users-list-message" class="message" role="status"></p>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th scope="col">用户名</th>
+                                    <th scope="col">状态</th>
+                                    <th scope="col">工作区</th>
+                                    <th scope="col">云空间（已用 / 上限）</th>
+                                    <th scope="col">活跃会话</th>
+                                    <th scope="col">最近活跃</th>
+                                    <th scope="col">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="user-rows"></tbody>
+                        </table>
+                    </div>
+                </div>
             </section>
             <section id="plugins" aria-labelledby="plugins-title" hidden>
                 <header class="section-head">

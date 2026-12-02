@@ -5,7 +5,17 @@ import { cloudReleaseSchema, cloudUsageDay } from "@infinite-canvas/shared/cloud
 import { PLUGIN_PACKAGE_MAX_BYTES, PluginError } from "@infinite-canvas/shared/plugins";
 import { PluginUploadError } from "./plugin-registry.mjs";
 import { publishRelease, readReleases } from "./releases.mjs";
-import { readSyncStats } from "./sync.mjs";
+import {
+    cancelRegistrationInvite,
+    clearAdminUserCloudData,
+    createRegistrationInvite,
+    deleteAdminUser,
+    forceLogoutAdminUser,
+    listAdminUsers,
+    readSyncStats,
+    setAdminUserDisabled,
+    updateAdminUserQuota,
+} from "./sync.mjs";
 import { readUsage } from "./usage.mjs";
 
 const directory = fileURLToPath(new URL("../admin/", import.meta.url));
@@ -66,6 +76,71 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
             res.json(await syncPayload());
         } catch (error) {
             res.status(400).json({ error: error instanceof Error ? error.message : "保存云端协同配置失败。" });
+        }
+    });
+    const adminSyncError = (res, error, fallback) => {
+        const status = error && typeof error.status === "number" ? error.status : 400;
+        res.status(status).json({ error: error instanceof Error ? error.message : fallback });
+    };
+    admin.get("/users", async (req, res) => {
+        const q = typeof req.query.q === "string" ? req.query.q : "";
+        res.json(await listAdminUsers(pool, syncSettings, q));
+    });
+    admin.put("/users/:id/quota", express.json(), async (req, res) => {
+        try {
+            await updateAdminUserQuota(pool, syncSettings, req.params.id, req.body?.workspaceBytes ?? null);
+            res.json(await listAdminUsers(pool, syncSettings));
+        } catch (error) {
+            adminSyncError(res, error, "调整用户云空间上限失败。");
+        }
+    });
+    admin.put("/users/:id/status", express.json(), async (req, res) => {
+        try {
+            await setAdminUserDisabled(pool, syncHub, req.params.id, req.body?.disabled);
+            res.json(await listAdminUsers(pool, syncSettings));
+        } catch (error) {
+            adminSyncError(res, error, "更新用户状态失败。");
+        }
+    });
+    admin.post("/users/:id/logout", async (req, res) => {
+        try {
+            await forceLogoutAdminUser(pool, syncHub, req.params.id);
+            res.json(await listAdminUsers(pool, syncSettings));
+        } catch (error) {
+            adminSyncError(res, error, "强制下线失败。");
+        }
+    });
+    admin.post("/users/:id/clear", async (req, res) => {
+        try {
+            await clearAdminUserCloudData(pool, syncSettings, syncHub, req.params.id);
+            res.json(await listAdminUsers(pool, syncSettings));
+        } catch (error) {
+            adminSyncError(res, error, "清理用户云副本失败。");
+        }
+    });
+    admin.delete("/users/:id", async (req, res) => {
+        try {
+            await deleteAdminUser(pool, syncSettings, syncHub, req.params.id);
+            res.json(await listAdminUsers(pool, syncSettings));
+        } catch (error) {
+            adminSyncError(res, error, "删除用户失败。");
+        }
+    });
+    admin.post("/registration-invites", express.json(), async (req, res) => {
+        try {
+            const invite = await createRegistrationInvite(pool, req.body?.note);
+            const data = await listAdminUsers(pool, syncSettings);
+            res.status(201).json({ invite, ...data });
+        } catch (error) {
+            adminSyncError(res, error, "生成一次性注册码失败。");
+        }
+    });
+    admin.delete("/registration-invites/:id", async (req, res) => {
+        try {
+            await cancelRegistrationInvite(pool, req.params.id);
+            res.json(await listAdminUsers(pool, syncSettings));
+        } catch (error) {
+            adminSyncError(res, error, "取消注册码失败。");
         }
     });
     admin.get("/plugins", (_req, res) => res.json(plugins.snapshot()));

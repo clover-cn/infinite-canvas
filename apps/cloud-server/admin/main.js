@@ -1,4 +1,5 @@
 import { setupPromptAdmin } from "./prompts.js";
+import { setupUsersAdmin } from "./users.js";
 
 const $ = (id) => document.getElementById(id);
 const platformNames = { web: "Web", android: "Android", harmony: "鸿蒙" };
@@ -19,6 +20,7 @@ let syncRequest;
 let pluginRequest;
 const pendingPluginVisibility = new Set();
 const promptAdmin = setupPromptAdmin(request, () => session);
+const usersAdmin = setupUsersAdmin(request, () => session);
 
 function status(target, text, error = false) {
     $(target).textContent = text;
@@ -44,6 +46,7 @@ function logout(message = "") {
     session?.controller.abort();
     session = undefined;
     promptAdmin.reset();
+    usersAdmin.reset();
     $("workspace").hidden = true;
     $("platforms").replaceChildren();
     $("usage-rows").replaceChildren();
@@ -310,6 +313,7 @@ $("logout").addEventListener("click", () => logout());
 for (const button of document.querySelectorAll("[data-screen]")) button.addEventListener("click", () => {
     screen(button.dataset.screen);
     if (button.dataset.screen === "sync" && session) void loadSync();
+    if (button.dataset.screen === "users" && session) usersAdmin.open();
     if (button.dataset.screen === "plugins" && session) void loadPlugins();
     if (button.dataset.screen === "prompts" && session) promptAdmin.open();
 });
