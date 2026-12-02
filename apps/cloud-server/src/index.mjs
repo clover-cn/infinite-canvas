@@ -4,6 +4,7 @@ import pg from "pg";
 import { cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { serveAdmin } from "./admin.mjs";
 import { createCloudPluginRegistry } from "./plugin-registry.mjs";
+import { createPromptLibrary } from "./prompt-library.mjs";
 import { initializeReleases, readRelease } from "./releases.mjs";
 import { initializeSync, serveSync, sweepSync, SyncEventHub } from "./sync.mjs";
 import { seedSyncSettings, SyncSettingsStore } from "./sync-config.mjs";
@@ -44,7 +45,9 @@ function scheduleArchive() {
 const app = express();
 app.disable("x-powered-by");
 const plugins = await createCloudPluginRegistry(process.env.CLOUD_PLUGINS_DIR || undefined);
+const prompts = await createPromptLibrary(pool, process.env);
 plugins.mount(app);
+prompts.publicRoutes(app);
 const origins = new Set((CLOUD_WEB_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
 if (CLOUD_TRUST_PROXY) app.set("trust proxy", CLOUD_TRUST_PROXY);
 serveAdmin(app, {
@@ -55,6 +58,7 @@ serveAdmin(app, {
     syncStorage,
     syncHub,
     plugins,
+    prompts,
 });
 
 app.use("/v1", (req, res, next) => {

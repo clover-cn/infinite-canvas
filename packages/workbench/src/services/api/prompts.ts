@@ -4,7 +4,8 @@ import localforage from "localforage";
 import { runPromptSource, type RawPrompt } from "./prompt-source-runtime";
 import { usePromptSourceStore } from "@workbench/stores/use-prompt-source-store";
 
-import type { PromptSource } from "./prompt-source-presets";
+import { CLOUD_PROMPT_SOURCE_ID } from "@infinite-canvas/shared/prompts";
+import { effectivePromptSources, type PromptSource } from "./prompt-source-presets";
 
 export type Prompt = RawPrompt & {
     sourceId: string;
@@ -53,7 +54,11 @@ const loadingSources = new Map<PromptSource, Promise<PromptSourceRefreshResult |
 let refreshQueue = Promise.resolve();
 
 function enabledSources() {
-    return usePromptSourceStore.getState().sources.filter((source) => source.enabled);
+    return currentSources().filter((source) => source.enabled);
+}
+
+function currentSources() {
+    return effectivePromptSources(usePromptSourceStore.getState().sources);
 }
 
 function cacheKey(sourceId: string) {
@@ -81,10 +86,10 @@ async function readSourceCache(source: PromptSource) {
 }
 
 async function refreshSourceRecord(source: PromptSource): Promise<PromptSourceRefreshResult | null> {
-    if (!usePromptSourceStore.getState().sources.includes(source)) return null;
+    if (!currentSources().includes(source)) return null;
     const request = new AbortController();
     const unsubscribe = usePromptSourceStore.subscribe(({ sources }) => {
-        if (!sources.includes(source)) request.abort();
+        if (!effectivePromptSources(sources).includes(source)) request.abort();
     });
     try {
         const previous = await readSourceCache(source);
@@ -126,9 +131,14 @@ function getOrStartRefresh(source: PromptSource) {
 
 async function getSourcePrompts(source: PromptSource): Promise<Prompt[]> {
     const cached = await readSourceCache(source);
-    if (!usePromptSourceStore.getState().sources.includes(source)) return [];
+    if (!currentSources().includes(source)) return [];
     if (cached) {
         const stale = Date.now() - cached.fetchedAt >= cacheTtlMs;
+        if (stale && source.id === CLOUD_PROMPT_SOURCE_ID) {
+            await getOrStartRefresh(source).catch(() => undefined);
+            const fresh = await readSourceCache(source);
+            return currentSources().includes(source) ? fresh?.items ?? cached.items : [];
+        }
         if (stale) void getOrStartRefresh(source).catch(() => undefined);
         return withSourceMeta(source, cached.items);
     }
@@ -136,7 +146,7 @@ async function getSourcePrompts(source: PromptSource): Promise<Prompt[]> {
     if (!result) return [];
     if (!result.success) throw new Error(result.lastError);
     const latest = await readSourceCache(source);
-    return usePromptSourceStore.getState().sources.includes(source) ? latest?.items ?? [] : [];
+    return currentSources().includes(source) ? latest?.items ?? [] : [];
 }
 
 async function getAllPrompts(): Promise<Prompt[]> {
@@ -170,13 +180,13 @@ export async function fetchPrompts({ keyword = "", tag = [], category = ALL_PROM
 }
 
 export async function fetchSourcePrompts(sourceId: string): Promise<Prompt[]> {
-    const source = usePromptSourceStore.getState().sources.find((item) => item.id === sourceId);
+    const source = currentSources().find((item) => item.id === sourceId);
     if (!source) throw new Error("提示词来源不存在");
     return getSourcePrompts(source);
 }
 
 export async function refreshSource(sourceId: string): Promise<PromptSourceRefreshResult> {
-    const source = usePromptSourceStore.getState().sources.find((item) => item.id === sourceId);
+    const source = currentSources().find((item) => item.id === sourceId);
     if (!source) throw new Error("提示词来源不存在");
     const result = await getOrStartRefresh(source);
     if (!result) throw new Error("提示词来源已更改，请重新拉取。");
@@ -203,7 +213,7 @@ export async function refreshDueSources(maxAgeMs: number): Promise<PromptSourceR
 
 export async function fetchPromptSourceStatuses(): Promise<Record<string, PromptSourceStatus>> {
     const entries = await Promise.all(
-        usePromptSourceStore.getState().sources.map(async (source) => {
+        currentSources().map(async (source) => {
             const cache = await readSourceCache(source);
             return [source.id, { sourceId: source.id, count: cache?.items?.length || 0, lastSuccessAt: cache?.lastSuccessAt || "", lastError: cache?.lastError ? refreshFailure : "" }] as const;
         }),

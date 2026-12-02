@@ -31,6 +31,7 @@
                 <button type="button" data-screen="releases">软件更新</button>
                 <button type="button" data-screen="sync">云端协同</button>
                 <button type="button" data-screen="plugins">插件管理</button>
+                <button type="button" data-screen="prompts">提示词管理</button>
             </nav>
             <button id="logout" class="logout" type="button">退出后台</button>
         </aside>
@@ -146,6 +147,84 @@
                             <thead><tr><th scope="col">插件</th><th scope="col">版本</th><th scope="col">兼容范围</th><th scope="col">插件 API</th><th scope="col">来源</th><th scope="col">客户端可见</th></tr></thead>
                             <tbody id="plugin-rows"></tbody>
                         </table>
+                    </div>
+                </div>
+            </section>
+            <section id="prompts" aria-labelledby="prompts-title" hidden>
+                <header class="section-head">
+                    <div><h1 id="prompts-title" tabindex="-1">提示词管理</h1><p>从来源挑选提示词，或编写新条目并发布到公共库。</p></div>
+                    <div class="form-actions" aria-label="提示词管理视图">
+                        <button class="secondary" type="button" data-prompt-tab="sources" aria-pressed="true">来源列表</button>
+                        <button class="secondary" type="button" data-prompt-tab="library" aria-pressed="false">公共库</button>
+                    </div>
+                </header>
+                <p id="prompt-status" class="message prompt-status" role="status"></p>
+                <div id="prompt-sources" class="prompt-layout">
+                    <div class="panel prompt-stack">
+                        <div class="prompt-heading"><h2>来源列表</h2><button id="prompt-source-new" class="secondary" type="button">新增来源</button></div>
+                        <div id="prompt-source-list" class="prompt-stack"></div>
+                        <form id="prompt-source-form" class="prompt-stack" hidden>
+                            <h2 id="prompt-source-heading">新增来源</h2>
+                            <label>名称<input name="name" required></label>
+                            <label>JSON 地址<input name="url" type="url" placeholder="https://" required></label>
+                            <label>来源主页<input name="homepage" type="url" placeholder="https://"></label>
+                            <label class="toggle"><input name="enabled" type="checkbox" checked>启用来源</label>
+                            <div class="form-actions">
+                                <button class="primary" type="submit">保存来源</button>
+                                <button id="prompt-source-cancel" class="secondary" type="button">取消</button>
+                            </div>
+                        </form>
+                    </div>
+                    <div class="panel prompt-stack">
+                        <h2 id="prompt-candidate-title">候选提示词</h2>
+                        <p id="prompt-choose-source" class="hint">选择一个来源查看候选，或手动拉取最新内容。</p>
+                        <div id="prompt-candidate-panel" class="prompt-stack" hidden>
+                            <label>搜索候选<input id="prompt-candidate-search" type="search" placeholder="标题、正文或标签"></label>
+                            <div class="form-actions">
+                                <button id="prompt-import" class="primary" type="button">选入草稿</button>
+                                <span id="prompt-candidate-count" class="hint"></span>
+                            </div>
+                            <div id="prompt-candidate-list" class="prompt-stack"></div>
+                            <div class="form-actions">
+                                <button id="prompt-candidate-prev" class="secondary" type="button">上一页</button>
+                                <span id="prompt-candidate-page" class="hint"></span>
+                                <button id="prompt-candidate-next" class="secondary" type="button">下一页</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div id="prompt-library" class="prompt-layout" hidden>
+                    <div class="panel prompt-stack">
+                        <div class="prompt-heading"><h2>公共库</h2><button id="prompt-draft-new" class="primary" type="button">新建提示词</button></div>
+                        <label>搜索条目<input id="prompt-library-search" type="search" placeholder="标题或标签"></label>
+                        <div id="prompt-entry-list" class="prompt-stack"></div>
+                    </div>
+                    <div class="panel prompt-stack">
+                        <p id="prompt-editor-empty" class="hint">选择条目继续编辑，或新建提示词。</p>
+                        <form id="prompt-draft-form" class="prompt-stack" hidden>
+                            <h2 id="prompt-draft-heading">提示词草稿</h2>
+                            <p id="prompt-entry-attribution" class="hint" hidden></p>
+                            <label>标题<input name="title" required></label>
+                            <label>提示词<textarea name="prompt" rows="7" required></textarea></label>
+                            <label>描述<textarea name="description" rows="2"></textarea></label>
+                            <label>标签<input name="tags" placeholder="用逗号分隔"></label>
+                            <label>封面地址<input name="coverUrl" placeholder="可留空"></label>
+                            <label>参考图地址<textarea name="references" rows="3" placeholder="每行一个。移除该行可取消选用。"></textarea></label>
+                            <div class="pair">
+                                <label>上传图片<input name="image" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif"></label>
+                                <label>图片用途<select name="imageRole"><option value="cover">封面</option><option value="reference">参考图</option></select></label>
+                            </div>
+                            <div class="prompt-stack">
+                                <h2>图片预览</h2>
+                                <div id="prompt-draft-images" class="prompt-image-gallery"></div>
+                            </div>
+                            <div class="form-actions">
+                                <button id="prompt-image-upload" class="secondary" type="button">上传图片</button>
+                                <button class="secondary" type="submit">保存草稿</button>
+                                <button id="prompt-publish" class="primary" type="button">发布</button>
+                                <button id="prompt-unpublish" class="secondary" type="button" hidden>下架</button>
+                            </div>
+                        </form>
                     </div>
                 </div>
             </section>

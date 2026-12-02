@@ -1,3 +1,5 @@
+import { setupPromptAdmin } from "./prompts.js";
+
 const $ = (id) => document.getElementById(id);
 const platformNames = { web: "Web", android: "Android", harmony: "鸿蒙" };
 const channelNames = { stable: "正式", preview: "预览" };
@@ -16,6 +18,7 @@ let usageRequest;
 let syncRequest;
 let pluginRequest;
 const pendingPluginVisibility = new Set();
+const promptAdmin = setupPromptAdmin(request, () => session);
 
 function status(target, text, error = false) {
     $(target).textContent = text;
@@ -40,6 +43,7 @@ function screen(name) {
 function logout(message = "") {
     session?.controller.abort();
     session = undefined;
+    promptAdmin.reset();
     $("workspace").hidden = true;
     $("platforms").replaceChildren();
     $("usage-rows").replaceChildren();
@@ -63,11 +67,11 @@ function logout(message = "") {
     $("token").focus();
 }
 
-async function request(path, options = {}, active = session) {
+async function request(path, options = {}, active = session, responseType = "json") {
     const response = await fetch(`/v1/admin/${path}`, {
         ...options, cache: "no-store", credentials: "omit", redirect: "error",
         headers: { ...options.headers, Authorization: `Bearer ${active.token}` },
-        signal: active.controller.signal,
+        signal: options.signal ? AbortSignal.any([options.signal, active.controller.signal]) : active.controller.signal,
     });
     if (response.status === 401) {
         if (active === session) logout("管理令牌不正确或已失效。");
@@ -77,7 +81,7 @@ async function request(path, options = {}, active = session) {
         const body = await response.json().catch(() => undefined);
         throw new Error(body?.error ?? `请求失败（${response.status}），请重试。`);
     }
-    return response.json();
+    return responseType === "blob" ? response.blob() : response.json();
 }
 
 function renderUsage(rows, days) {
@@ -305,6 +309,7 @@ for (const button of document.querySelectorAll("[data-screen]")) button.addEvent
     screen(button.dataset.screen);
     if (button.dataset.screen === "sync" && session) void loadSync();
     if (button.dataset.screen === "plugins" && session) void loadPlugins();
+    if (button.dataset.screen === "prompts" && session) promptAdmin.open();
 });
 $("plugins-sync").addEventListener("click", () => void loadPlugins(true));
 $("plugins-refresh").addEventListener("click", () => void loadPlugins());

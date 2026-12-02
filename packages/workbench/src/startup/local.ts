@@ -16,12 +16,11 @@ import { refreshLocalLanState } from "../services/storage/lan-sync";
 import { loadWorkbenchDevice } from "../services/workbench-device";
 
 export async function startLocal() {
-    const [response] = await Promise.all([fetch("/api/storage/projects"), loadWorkbenchDevice()]);
+    const [response] = await Promise.all([fetch("/api/storage/projects"), loadWorkbenchDevice(), refreshLocalLanState().catch(() => {})]);
     if (!response.ok) throw new Error("WORKSPACE_UNAVAILABLE");
     initializeLanWorkspace();
     const storage = createHttpStorage();
     initializeStorage(storage);
-    void refreshLocalLanState().catch(() => {});
     initializeStorageInspection(createHttpStorageInspection());
     initializeWorkspaceConfig(createHttpWorkspaceConfig());
     await loadWorkspaceConfig();

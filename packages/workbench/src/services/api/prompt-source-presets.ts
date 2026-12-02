@@ -1,15 +1,9 @@
 import { nanoid } from "nanoid";
-
-export type PromptSource = {
-    id: string;
-    name: string;
-    url: string;
-    homepage: string;
-    enabled: boolean;
-    builtIn: boolean;
-};
-
-const PROMPT_REGISTRY_SOURCE_BASE = "https://raw.githubusercontent.com/yukkcat/image-prompts/main/dist/sources";
+import type { PromptSource } from "@infinite-canvas/shared/prompts";
+import { CLOUD_PROMPT_INDEX_PATH, CLOUD_PROMPT_SOURCE_ID } from "@infinite-canvas/shared/prompts";
+import { cloudServerAddress } from "../cloud-runtime";
+import { getLanSyncStatus } from "../storage/lan-sync";
+export { DEFAULT_PROMPT_SOURCES, type PromptSource } from "@infinite-canvas/shared/prompts";
 
 export function createPromptSource(source?: Partial<PromptSource>): PromptSource {
     return {
@@ -22,16 +16,14 @@ export function createPromptSource(source?: Partial<PromptSource>): PromptSource
     };
 }
 
-export const DEFAULT_PROMPT_SOURCES: PromptSource[] = [
-    registrySource("banana-prompt-quicker", "Banana Prompt Quicker", "https://glidea.github.io/banana-prompt-quicker/"),
-    registrySource("davidwu-gpt-image2-prompts", "DavidWu GPT Image 2", "https://github.com/davidwuw0811-boop/awesome-gpt-image2-prompts"),
-    registrySource("freestylefly-gpt-image-2", "Freestylefly GPT Image 2", "https://github.com/freestylefly/awesome-gpt-image-2"),
-    registrySource("awesome-gpt-image", "Awesome GPT Image", "https://github.com/ZeroLu/awesome-gpt-image"),
-    registrySource("awesome-gpt4o-image-prompts", "Awesome GPT-4o", "https://github.com/ImgEdify/Awesome-GPT4o-Image-Prompts"),
-    registrySource("youmind-gpt-image-2", "YouMind GPT Image 2", "https://github.com/YouMind-OpenLab/awesome-gpt-image-2"),
-    registrySource("youmind-nano-banana-pro", "YouMind Nano Banana Pro", "https://github.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts"),
-];
+let publicSource: PromptSource | undefined;
 
-function registrySource(id: string, name: string, homepage: string): PromptSource {
-    return { id, name, url: `${PROMPT_REGISTRY_SOURCE_BASE}/${id}.json`, homepage, enabled: true, builtIn: true };
+export function effectivePromptSources(sources: PromptSource[]) {
+    const cloud = cloudServerAddress() || getLanSyncStatus().cloudServiceUrl;
+    if (!cloud) return sources;
+    const url = new URL(CLOUD_PROMPT_INDEX_PATH, cloud).href;
+    if (publicSource?.url !== url) {
+        publicSource = { id: CLOUD_PROMPT_SOURCE_ID, name: "公共提示词库", url, homepage: "", enabled: true, builtIn: true };
+    }
+    return [publicSource, ...sources.filter((source) => !source.builtIn)];
 }

@@ -12,7 +12,8 @@ import { SettingsNetworkSwitch } from "./settings-network-controls";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { fetchPromptSourceStatuses, refreshAllSources, refreshSource } from "@workbench/services/api/prompts";
 import { PROMPT_SOURCE_INTERVALS, usePromptSourceStore } from "@workbench/stores/use-prompt-source-store";
-import type { PromptSource } from "@workbench/services/api/prompt-source-presets";
+import { CLOUD_PROMPT_SOURCE_ID } from "@infinite-canvas/shared/prompts";
+import { effectivePromptSources, type PromptSource } from "@workbench/services/api/prompt-source-presets";
 import "./config-network.css";
 
 const STATUS_QUERY_KEY = ["prompt-source-statuses"];
@@ -20,7 +21,8 @@ const intervalLabels: Record<number, string> = { 0: "关闭定时", 30: "每 30 
 
 export function ConfigPromptSources({ signal }: { signal: AbortSignal }) {
     const queryClient = useQueryClient();
-    const sources = usePromptSourceStore((state) => state.sources);
+    const configuredSources = usePromptSourceStore((state) => state.sources);
+    const sources = effectivePromptSources(configuredSources);
     const schedule = usePromptSourceStore((state) => state.schedule);
     const addSource = usePromptSourceStore((state) => state.addSource);
     const saveSource = usePromptSourceStore((state) => state.saveSource);
@@ -71,10 +73,10 @@ export function ConfigPromptSources({ signal }: { signal: AbortSignal }) {
         try {
             const result = await refreshSource(source.id);
             await invalidatePrompts();
-            if (!signal.aborted && usePromptSourceStore.getState().sources.includes(source)) toast.success(`「${source.name}」已更新 ${result.count} 条`, workbenchMessageOptions.success);
+            if (!signal.aborted && effectivePromptSources(usePromptSourceStore.getState().sources).includes(source)) toast.success(`「${source.name}」已更新 ${result.count} 条`, workbenchMessageOptions.success);
         } catch {
             await queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY });
-            if (!signal.aborted && usePromptSourceStore.getState().sources.includes(source)) toast.error("更新失败，已保留旧缓存", workbenchMessageOptions.error);
+            if (!signal.aborted && effectivePromptSources(usePromptSourceStore.getState().sources).includes(source)) toast.error("更新失败，已保留旧缓存", workbenchMessageOptions.error);
         } finally {
             if (!signal.aborted) setRefreshingSources((current) => current.filter((item) => item !== source));
         }
@@ -132,9 +134,9 @@ export function ConfigPromptSources({ signal }: { signal: AbortSignal }) {
                     const busy = refreshingSources.includes(source);
                     return (
                         <div key={source.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-4 py-3">
-                            <SettingsNetworkSwitch size="sm" aria-label={`启用${source.name}`} checked={source.enabled} onCheckedChange={(checked) => {
+                            {source.id !== CLOUD_PROMPT_SOURCE_ID && <SettingsNetworkSwitch size="sm" aria-label={`启用${source.name}`} checked={source.enabled} onCheckedChange={(checked) => {
                                 if (saveChange(() => toggleSource(source.id, checked), "来源开关未保存，请重试。")) void invalidatePrompts();
-                            }} />
+                            }} />}
                             <div className="min-w-0 flex-[1_1_220px]">
                                 <div className="flex min-w-0 items-center gap-2">
                                     <span className="truncate text-sm font-semibold">{source.name}</span>

@@ -17,12 +17,12 @@ function validDay(value) {
     return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncStorage, syncHub, plugins }) {
+export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncStorage, syncHub, plugins, prompts }) {
     app.get("/", (_req, res) => res.redirect("/admin/"));
     app.use("/admin", (_req, res, next) => {
         res.set({
             "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
         });
@@ -91,5 +91,6 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
             res.status(400).json({ error: error.message });
         }
     });
+    prompts.adminRoutes(admin);
     app.use("/v1/admin", admin);
 }
