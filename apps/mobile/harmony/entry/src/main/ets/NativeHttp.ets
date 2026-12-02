@@ -229,7 +229,7 @@ class RequestTicket {
           : this.request.purpose === 'cloud-sync' ? cloudSyncHeaders.includes(name)
           : this.request.purpose === 'object-upload' || this.request.purpose === 'usage' ? name === 'content-type' : modelHeaders.includes(name)) headers[name] = field[1];
       }
-      const method: rcp.HttpMethod = this.request.method === 'POST' ? 'POST' : this.request.method === 'PUT' ? 'PUT' : this.request.method === 'HEAD' ? 'HEAD' : 'GET';
+      const method: rcp.HttpMethod = this.request.method === 'POST' ? 'POST' : this.request.method === 'PUT' ? 'PUT' : this.request.method === 'DELETE' ? 'DELETE' : this.request.method === 'HEAD' ? 'HEAD' : 'GET';
       let content: rcp.RequestContent | undefined = this.request.body ?? undefined;
       const parts = this.request.parts;
       const cipher = this.request.cloudCipher;
@@ -260,7 +260,7 @@ class RequestTicket {
       }
       // RCP 从 API 20 起提供独立的响应状态回调，低版本使用完整响应。
       const syncEvents = lan && this.request.url.endsWith('/api/lan/sync/events') ||
-        this.request.purpose === 'cloud-sync' && this.request.url.endsWith('/v1/sync/events');
+        this.request.purpose === 'cloud-sync' && this.request.url.includes('/v1/sync/') && this.request.url.endsWith('/events');
       if (syncEvents && deviceInfo.sdkApiVersion < 20) {
         if (this.head) respond(this.head, 501, '');
         this.head = undefined;
@@ -366,7 +366,7 @@ export class NativeHttp {
         request.purpose === 'usage' && request.method === 'POST' && !destination && request.body !== null &&
           endpoint.pathname.endsWith('/v1/usage') ||
         request.purpose === 'cloud-sync' && endpoint.pathname.includes('/v1/sync/') && !endpoint.search && !destination && !parts &&
-          (request.method === 'GET' || request.method === 'POST' || request.method === 'PUT') ||
+          (request.method === 'GET' || request.method === 'POST' || request.method === 'PUT' || request.method === 'DELETE') ||
         request.purpose === 'cloud-asset' && cipher !== undefined &&
           (endpoint.search.includes('X-Amz-Signature=') || endpoint.pathname.includes('/v1/sync/objects/') && endpoint.search.includes('sig=')) &&
           request.headers.length === 0 && request.body === null &&

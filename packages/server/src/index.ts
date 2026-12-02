@@ -190,51 +190,162 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                     res.status(400).json({ message: error instanceof Error ? error.message : "无法连接云服务，请检查网络后重新打开。" });
                 }
             });
-            app.get("/api/lan/cloud/recovery", (_req, res) => res.json({ code: cloudClient.recoveryCode() }));
-            app.post("/api/lan/cloud/open", async (req, res) => {
-                const { create, code } = req.body ?? {};
-                if (typeof create !== "boolean" || (code !== undefined && typeof code !== "string")) {
-                    return void res.status(400).json({ message: "请求参数格式有误。" });
+            app.post("/api/lan/cloud/register", async (req, res) => {
+                const { username, password } = req.body ?? {};
+                if (typeof username !== "string" || typeof password !== "string") {
+                    return void res.status(400).json({ message: "请输入用户名和密码。" });
                 }
                 try {
-                    const result = await queueLan(async () => {
-                        if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再开启云端同步。");
-                        if (lanClient.active()) await lanClient.disconnect();
-                        return cloudClient.open(create, code ?? "");
-                    });
-                    res.json({ code: result.code, state: lanSnapshot() });
+                    const result = await queueLan(() => cloudClient.register(username, password));
+                    res.json({ recoveryKey: result.recoveryKey, state: lanSnapshot() });
                 } catch (error) {
-                    if (error instanceof LanConflictError) return void res.status(409).json({ message: error.message });
-                    res.status(400).json({ message: error instanceof Error ? error.message : "无法连接云端工作区。" });
+                    res.status(400).json({ message: error instanceof Error ? error.message : "注册账号失败。" });
                 }
             });
-            app.post("/api/lan/cloud/reconnect", async (_req, res) => {
+            app.post("/api/lan/cloud/login", async (req, res) => {
+                const { username, password } = req.body ?? {};
+                if (typeof username !== "string" || typeof password !== "string") {
+                    return void res.status(400).json({ message: "请输入用户名和密码。" });
+                }
+                try {
+                    await queueLan(async () => {
+                        const autoConnect = !lan && !lanClient.active();
+                        await cloudClient.login(username, password, autoConnect);
+                    });
+                    res.json(lanSnapshot());
+                } catch (error) {
+                    res.status(400).json({ message: error instanceof Error ? error.message : "登录失败。" });
+                }
+            });
+            app.post("/api/lan/cloud/recover", async (req, res) => {
+                const { username, recoveryKey, newPassword } = req.body ?? {};
+                if (typeof username !== "string" || typeof recoveryKey !== "string" || typeof newPassword !== "string") {
+                    return void res.status(400).json({ message: "请完整填写用户名、紧急恢复密钥和新密码。" });
+                }
+                try {
+                    const result = await queueLan(() => cloudClient.recoverPassword(username, recoveryKey, newPassword));
+                    res.json({ recoveryKey: result.recoveryKey, state: lanSnapshot() });
+                } catch (error) {
+                    res.status(400).json({ message: error instanceof Error ? error.message : "密码恢复失败。" });
+                }
+            });
+            app.post("/api/lan/cloud/logout", async (_req, res) => {
+                await queueLan(() => cloudClient.logout());
+                res.json(lanSnapshot());
+            });
+            app.post("/api/lan/cloud/refresh", async (_req, res) => {
+                try {
+                    await queueLan(() => cloudClient.refreshWorkspaces());
+                    res.json(lanSnapshot());
+                } catch (error) {
+                    res.status(400).json({ message: error instanceof Error ? error.message : "刷新工作区列表失败。" });
+                }
+            });
+            app.post("/api/lan/cloud/legacy/dismiss", async (_req, res) => {
+                await queueLan(() => cloudClient.dismissLegacyPairing());
+                res.json(lanSnapshot());
+            });
+            app.post("/api/lan/cloud/workspaces", async (req, res) => {
+                const { kind, name } = req.body ?? {};
+                if ((kind !== "personal" && kind !== "shared") || (name !== undefined && typeof name !== "string")) {
+                    return void res.status(400).json({ message: "工作区参数有误。" });
+                }
                 try {
                     await queueLan(async () => {
                         if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再开启云端同步。");
                         if (lanClient.active()) await lanClient.disconnect();
-                        await cloudClient.reconnectSaved();
+                        await cloudClient.createWorkspace(kind, name);
                     });
                     res.json(lanSnapshot());
                 } catch (error) {
                     if (error instanceof LanConflictError) return void res.status(409).json({ message: error.message });
-                    res.status(400).json({ message: error instanceof Error ? error.message : "无法连接已配对的云端工作区。" });
+                    res.status(400).json({ message: error instanceof Error ? error.message : "创建云端工作区失败。" });
                 }
             });
-            app.post("/api/lan/cloud/restore", async (_req, res) => {
+            app.post("/api/lan/cloud/workspaces/:id/connect", async (req, res) => {
                 try {
-                    await queueLan(() => cloudClient.restoreExpired());
+                    await queueLan(async () => {
+                        if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再开启云端同步。");
+                        if (lanClient.active()) await lanClient.disconnect();
+                        await cloudClient.connectWorkspace(req.params.id);
+                    });
                     res.json(lanSnapshot());
                 } catch (error) {
-                    res.status(400).json({ message: error instanceof Error ? error.message : "恢复云端工作区失败。" });
+                    if (error instanceof LanConflictError) return void res.status(409).json({ message: error.message });
+                    res.status(400).json({ message: error instanceof Error ? error.message : "连接云端工作区失败。" });
                 }
             });
-            app.post("/api/lan/cloud/devices/:id/revoke", async (req, res) => {
+            app.post("/api/lan/cloud/workspaces/:id/clear", async (req, res) => {
                 try {
-                    await queueLan(() => cloudClient.revokeDevice(req.params.id));
+                    await queueLan(() => cloudClient.clearWorkspace(req.params.id));
                     res.json(lanSnapshot());
                 } catch (error) {
-                    res.status(400).json({ message: error instanceof Error ? error.message : "解除设备配对失败。" });
+                    res.status(400).json({ message: error instanceof Error ? error.message : "清理云副本失败。" });
+                }
+            });
+            app.delete("/api/lan/cloud/workspaces/:id", async (req, res) => {
+                try {
+                    await queueLan(() => cloudClient.deleteWorkspace(req.params.id));
+                    res.json(lanSnapshot());
+                } catch (error) {
+                    res.status(400).json({ message: error instanceof Error ? error.message : "解散协作工作区失败。" });
+                }
+            });
+            app.post("/api/lan/cloud/workspaces/:id/invites", async (req, res) => {
+                try {
+                    const result = await queueLan(() => cloudClient.createInvite(req.params.id));
+                    res.json({ id: result.id, code: result.code, expiresAt: result.expiresAt, state: lanSnapshot() });
+                } catch (error) {
+                    res.status(400).json({ message: error instanceof Error ? error.message : "生成协同码失败。" });
+                }
+            });
+            app.delete("/api/lan/cloud/workspaces/:id/invites/:inviteId", async (req, res) => {
+                try {
+                    await queueLan(() => cloudClient.cancelInvite(req.params.id, req.params.inviteId));
+                    res.json(lanSnapshot());
+                } catch (error) {
+                    res.status(400).json({ message: error instanceof Error ? error.message : "取消协同码失败。" });
+                }
+            });
+            app.post("/api/lan/cloud/invites/redeem", async (req, res) => {
+                const { code } = req.body ?? {};
+                if (typeof code !== "string") return void res.status(400).json({ message: "请输入协同码。" });
+                try {
+                    await queueLan(async () => {
+                        if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再加入协作工作区。");
+                        if (lanClient.active()) await lanClient.disconnect();
+                        await cloudClient.redeemInvite(code);
+                    });
+                    res.json(lanSnapshot());
+                } catch (error) {
+                    if (error instanceof LanConflictError) return void res.status(409).json({ message: error.message });
+                    res.status(400).json({ message: error instanceof Error ? error.message : "兑换协同码失败。" });
+                }
+            });
+            app.post("/api/lan/cloud/workspaces/:id/members/:accountId/revoke", async (req, res) => {
+                try {
+                    await queueLan(() => cloudClient.revokeMember(req.params.id, req.params.accountId));
+                    res.json(lanSnapshot());
+                } catch (error) {
+                    res.status(400).json({ message: error instanceof Error ? error.message : "撤销成员失败。" });
+                }
+            });
+            app.post("/api/lan/cloud/workspaces/:id/leave", async (req, res) => {
+                try {
+                    await queueLan(() => cloudClient.leaveWorkspace(req.params.id));
+                    res.json(lanSnapshot());
+                } catch (error) {
+                    res.status(400).json({ message: error instanceof Error ? error.message : "退出协作工作区失败。" });
+                }
+            });
+            app.post("/api/lan/cloud/workspaces/:id/copy-project", async (req, res) => {
+                const { projectId } = req.body ?? {};
+                if (typeof projectId !== "string" || !projectId) return void res.status(400).json({ message: "请选择要复制的画布。" });
+                try {
+                    const result = await queueLan(() => cloudClient.copyProjectToWorkspace(projectId, req.params.id));
+                    res.json({ projectId: result.projectId, state: lanSnapshot() });
+                } catch (error) {
+                    res.status(400).json({ message: error instanceof Error ? error.message : "复制画布到协作工作区失败。" });
                 }
             });
             app.delete("/api/lan/cloud", async (_req, res) => {
