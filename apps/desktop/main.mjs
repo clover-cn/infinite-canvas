@@ -1,12 +1,13 @@
-import { app, BrowserWindow, dialog, shell } from "electron";
+import { app, BrowserWindow, dialog, Menu, shell } from "electron";
 import { fork } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const appName = app.getName();
+const appIcon = join(dirname(fileURLToPath(import.meta.url)), "assets", "icon.png");
 // 应用改名后继续使用已有的桌面设置和浏览器会话目录。
 const existingProfile = join(app.getPath("appData"), "无限画布");
 if (existsSync(existingProfile)) {
@@ -30,8 +31,11 @@ app.on("will-quit", (event) => {
 function openWorkbench(origin) {
     window = new BrowserWindow({
         title: appName, width: 1280, height: 840, show: false,
+        autoHideMenuBar: true,
+        ...(existsSync(appIcon) ? { icon: appIcon } : {}),
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
+    if (process.platform !== "darwin") window.setMenuBarVisibility(false);
     const contents = window.webContents;
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
     for (const event of ["will-navigate", "will-redirect"]) {
@@ -59,6 +63,7 @@ function openWorkbench(origin) {
 }
 
 void app.whenReady().then(() => {
+    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
     const { values } = parseArgs({
         args: process.argv.slice(process.defaultApp ? 2 : 1), strict: false, allowPositionals: true,
         options: { "data-dir": { type: "string" }, port: { type: "string" }, "skip-plugins": { type: "boolean" } },

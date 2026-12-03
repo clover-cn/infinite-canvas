@@ -16,8 +16,8 @@
     "dev:web": "pnpm --filter @infinite-canvas/web dev",
     "build:web": "pnpm --filter @infinite-canvas/web build",
     "build:mobile:web": "node scripts/sync-icons.mjs --mobile && pnpm --filter @infinite-canvas/web exec vite build --mode mobile-preview --base / --outDir dist-mobile && node apps/mobile/prepare-harmony.mjs",
-    "dev:desktop": "pnpm --filter @infinite-canvas/desktop dev",
-    "build:desktop": "pnpm --filter @infinite-canvas/desktop build"
+    "dev:desktop": "node scripts/sync-icons.mjs --desktop && pnpm --filter @infinite-canvas/desktop dev",
+    "build:desktop": "node scripts/sync-icons.mjs --desktop && pnpm --filter @infinite-canvas/desktop build"
   },
   "devDependencies": {
     "eslint": "^10.13.0",

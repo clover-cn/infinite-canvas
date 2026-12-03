@@ -13,9 +13,11 @@ try {
     const cliRequire = createRequire(require.resolve("@basketikun/infinite-canvas/package.json"));
     const pnpm = await import(pathToFileURL(join(dirname(cliRequire.resolve("pnpm/package.json")), "native-binary.mjs")).href);
     await cp(new URL("main.mjs", import.meta.url), join(temporary, "main.mjs"));
+    await cp(new URL("assets/", import.meta.url), join(temporary, "assets"), { recursive: true });
     await writeFile(join(temporary, "package.json"), JSON.stringify({ name: "infinite-canvas", productName: pkg.productName, version: pkg.version, type: "module", main: "main.mjs" }));
     await packager({
         dir: temporary, out: fileURLToPath(new URL("dist/", import.meta.url)), name: pkg.productName,
+        icon: fileURLToPath(new URL("assets/icon", import.meta.url)),
         appBundleId: "com.infinitecanvas.desktop", electronVersion: pkg.devDependencies.electron,
         asar: false, prune: false, overwrite: true,
         afterCopy: [async ({ buildPath }) => {
