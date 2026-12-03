@@ -20,10 +20,12 @@ import { createLanSyncApp } from "./server/lan-sync.js";
 export type WebHost = { middleware: RequestHandler; close: () => Promise<void> };
 export type LocalWeb = { directory: string } | { create: (http: Server) => Promise<WebHost> };
 
-export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"]; cloudServiceUrl?: string }) {
+export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"]; cloudServiceUrl?: string; cloudReleaseChannel?: string; platform?: "cli" | "desktop" }) {
     if ("directory" in options.web) await access(path.join(options.web.directory, "index.html"));
     const storage = await FsStorage.open(options.dataDirectory);
     const cloudServiceUrl = options.cloudServiceUrl || process.env.CLOUD_SERVICE_URL || process.env.VITE_CLOUD_SERVICE_URL;
+    const cloudReleaseChannel = options.cloudReleaseChannel || process.env.CLOUD_RELEASE_CHANNEL || process.env.VITE_CLOUD_RELEASE_CHANNEL || "stable";
+    const platform = options.platform ?? "cli";
     const plugins = new PluginManager(storage, options.skipThirdPartyPlugins, cloudServiceUrl);
     const runs = new WorkspaceRuns(storage);
     const lanClient = new LanSyncClient(storage);
@@ -37,7 +39,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     let changeLan = Promise.resolve();
     let closeSockets: (() => void) | undefined;
     let stopping: Promise<void> | undefined;
-    const lanSnapshot = () => ({ sharing: Boolean(lan), hostAddress: lan?.access.origin, client: lanClient.status(), cloud: cloudClient.status() });
+    const lanSnapshot = () => ({ sharing: Boolean(lan), hostAddress: lan?.access.origin, platform, cloudReleaseChannel, client: lanClient.status(), cloud: cloudClient.status() });
     const notifyLanState = () => {
         const snapshot = lanSnapshot();
         for (const listener of lanStateListeners) listener(snapshot);

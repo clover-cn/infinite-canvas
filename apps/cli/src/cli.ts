@@ -10,7 +10,7 @@ import { startMcpServer } from "@infinite-canvas/server/server/mcp";
 import { DEFAULT_PORT, saveConfig } from "@infinite-canvas/server/config";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 
-export async function runCli(web: LocalWeb, entryUrl: string, cloudServiceUrl?: string) {
+export async function runCli(web: LocalWeb, entryUrl: string, cloudServiceUrl?: string, cloudReleaseChannel?: string) {
     const desktop = process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" && typeof process.send === "function";
     try {
         const { values, positionals } = parseArgs({
@@ -30,7 +30,7 @@ export async function runCli(web: LocalWeb, entryUrl: string, cloudServiceUrl?: 
             const dataDirectory = path.resolve(values["data-dir"]);
             const mcp = development ? { command: process.execPath, args: ["--import", import.meta.resolve("tsx"), fileURLToPath(entryUrl), "mcp"] } : { command: process.execPath, args: [fileURLToPath(entryUrl), "mcp"] };
             const urlFile = path.join(dataDirectory, ".canvas.url");
-            const service = await startLocalServer({ dataDirectory, web, port, skipThirdPartyPlugins: values["skip-plugins"], mcp: development ? mcp : undefined, cloudServiceUrl }).catch(async (error) => {
+            const service = await startLocalServer({ dataDirectory, web, port, skipThirdPartyPlugins: values["skip-plugins"], mcp: development ? mcp : undefined, cloudServiceUrl, cloudReleaseChannel, platform: desktop ? "desktop" : "cli" }).catch(async (error) => {
                 // 同一目录已有服务在运行时直接复用它，不再启动第二个进程。
                 if (desktop || !(error instanceof StorageError && error.code === "WORKSPACE_LOCKED")) throw error;
                 const url = await readFile(urlFile, "utf8").catch(() => "");

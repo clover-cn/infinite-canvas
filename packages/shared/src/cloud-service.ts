@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const cloudPlatformSchema = z.enum(["web", "android", "harmony"]);
+export const cloudPlatformSchema = z.enum(["web", "android", "harmony", "cli", "desktop"]);
 export const releaseChannelSchema = z.enum(["stable", "preview"]);
 export const releaseVersionSchema = z.string().regex(/^v?\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/).transform((value) => value.replace(/^v/, ""));
 const buildId = z.string().regex(/^[a-zA-Z0-9._-]+$/);
@@ -16,6 +16,8 @@ export const cloudReleaseSchema = z.discriminatedUnion("platform", [
     z.object({ ...releaseBase, platform: z.literal("web"), buildId }).strict(),
     z.object({ ...releaseBase, platform: z.literal("android"), versionCode, apkUrl: httpsUrl, sha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict(),
     z.object({ ...releaseBase, platform: z.literal("harmony"), versionCode }).strict(),
+    z.object({ ...releaseBase, platform: z.literal("cli"), downloadUrl: httpsUrl.optional() }).strict(),
+    z.object({ ...releaseBase, platform: z.literal("desktop"), downloadUrl: httpsUrl.optional() }).strict(),
 ]);
 export type CloudRelease = z.infer<typeof cloudReleaseSchema>;
 

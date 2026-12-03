@@ -12,7 +12,7 @@ import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createHttpStorageInspection } from "../services/storage-inspection/http";
 import { initializeLanWorkspace } from "../services/lan-workspace";
-import { refreshLocalLanState } from "../services/storage/lan-sync";
+import { getLanSyncStatus, refreshLocalLanState } from "../services/storage/lan-sync";
 import { loadWorkbenchDevice } from "../services/workbench-device";
 
 export async function startLocal() {
@@ -28,6 +28,12 @@ export async function startLocal() {
     initializeChannels(createHttpChannels(storage.subscribeChannels));
     const { loadChannelConfig } = await import("../stores/use-config-store");
     await loadChannelConfig();
+    const { cloudServiceUrl, cloudReleaseChannel, localPlatform } = getLanSyncStatus();
+    if (cloudServiceUrl) {
+        // 延迟导入云服务模块，避免在 initializeStorage 之前提前拉起依赖 storage 的 store。
+        const { initializeCloudService } = await import("../services/cloud-service");
+        initializeCloudService(cloudServiceUrl, cloudReleaseChannel || "stable", "", localPlatform ?? "cli");
+    }
     const { createHttpModels } = await import("../services/api/models/http");
     initializeModels(createHttpModels());
     const { createHttpPlugins } = await import("../services/plugins/http");

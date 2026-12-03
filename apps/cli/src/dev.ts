@@ -13,5 +13,12 @@ const cloudServiceUrl = process.env.CLOUD_SERVICE_URL
     || webEnv.CLOUD_SERVICE_URL
     || webEnv.VITE_CLOUD_SERVICE_URL
     || "";
+const cloudReleaseChannel = process.env.CLOUD_RELEASE_CHANNEL
+    || process.env.VITE_CLOUD_RELEASE_CHANNEL
+    || cliEnv.CLOUD_RELEASE_CHANNEL
+    || cliEnv.VITE_CLOUD_RELEASE_CHANNEL
+    || webEnv.CLOUD_RELEASE_CHANNEL
+    || webEnv.VITE_CLOUD_RELEASE_CHANNEL
+    || "stable";
 
-await runCli({ create: createDevWeb }, import.meta.url, cloudServiceUrl);
+await runCli({ create: createDevWeb }, import.meta.url, cloudServiceUrl, cloudReleaseChannel);

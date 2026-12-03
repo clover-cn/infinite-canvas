@@ -12,12 +12,30 @@ type NativeUpdateBridge = {
 };
 
 const usageKey = "infinite-canvas:usage-day";
-let configuration: { base: string; channel: "stable" | "preview"; webBuildId: string } | undefined;
+let configuration: { base: string; channel: "stable" | "preview"; webBuildId: string; platform?: "cli" | "desktop" } | undefined;
 const bridge = () => (window as Window & { CanvasNativeUpdate?: NativeUpdateBridge }).CanvasNativeUpdate;
 export const hasCloudService = () => configuration !== undefined;
 export const cloudClientVersion = () => nativeAppVersion?.versionName ?? APP_VERSION;
 
-export function initializeCloudService(base: string, channel: string, webBuildId: string) {
+function toVersionParts(version: string) {
+    const match = version.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
+    return match ? match.slice(1).map(Number) : null;
+}
+
+/** 比较三段语义化版本号，判断最新版本号是否高于当前版本。 */
+export function isNewerVersion(latestVersion: string, currentVersion: string) {
+    const latest = toVersionParts(latestVersion);
+    const current = toVersionParts(currentVersion);
+    if (!latest || !current) return false;
+    return latest.some((value, index) => value > current[index] && latest.slice(0, index).every((part, prevIndex) => part === current[prevIndex]));
+}
+
+function currentPlatform() {
+    if (configuration?.platform) return configuration.platform;
+    return isNativeWorkbench() ? nativeAppVersion?.platform : "web";
+}
+
+export function initializeCloudService(base: string, channel: string, webBuildId: string, platform?: "cli" | "desktop") {
     if (configuration || !base || !URL.canParse(base)) return;
     const url = new URL(base);
     const selected = releaseChannelSchema.safeParse(channel);
@@ -25,7 +43,7 @@ export function initializeCloudService(base: string, channel: string, webBuildId
     const localDevelopment = import.meta.env.DEV && import.meta.env.MODE === "development" && url.protocol === "http:"
         && loopbackHosts.includes(location.hostname) && loopbackHosts.includes(url.hostname);
     if (!selected.success || (url.protocol !== "https:" && !localDevelopment) || url.username || url.password || url.search || url.hash) return;
-    configuration = { base: url.href.replace(/\/+$/, ""), channel: selected.data, webBuildId };
+    configuration = { base: url.href.replace(/\/+$/, ""), channel: selected.data, webBuildId, platform };
     setCloudServerAddress(configuration.base);
 
     let active = false;
@@ -39,9 +57,9 @@ export function initializeCloudService(base: string, channel: string, webBuildId
         const nextDay = Date.parse(`${day}T00:00:00+08:00`) + 86_400_000;
         timer = setTimeout(report, Math.max(0, nextDay - Date.now()));
         if (pending || typeof crypto.randomUUID !== "function") return;
-        const platform = isNativeWorkbench() ? nativeAppVersion?.platform : "web";
+        const activePlatform = currentPlatform();
         const version = releaseVersionSchema.safeParse(cloudClientVersion());
-        if (!platform || !version.success) return;
+        if (!activePlatform || !version.success) return;
         const cloudEnabled = isCloudSyncEnabled();
         const usageState = `${version.data}:${cloudEnabled}`;
 
@@ -59,7 +77,7 @@ export function initializeCloudService(base: string, channel: string, webBuildId
             if (daily.sent === usageState || controller.signal.aborted || cloudUsageDay() !== daily.day) return;
             const response = await request("/v1/usage", {
                 method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-                body: JSON.stringify({ platform, version: version.data, dailyId: daily.id, cloudEnabled }),
+                body: JSON.stringify({ platform: activePlatform, version: version.data, dailyId: daily.id, cloudEnabled }),
             }, "usage");
             if (response.ok && !controller.signal.aborted && cloudUsageDay() === daily.day) {
                 localStorage.setItem(usageKey, JSON.stringify({ ...daily, sent: usageState }));
@@ -92,12 +110,14 @@ export function initializeCloudService(base: string, channel: string, webBuildId
 
 function request(path: string, init: RequestInit, purpose: "download" | "usage") {
     const url = configuration!.base + path;
-    if (isNativeWorkbench() && network.request) return network.request(url, init, purpose);
+    if (isNativeWorkbench() && network?.request) return network.request(url, init, purpose);
+    // CLI 与桌面端经本地服务代理请求云服务，避免浏览器 localhost Origin 触发云端白名单拒绝。
+    if (network?.kind === "server") return fetch(network.url(url, "sync"), { ...init, credentials: "omit" });
     return fetch(url, { ...init, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
 }
 
 export async function fetchCloudRelease(signal?: AbortSignal) {
-    const platform = isNativeWorkbench() ? nativeAppVersion?.platform : "web";
+    const platform = currentPlatform();
     if (!configuration || !platform) return;
     const response = await request(`/v1/releases/${platform}/${configuration.channel}`, { signal, cache: "no-cache" }, "download");
     if (response.status === 204) return null;
@@ -110,7 +130,8 @@ export async function fetchCloudRelease(signal?: AbortSignal) {
 export function hasCloudUpdate(release?: CloudRelease) {
     if (!release) return false;
     if (release.platform === "web") return Boolean(configuration?.webBuildId && configuration.webBuildId !== release.buildId);
-    if (release.platform === "android") return release.versionCode > (nativeAppVersion?.versionCode ?? Infinity);
+    if (release.platform === "android" || release.platform === "harmony") return release.versionCode > (nativeAppVersion?.versionCode ?? Infinity);
+    if (release.platform === "cli" || release.platform === "desktop") return isNewerVersion(release.version, cloudClientVersion());
     return false;
 }
 
@@ -143,6 +164,11 @@ export function applyCloudUpdate(release?: CloudRelease): Promise<string> {
     if (nativeAppVersion?.platform === "harmony") return market("show");
     if (release?.platform === "web") {
         window.location.reload();
+        return Promise.resolve("opened");
+    }
+    if (release?.platform === "cli" || release?.platform === "desktop") {
+        if (!release.downloadUrl) return Promise.resolve("failed");
+        window.open(release.downloadUrl, "_blank", "noopener,noreferrer");
         return Promise.resolve("opened");
     }
     if (release?.platform !== "android") return Promise.resolve("failed");

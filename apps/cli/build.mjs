@@ -15,6 +15,7 @@ await build({
     format: "esm",
     define: {
         __BUILT_CLOUD_SERVICE_URL__: JSON.stringify(process.env.CLOUD_SERVICE_URL || process.env.VITE_CLOUD_SERVICE_URL || ""),
+        __BUILT_CLOUD_RELEASE_CHANNEL__: JSON.stringify(process.env.CLOUD_RELEASE_CHANNEL || process.env.VITE_CLOUD_RELEASE_CHANNEL || "stable"),
     },
     external: Object.keys(dependencies),
 });

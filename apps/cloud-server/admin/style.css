@@ -82,7 +82,7 @@ textarea { resize: vertical; }
 #plugin-rows [role="switch"][aria-disabled="true"] { opacity: .6; cursor: wait; }
 .toggle { display: flex; align-items: center; gap: .6rem; font-weight: 600; cursor: pointer; }
 .toggle input { width: 1.1rem; height: 1.1rem; flex: 0 0 auto; }
-.platforms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin-bottom: 1.3rem; }
+.platforms { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .8rem; margin-bottom: 1.3rem; }
 .platforms article, .panel { background: var(--paper); border: 1px solid var(--line); padding: 1.15rem; border-radius: .45rem; }
 .platforms article { border-top: 3px solid #759449; }
 .platforms strong { display: block; font-size: clamp(1.4rem, 5vw, 2.5rem); margin: .25rem 0; font-variant-numeric: tabular-nums; }

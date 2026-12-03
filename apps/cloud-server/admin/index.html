@@ -65,7 +65,7 @@
                     <form id="release-form" class="panel release-form">
                         <h2>发布版本</h2>
                         <div class="pair">
-                            <label>平台<select name="platform"><option value="web">Web</option><option value="android">Android</option><option value="harmony">鸿蒙</option></select></label>
+                            <label>平台<select name="platform"><option value="web">Web</option><option value="android">Android</option><option value="harmony">鸿蒙</option><option value="cli">CLI</option><option value="desktop">桌面版</option></select></label>
                             <label>渠道<select name="channel"><option value="stable">正式</option><option value="preview">预览</option></select></label>
                         </div>
                         <div class="pair">
@@ -75,6 +75,7 @@
                         </div>
                         <label data-platform="android" hidden>APK 下载地址<input type="url" name="apkUrl" placeholder="https://" required></label>
                         <label data-platform="android" hidden>APK SHA-256<input name="sha256" pattern="[0-9a-fA-F]{64}" required></label>
+                        <label data-platform="cli desktop" hidden>下载或发布页地址（可选）<input type="url" name="downloadUrl" placeholder="https://（留空则仅展示更新说明）"></label>
                         <p id="release-hint" class="hint"></p>
                         <label>更新说明<textarea name="changelog" rows="6" required></textarea></label>
                         <div class="form-actions"><button class="primary" type="submit">发布更新</button><p id="release-message" class="message" role="status"></p></div>

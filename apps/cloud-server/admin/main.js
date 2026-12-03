@@ -2,7 +2,7 @@ import { setupPromptAdmin } from "./prompts.js";
 import { setupUsersAdmin } from "./users.js";
 
 const $ = (id) => document.getElementById(id);
-const platformNames = { web: "Web", android: "Android", harmony: "鸿蒙" };
+const platformNames = { web: "Web", android: "Android", harmony: "鸿蒙", cli: "CLI", desktop: "桌面版" };
 const channelNames = { stable: "正式", preview: "预览" };
 const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const numbers = new Intl.NumberFormat("zh-CN");
@@ -133,6 +133,8 @@ function updateReleaseFields() {
         web: "先部署新的网站构建，再发布对应的构建标识。",
         android: "使用已签名的 APK。上传后填入直接下载地址与文件 SHA-256。",
         harmony: "先在华为应用市场发布，随后在此更新版本信息。",
+        cli: "发布新版 CLI 后填写版本号与更新说明，可选填发布页或升级文档链接。",
+        desktop: "发布桌面版安装包后填写版本号与更新说明，可选填 HTTPS 下载地址或发布页。",
     }[platform];
 }
 
@@ -146,7 +148,10 @@ function renderReleases(releases) {
         button.append(name, element("span", `v${release.version}`));
         button.addEventListener("click", () => {
             releaseForm.reset();
-            for (const [key, value] of Object.entries(release)) releaseFields.namedItem(key).value = value;
+            for (const [key, value] of Object.entries(release)) {
+                const field = releaseFields.namedItem(key);
+                if (field) field.value = value;
+            }
             updateReleaseFields();
             status("release-message", "");
             releaseFields.version.focus();
@@ -387,6 +392,7 @@ releaseForm.addEventListener("submit", async (event) => {
     const release = Object.fromEntries(new FormData(releaseForm));
     if (release.versionCode) release.versionCode = Number(release.versionCode);
     if (release.sha256) release.sha256 = release.sha256.toLowerCase();
+    if ("downloadUrl" in release && !String(release.downloadUrl).trim()) delete release.downloadUrl;
     const button = releaseForm.querySelector("button[type=submit]");
     const active = session;
     button.disabled = true;

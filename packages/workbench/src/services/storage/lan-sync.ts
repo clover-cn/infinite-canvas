@@ -75,6 +75,8 @@ export type LocalCloudState = {
 export type LocalLanState = {
     sharing: boolean;
     hostAddress?: string;
+    platform?: "cli" | "desktop";
+    cloudReleaseChannel?: string;
     client: { phase: "idle" | "connecting" | "online" | "offline" | "unauthorized"; address?: string; error?: string; saved: boolean };
     cloud?: LocalCloudState;
 };
@@ -87,6 +89,8 @@ type Status = {
     hostSharing?: boolean;
     hostAddress?: string;
     savedLan?: boolean;
+    localPlatform?: "cli" | "desktop";
+    cloudReleaseChannel?: string;
     cloudServiceUrl?: string;
     cloudAccount?: CloudAccountInfo | null;
     cloudWorkspaces?: CloudWorkspaceSummary[];
@@ -178,6 +182,8 @@ export function receiveLocalLanState(state: LocalLanState) {
         hostSharing: state.sharing,
         hostAddress: state.hostAddress,
         savedLan: state.client.saved,
+        localPlatform: state.platform ?? "cli",
+        cloudReleaseChannel: state.cloudReleaseChannel || "stable",
         cloudServiceUrl: state.cloud?.serviceUrl ?? "",
         cloudAccount: state.cloud?.account ?? null,
         cloudWorkspaces: state.cloud?.workspaces ?? [],
@@ -186,6 +192,7 @@ export function receiveLocalLanState(state: LocalLanState) {
         cloudHasLegacyPairing: Boolean(state.cloud?.hasLegacyPairing),
         cloudSharedProjects: state.cloud?.sharedProjects ?? {},
     };
+    setCloudUsageSyncEnabled(cloudActive);
     if (JSON.stringify(status) === JSON.stringify(next)) return;
     status = next;
     observers.forEach((listener) => listener());
