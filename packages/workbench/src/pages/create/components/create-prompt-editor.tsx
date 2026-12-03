@@ -10,13 +10,14 @@ import type { ReferenceImage } from "@workbench/types/image";
 
 type MentionState = { range: Range; query: string };
 
-export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, dialog = false }: {
+export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, dialog = false, compact = false }: {
     value: string;
     references: ReferenceImage[];
     placeholder: string;
     onChange: (value: string) => void;
     onSubmit: () => void;
     dialog?: boolean;
+    compact?: boolean;
 }) {
     const editorRef = useRef<HTMLDivElement>(null);
     const composing = useRef(false);
@@ -178,8 +179,12 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                 suppressContentEditableWarning
                 data-placeholder={placeholder}
                 className={cn(
-                    "whitespace-pre-wrap overflow-y-auto text-base leading-6 outline-none empty:before:pointer-events-none empty:before:text-muted-foreground empty:before:content-[attr(data-placeholder)]",
-                    dialog ? "h-[52dvh] min-h-64 rounded-xl border p-4" : "max-h-48 min-h-24 rounded-lg py-1 pr-10",
+                    "whitespace-pre-wrap overflow-y-auto leading-6 outline-none empty:before:pointer-events-none empty:before:text-muted-foreground empty:before:content-[attr(data-placeholder)]",
+                    dialog
+                        ? "h-[52dvh] min-h-64 rounded-xl border p-4 text-base"
+                        : compact
+                            ? "max-h-36 min-h-14 rounded-lg py-1 pr-9 text-[15px] sm:min-h-16 sm:text-base"
+                            : "max-h-48 min-h-24 rounded-lg py-1 pr-10 text-base",
                 )}
                 onInput={(event) => {
                     if (composing.current) return;

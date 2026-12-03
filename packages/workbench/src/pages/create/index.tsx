@@ -36,12 +36,38 @@ import { CreateComposer } from "./components/create-composer";
 import { CreateEntry, type CreateEntryActions } from "./components/create-entry";
 import { CreateHistory } from "./components/create-history";
 import { CreatePromptMarquee } from "./components/create-prompt-marquee";
-import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
+import { useCreateAgentEnabled, useMobileWeb } from "@workbench/hooks/use-mobile-web";
+import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { isNativeWorkbench } from "@workbench/services/workbench-device";
 import { getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
 
+const COMPACT_CREATE_QUERY = "(max-width: 63.99rem)";
+
+function useNarrowCreateViewport() {
+    const [narrow, setNarrow] = useState(() => (
+        typeof window !== "undefined" && typeof window.matchMedia === "function"
+            ? window.matchMedia(COMPACT_CREATE_QUERY).matches
+            : false
+    ));
+
+    useEffect(() => {
+        if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+        const media = window.matchMedia(COMPACT_CREATE_QUERY);
+        const sync = () => setNarrow(media.matches);
+        sync();
+        media.addEventListener("change", sync);
+        return () => media.removeEventListener("change", sync);
+    }, []);
+
+    return narrow;
+}
+
 export default function CreatePage() {
     const canUseAgent = useCreateAgentEnabled();
+    const mobileWeb = useMobileWeb();
+    const narrowViewport = useNarrowCreateViewport();
+    // 手机、平板原生端及窄窗口均启用低高度输入卡片与空白页贴底布局。
+    const compactCreate = mobileWeb || narrowViewport;
     const nativeWorkbench = isNativeWorkbench();
     const defaultType: CreateMode = canUseAgent ? "agent" : "image";
     const effectiveConfig = useEffectiveConfig();
@@ -497,20 +523,33 @@ export default function CreatePage() {
         openConfigDialog,
         onStop: agentRunning ? agent.stop : undefined,
     };
-    const composer = <CreateComposer {...composerProps} />;
+    const composer = <CreateComposer {...composerProps} compact={compactCreate} />;
 
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">
             <section className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)]">
-                {blank ? <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-6 pb-10 pt-16 lg:pt-0">
-                    <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
-                    <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
-                    <CreatePromptMarquee onSelect={setPrompt} />
-                    <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
-                </div> : <>
-                    <div ref={feed} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-72 pt-8 lg:px-10 lg:pt-10">
+                {blank ? (compactCreate ? (
+                    <div className="relative flex min-h-0 flex-1 flex-col">
+                        <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-4 pb-4 pt-12 sm:px-6">
+                            <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-3 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
+                            <h2 className="text-balance text-center text-2xl font-semibold tracking-tight sm:text-3xl">{greeting()}，今天想要创作什么？</h2>
+                            <CreatePromptMarquee onSelect={setPrompt} />
+                        </div>
+                        <div className="shrink-0 px-3 pb-2.5 pt-1 sm:px-6 sm:pb-4">
+                            <div className="mx-auto w-full max-w-[1000px]"><CreateComposer {...composerProps} inline compact /></div>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-6 pb-10 pt-16 lg:pt-0">
+                        <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
+                        <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
+                        <CreatePromptMarquee onSelect={setPrompt} />
+                        <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
+                    </div>
+                )) : <>
+                    <div ref={feed} className={cn("thin-scrollbar min-h-0 flex-1 overflow-y-auto", compactCreate ? "px-4 pb-44 pt-5 sm:px-6 sm:pb-48" : "px-6 pb-72 pt-8 lg:px-10 lg:pt-10")}>
                         <div className="mx-auto w-full max-w-[1000px]">
-                            <div className="mb-10 flex items-center justify-between gap-4">
+                            <div className={cn("flex items-center justify-between gap-4", compactCreate ? "mb-6" : "mb-10")}>
                                 <h2 className="min-w-0 truncate text-[26px] font-semibold tracking-[-0.03em]">{session?.title || "新对话"}</h2>
                                 <div className="flex shrink-0 items-center gap-2">
                                     <Button variant="outline" size="sm" onClick={createSession}><Plus data-icon="inline-start" />新建对话</Button>

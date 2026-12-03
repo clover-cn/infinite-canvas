@@ -1,4 +1,4 @@
-import { BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
+import { BookOpen, FolderPlus, ImagePlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -25,7 +25,7 @@ const createTypes = [["agent", "Agent 模式", "Agent"], ["image", "图片创作
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false, compact = false }: {
     type: CreateMode;
     onTypeChange: (type: CreateMode) => void;
     prompt: string;
@@ -43,6 +43,8 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     openConfigDialog: (shouldPromptContinue?: boolean) => void;
     onStop?: () => void;
     inline?: boolean;
+    /** 手机、平板及窄屏使用紧凑输入卡片：无参考图时隐藏顶部占位行并压低编辑区高度。 */
+    compact?: boolean;
 }) {
     const fileInput = useRef<HTMLInputElement>(null);
     const canUseAgent = useCreateAgentEnabled();
@@ -57,61 +59,95 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
             ? `${videoResolutionLabel(config.vquality)} · ${videoSizeLabel(config.videoSize)} · ${videoSecondsLabel(config.videoSeconds)}`
             : `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
     const modelKey = type === "agent" ? "textModel" : type === "image" ? "imageModel" : type === "video" ? "videoModel" : "audioModel";
+    const showReferenceStrip = !compact || references.length > 0;
     return (
-        <div className={inline ? "relative w-full" : "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background to-transparent px-3 pb-3 pt-12 sm:px-6 sm:pb-5"}>
-            <div className="pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]">
-                <div
-                    className="flex min-h-[84px] items-center gap-3 overflow-x-auto px-1 py-2"
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={(event) => {
-                        event.preventDefault();
-                        onAddFiles(Array.from(event.dataTransfer.files));
-                    }}
-                >
-                    <button
-                        type="button"
-                        className="grid h-[72px] w-14 shrink-0 -rotate-6 place-items-center rounded-sm border border-dashed bg-muted/60 text-muted-foreground transition hover:rotate-0 hover:bg-muted hover:text-foreground"
-                        onClick={() => fileInput.current?.click()}
-                    >
-                        <Plus className="size-5" />
-                        <span className="sr-only">添加参考图</span>
-                    </button>
-                    <TooltipProvider delayDuration={120}>
-                        {references.map((item, index) => (
-                            <Tooltip key={item.id}>
-                                <TooltipTrigger asChild>
-                                    <div className="group relative h-[72px] w-14 shrink-0 overflow-hidden rounded-sm border">
-                                        <button type="button" className="block size-full cursor-zoom-in" aria-label={`查看${item.name}`} onClick={() => onPreviewReference(item, references)}>
+        <div className={inline
+            ? "relative w-full"
+            : cn(
+                "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background to-transparent",
+                compact ? "px-3 pb-2.5 pt-5 sm:px-6 sm:pb-4" : "px-3 pb-3 pt-12 sm:px-6 sm:pb-5",
+            )}
+        >
+            <div
+                className={cn(
+                    "pointer-events-auto mx-auto max-w-[1000px] border bg-card",
+                    compact
+                        ? "rounded-[22px] px-3.5 pb-3 pt-3 shadow-[0_12px_36px_rgba(0,0,0,0.08)] sm:px-4 sm:pb-3.5 sm:pt-3.5"
+                        : "rounded-[24px] px-3 pb-3 pt-3 shadow-[0_16px_50px_rgba(0,0,0,0.09)] sm:px-4",
+                )}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                    event.preventDefault();
+                    if (event.dataTransfer.files.length) onAddFiles(Array.from(event.dataTransfer.files));
+                }}
+            >
+                {showReferenceStrip && (
+                    <div className={cn("flex items-center overflow-x-auto", compact ? "mb-1.5 gap-2 pb-0.5" : "min-h-[84px] gap-3 px-1 py-2")}>
+                        {!compact && (
+                            <button
+                                type="button"
+                                className="grid h-[72px] w-14 shrink-0 -rotate-6 place-items-center rounded-sm border border-dashed bg-muted/60 text-muted-foreground transition hover:rotate-0 hover:bg-muted hover:text-foreground"
+                                onClick={() => fileInput.current?.click()}
+                            >
+                                <Plus className="size-5" />
+                                <span className="sr-only">添加参考图</span>
+                            </button>
+                        )}
+                        <TooltipProvider delayDuration={120}>
+                            {references.map((item, index) => (
+                                <Tooltip key={item.id}>
+                                    <TooltipTrigger asChild>
+                                        <div className={cn("group relative shrink-0 overflow-hidden border", compact ? "size-12 rounded-lg" : "h-[72px] w-14 rounded-sm")}>
+                                            <button type="button" className="block size-full cursor-zoom-in" aria-label={`查看${item.name}`} onClick={() => onPreviewReference(item, references)}>
+                                                {item.storageKey
+                                                    ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-full" />
+                                                    : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-full object-cover" /> : null}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className={cn(
+                                                    "absolute right-1 top-1 rounded-full bg-background/90 p-1 text-foreground shadow-sm transition",
+                                                    compact ? "opacity-100" : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100",
+                                                )}
+                                                onClick={() => onRemoveReference(item.id)}
+                                            >
+                                                <X className="size-3" />
+                                                <span className="sr-only">移除参考图</span>
+                                            </button>
+                                        </div>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="top" sideOffset={8} className="border-0 bg-transparent p-0 text-inherit shadow-none [&>svg]:hidden">
+                                        <div className="overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-xl">
                                             {item.storageKey
-                                                ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-full" />
-                                                : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-full object-cover" /> : null}
-                                        </button>
-                                        <button type="button" className="absolute right-1 top-1 rounded-full bg-background/90 p-1 text-foreground opacity-0 shadow-sm transition group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onRemoveReference(item.id)}>
-                                            <X className="size-3" />
-                                            <span className="sr-only">移除参考图</span>
-                                        </button>
-                                    </div>
-                                </TooltipTrigger>
-                                <TooltipContent side="top" sideOffset={8} className="border-0 bg-transparent p-0 text-inherit shadow-none [&>svg]:hidden">
-                                    <div className="overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-xl">
-                                        {item.storageKey
-                                            ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-32" />
-                                            : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-32 object-cover" /> : null}
-                                        <div className="max-w-32 truncate border-t px-2 py-1 text-[11px]">图片{index + 1} · {item.name}</div>
-                                    </div>
-                                </TooltipContent>
-                            </Tooltip>
-                        ))}
-                    </TooltipProvider>
-                </div>
+                                                ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-32" />
+                                                : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-32 object-cover" /> : null}
+                                            <div className="max-w-32 truncate border-t px-2 py-1 text-[11px]">图片{index + 1} · {item.name}</div>
+                                        </div>
+                                    </TooltipContent>
+                                </Tooltip>
+                            ))}
+                        </TooltipProvider>
+                        {compact && (
+                            <button
+                                type="button"
+                                className="grid size-12 shrink-0 place-items-center rounded-lg border border-dashed bg-muted/60 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                                onClick={() => fileInput.current?.click()}
+                            >
+                                <Plus className="size-4" />
+                                <span className="sr-only">添加参考图</span>
+                            </button>
+                        )}
+                    </div>
+                )}
                 <CreationPromptEditor
                     value={prompt}
                     references={references}
                     placeholder={type === "agent" ? "描述你想完成的任务，Agent 会先给出生成卡片，确认后再生成…" : type === "image" ? "描述画面主体、风格、构图、光线和用途，输入 @ 引用参考图…" : type === "video" ? "描述镜头运动、主体动作、场景氛围和画面风格，输入 @ 引用参考图…" : "描述要生成的声音内容、语气和用途，例如温暖自然的中文旁白…"}
                     onChange={onPromptChange}
                     onSubmit={onGenerate}
+                    compact={compact}
                 />
-                <div className="mt-1.5 flex flex-wrap items-center gap-1 sm:gap-2">
+                <div className={cn("flex flex-wrap items-center", compact ? "mt-2.5 gap-0.5 sm:gap-1.5" : "mt-1.5 gap-1 sm:gap-2")}>
                     <Select value={type} onValueChange={(value) => onTypeChange(value as CreateMode)}>
                         <SelectTrigger size="sm" aria-label="创作类型" className="shrink-0 rounded-full sm:hidden"><SelectValue /></SelectTrigger>
                         <SelectContent>{availableTypes.map(([value, , short]) => <SelectItem key={value} value={value}>{short}</SelectItem>)}</SelectContent>
@@ -159,10 +195,11 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                         </PopoverContent>
                     </Popover>}
                     <TooltipProvider>
-                        <ComposerTool label="提示词库" icon={<BookOpen className="size-4" />} onClick={onOpenPrompts} />
-                        <ComposerTool label="我的资产" icon={<FolderPlus className="size-4" />} onClick={onOpenAssets} />
+                        {compact && <ComposerTool label="添加参考图" icon={<ImagePlus className="size-4" />} compact onClick={() => fileInput.current?.click()} />}
+                        <ComposerTool label="提示词库" icon={<BookOpen className="size-4" />} compact={compact} onClick={onOpenPrompts} />
+                        <ComposerTool label="我的资产" icon={<FolderPlus className="size-4" />} compact={compact} onClick={onOpenAssets} />
                     </TooltipProvider>
-                    <Button type="button" size="icon" className="ml-auto shrink-0 rounded-full" disabled={running ? !onStop : disabled} aria-busy={running} onClick={running && onStop ? onStop : onGenerate}>
+                    <Button type="button" size={compact ? "icon-sm" : "icon"} className={cn("ml-auto shrink-0 rounded-full", compact && "sm:size-9")} disabled={running ? !onStop : disabled} aria-busy={running} onClick={running && onStop ? onStop : onGenerate}>
                         {running && onStop ? <Square className="size-4 fill-current" /> : running ? <LoaderCircle className="animate-spin" /> : <Send />}
                         <span className="sr-only">{running && onStop ? "停止" : "生成"}</span>
                     </Button>
@@ -183,11 +220,11 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     );
 }
 
-function ComposerTool({ label, icon, onClick }: { label: string; icon: ReactNode; onClick: () => void }) {
+function ComposerTool({ label, icon, compact = false, onClick }: { label: string; icon: ReactNode; compact?: boolean; onClick: () => void }) {
     return (
         <Tooltip>
             <TooltipTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" aria-label={label} onClick={onClick}>{icon}</Button>
+                <Button type="button" variant="ghost" size="icon-sm" className={compact ? "size-7 sm:size-8" : undefined} aria-label={label} onClick={onClick}>{icon}</Button>
             </TooltipTrigger>
             <TooltipContent>{label}</TooltipContent>
         </Tooltip>
