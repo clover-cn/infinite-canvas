@@ -5,8 +5,50 @@ import { Puzzle } from "lucide-react";
 import { getPluginErrorMessage, selectPluginVersion, type PluginIndex } from "@infinite-canvas/shared/plugins";
 import { APP_VERSION } from "@workbench/constant/env";
 import { installPlugin } from "@workbench/lib/plugins/manager";
+import { network, requestNetwork } from "@workbench/services/network/runtime";
 import { plugins as adapter } from "@workbench/services/plugins/runtime";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
+
+/** 移动端原生 WebView 禁止直接加载外部图标，统一通过 NetworkAdapter 读取并在失败时回退默认图标。 */
+function MarketPluginIcon({ url }: { url?: string }) {
+    const mobileRemote = Boolean(url && network?.kind === "mobile" && /^https?:\/\//i.test(url));
+    const [mobileState, setMobileState] = useState<{ url: string; src?: string }>();
+    const [failedUrl, setFailedUrl] = useState<string>();
+
+    useEffect(() => {
+        if (!mobileRemote || !url) return;
+        const controller = new AbortController();
+        let objectUrl: string | undefined;
+        void (async () => {
+            try {
+                const response = await requestNetwork(url, { signal: controller.signal });
+                if (!response.ok) throw new Error("插件图标请求失败");
+                const blob = await response.blob();
+                controller.signal.throwIfAborted();
+                objectUrl = URL.createObjectURL(blob);
+                setMobileState({ url, src: objectUrl });
+            } catch {
+                if (!controller.signal.aborted) setMobileState({ url });
+            }
+        })();
+        return () => {
+            controller.abort();
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [mobileRemote, url]);
+
+    const src = !url
+        ? undefined
+        : mobileRemote
+            ? (mobileState?.url === url ? mobileState.src : undefined)
+            : (failedUrl === url ? undefined : network ? network.url(url) : url);
+
+    if (!src) return <Puzzle className="size-6 opacity-60" />;
+    return <img src={src} alt="" className="size-6 object-contain" onError={() => {
+        if (mobileRemote) setMobileState({ url: url! });
+        else setFailedUrl(url);
+    }} />;
+}
 
 /** 当前下载源发布的插件列表；更换下载源后由调用方换 key 重新加载。 */
 export function PluginMarket() {
@@ -36,7 +78,7 @@ export function PluginMarket() {
                 return <article key={entry.name} className="flex min-w-0 flex-col gap-3 rounded-xl border border-current/10 p-5">
                     <div className="flex items-center gap-3">
                         <span className="grid size-11 shrink-0 place-items-center rounded-lg border border-current/10 bg-current/5">
-                            {entry.icon ? <img src={entry.icon} alt="" className="size-6" /> : <Puzzle className="size-6 opacity-60" />}
+                            <MarketPluginIcon url={entry.icon} />
                         </span>
                         <span className="flex min-w-0 flex-1 flex-col">
                             <span className="truncate font-medium">{entry.title}</span>

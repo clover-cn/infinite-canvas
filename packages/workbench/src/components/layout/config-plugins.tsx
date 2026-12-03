@@ -76,16 +76,18 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     const controls = (record: InstalledPlugin, detail = false) => {
         const id = record.package.infiniteCanvas.id;
         const status = states[id]?.status;
-        return <div className="flex min-h-8 flex-nowrap items-center gap-1">
-            <label htmlFor={`enable-plugin-${id}`} className="mr-auto flex shrink-0 items-center gap-2 pr-2 text-sm">启用插件<Switch id={`enable-plugin-${id}`} checked={record.enabled} disabled={Boolean(busy[id]) && !(record.enabled && status === "starting")} onCheckedChange={(enabled) => setEnabled(record, enabled)} /></label>
-            {detail && status === "starting" ? <span className="text-xs text-muted-foreground">正在启动…</span> : null}
-            {record.startupSkipped && record.enabled ? <Button variant="ghost" size="sm" disabled={Boolean(busy[id])} onClick={() => void run(id, () => setPluginEnabled(record, true), "插件已启用")}>启动插件</Button> : null}
-            {!detail && pluginTabs(id).length ? <Button variant="ghost" size="sm" onClick={() => { setSelectedId(id); setActiveTab(pluginTabs(id)[0].entry.id); setError(null); }}><Settings2 className="size-4" />设置</Button> : null}
-            {import.meta.env.DEV && record.local ? <Button variant="ghost" size="icon-sm" aria-label="重新加载" title="重新加载" disabled={Boolean(busy[id])} onClick={() => void run(id, () => reloadDevelopmentPlugin(record), "插件已重新加载")}><RefreshCw className="size-4" /></Button> : null}
-            {!detail && !record.local ? <>
-                {record.uploaded || record.package.version === "local" ? null : <Button variant="ghost" size="icon-sm" aria-label="更新" title="更新" disabled={Boolean(busy[id])} onClick={() => void run(id, () => installPlugin({ name: record.package.name, version: "latest" }), "插件已更新")}><RefreshCw className="size-4" /></Button>}
-                <AlertDialog><AlertDialogTrigger asChild><Button variant="ghost" size="icon-sm" className="text-destructive" aria-label="卸载" title="卸载" disabled={Boolean(busy[id])}><Trash2 className="size-4" /></Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>卸载插件？</AlertDialogTitle><AlertDialogDescription>已生成的内容会保留。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction onClick={() => void run(id, () => uninstallPlugin(id), "插件已卸载")}>卸载</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-            </> : null}
+        return <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2 gap-y-2">
+            <label htmlFor={`enable-plugin-${id}`} className="flex shrink-0 items-center gap-2 text-sm">启用插件<Switch id={`enable-plugin-${id}`} checked={record.enabled} disabled={Boolean(busy[id]) && !(record.enabled && status === "starting")} onCheckedChange={(enabled) => setEnabled(record, enabled)} /></label>
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+                {detail && status === "starting" ? <span className="text-xs text-muted-foreground">正在启动…</span> : null}
+                {record.startupSkipped && record.enabled ? <Button variant="ghost" size="sm" className="px-2 sm:px-3" disabled={Boolean(busy[id])} onClick={() => void run(id, () => setPluginEnabled(record, true), "插件已启用")}>启动插件</Button> : null}
+                {!detail && pluginTabs(id).length ? <Button variant="ghost" size="sm" className="px-2 sm:px-3" onClick={() => { setSelectedId(id); setActiveTab(pluginTabs(id)[0].entry.id); setError(null); }}><Settings2 className="size-4" />设置</Button> : null}
+                {import.meta.env.DEV && record.local ? <Button variant="ghost" size="icon-sm" aria-label="重新加载" title="重新加载" disabled={Boolean(busy[id])} onClick={() => void run(id, () => reloadDevelopmentPlugin(record), "插件已重新加载")}><RefreshCw className="size-4" /></Button> : null}
+                {!detail && !record.local ? <>
+                    {record.uploaded || record.package.version === "local" ? null : <Button variant="ghost" size="icon-sm" aria-label="更新" title="更新" disabled={Boolean(busy[id])} onClick={() => void run(id, () => installPlugin({ name: record.package.name, version: "latest" }), "插件已更新")}><RefreshCw className="size-4" /></Button>}
+                    <AlertDialog><AlertDialogTrigger asChild><Button variant="ghost" size="icon-sm" className="text-destructive" aria-label="卸载" title="卸载" disabled={Boolean(busy[id])}><Trash2 className="size-4" /></Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>卸载插件？</AlertDialogTitle><AlertDialogDescription>已生成的内容会保留。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction onClick={() => void run(id, () => uninstallPlugin(id), "插件已卸载")}>卸载</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+                </> : null}
+            </div>
         </div>;
     };
     if (selected) {
@@ -99,7 +101,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
             {statusMessage(manifest.id)}
             <Tabs value={tabs.some(({ entry }) => entry.id === activeTab) ? activeTab : "details"} onValueChange={setActiveTab} className="gap-6">
-                <TabsList variant="line" className="w-full justify-start gap-6 border-b">
+                <TabsList variant="line" className="hide-scrollbar w-full justify-start gap-6 overflow-x-auto border-b">
                     <TabsTrigger value="details" className="flex-none">插件详情</TabsTrigger>
                     {tabs.map(({ entry, title }) => <TabsTrigger key={entry.id} value={entry.id} className="flex-none">{title}</TabsTrigger>)}
                 </TabsList>
@@ -110,12 +112,12 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     }
     return <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
         <Tabs value={page} onValueChange={setPage} className="gap-6">
-            <div className="flex items-center justify-between gap-2">
-                <TabsList variant="line" className="justify-start gap-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <TabsList variant="line" className="justify-start gap-4 sm:gap-6">
                     <TabsTrigger value="mine" className="flex-none">我的插件</TabsTrigger>
                     <TabsTrigger value="install" className="flex-none">插件安装</TabsTrigger>
                 </TabsList>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                     {page === "mine" && adapter.localDirectory ? <Button variant="ghost" size="sm" onClick={() => void adapter.localDirectory!().then((directory) => copyText(pluginAiPrompt(directory), "已复制，发给你的 AI 助手并补充想要的插件")).catch((reason) => setError(getPluginErrorMessage(reason)))}><Copy className="size-4" />让 AI 帮我写插件</Button> : null}
                     {page === "mine" && adapter.localDirectory ? <Button variant="ghost" size="sm" disabled={Boolean(busy.reload)} onClick={() => void run("reload", refreshPlugins, "已重新加载本地插件")}><RefreshCw className="size-4" />重新加载本地插件</Button> : null}
                     {page === "install" ? <Button variant="ghost" size="sm" onClick={() => setRegistryOpen(true)}><Settings2 className="size-4" />下载源设置</Button> : null}
@@ -140,7 +142,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
             {plugins.length ? plugins.map((record) => {
                 const { infiniteCanvas: manifest } = record.package;
                 return <article key={manifest.id} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-current/10 transition-colors hover:bg-current/[0.03]">
-                    <button type="button" aria-label={`查看${manifest.name}详情`} className="group flex flex-1 cursor-pointer flex-col gap-3 px-5 pb-3 pt-5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2" onClick={() => { setSelectedId(manifest.id); setActiveTab("details"); setError(null); }}>
+                    <button type="button" aria-label={`查看${manifest.name}详情`} className="group flex flex-1 cursor-pointer flex-col gap-3 px-4 pb-3 pt-4 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-5 sm:pt-5" onClick={() => { setSelectedId(manifest.id); setActiveTab("details"); setError(null); }}>
                         <div className="flex w-full items-center gap-3">
                             <span className="grid size-11 shrink-0 place-items-center rounded-lg border border-current/10 bg-current/5 [&_img]:size-6 [&_svg]:size-6"><PluginIcon record={record} /></span>
                             <span className="flex min-w-0 flex-1 flex-col">
@@ -151,7 +153,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
                         </div>
                         <p className="m-0 line-clamp-2 min-h-10 text-sm leading-5 opacity-60">{record.package.description}</p>
                     </button>
-                    <div className="space-y-2 pb-3 pl-5 pr-3 pt-1">
+                    <div className="space-y-2 px-4 pb-3 pt-1 sm:pl-5 sm:pr-3">
                         {statusMessage(manifest.id)}
                         {controls(record)}
                     </div>
@@ -165,7 +167,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
             </TabsContent>
             <TabsContent value="install" className="space-y-6">
         <div className="flex flex-wrap gap-2">
-            <Input aria-label="插件包地址" className="min-w-48 flex-1" disabled={Boolean(busy.install)} placeholder="输入插件包地址，例如 https://example.com/canvas-plugin-xxx-1.0.0.tgz" value={spec} onChange={(event) => setSpec(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && spec && !busy.install) void install(); }} />
+            <Input aria-label="插件包地址" className="w-full min-w-0 sm:w-auto sm:min-w-48 sm:flex-1" disabled={Boolean(busy.install)} placeholder="输入插件包地址，例如 https://example.com/canvas-plugin-xxx-1.0.0.tgz" value={spec} onChange={(event) => setSpec(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && spec && !busy.install) void install(); }} />
             <Button disabled={!spec || Boolean(busy.install)} onClick={() => void install()}><Download className="size-4" />{busy.install ? "正在安装…" : "安装"}</Button>
             <input ref={uploadInput} type="file" accept=".tgz,.tar.gz,application/gzip" className="hidden" onChange={(event) => {
                 const file = event.target.files?.[0];

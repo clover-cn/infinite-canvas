@@ -78,21 +78,21 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
             {!usage && loading ? (
                 <div role="status" className="flex min-h-64 flex-col items-center justify-center gap-2 text-sm"><LoaderCircle aria-hidden className="size-5 animate-spin" />正在统计存储用量</div>
             ) : usage ? (
-                <section className="rounded-xl border border-(--storage-line) p-5 sm:p-6" aria-label="资产占用">
-                    <div className="flex items-center justify-between gap-4">
-                        <h3 className="m-0 text-sm font-semibold">资产占用</h3>
-                        <div className="flex items-center gap-1">
-                            {storageInspection.openFolder && <Button type="button" variant="ghost" onClick={() => void storageInspection.openFolder!()}><FolderOpen aria-hidden className="size-3.5" />打开存储文件夹</Button>}
+                <section className="overflow-hidden rounded-xl border border-(--storage-line) p-4 sm:p-6" aria-label="资产占用">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                        <h3 className="m-0 shrink-0 whitespace-nowrap text-sm font-semibold">资产占用</h3>
+                        <div className="flex flex-wrap items-center gap-1">
+                            {storageInspection.openFolder && <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" onClick={() => void storageInspection.openFolder!()}><FolderOpen aria-hidden className="size-3.5" />打开存储文件夹</Button>}
                             <ChannelRemoveConfirmation question="清理未使用的文件？" description="将删除没有被画布、资产、生成记录、聊天和插件使用的图片与音视频。已删除内容的撤销记录可能无法再恢复其中的文件。" onConfirm={cleanup}>
-                                <Button type="button" variant="ghost" disabled={loading}><Trash2 aria-hidden className="size-3.5" />清理未使用文件</Button>
+                                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" disabled={loading}><Trash2 aria-hidden className="size-3.5" />清理未使用文件</Button>
                             </ChannelRemoveConfirmation>
-                            <Button type="button" variant="ghost" aria-busy={loading} aria-disabled={loading} onClick={() => void refresh()}>
+                            <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" aria-busy={loading} aria-disabled={loading} onClick={() => void refresh()}>
                                 {loading ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden className="size-3.5" />}刷新统计
                             </Button>
                         </div>
                     </div>
-                    <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-6">
-                        <div className="size-36 shrink-0 sm:size-40">
+                    <div className="mt-5 flex flex-col items-center gap-5 sm:mt-6 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-8 sm:gap-y-6">
+                        <div className="size-32 shrink-0 sm:size-40">
                             <svg viewBox="0 0 120 120" className="size-full -rotate-90" role="img" aria-label={`资产 ${formatStorageBytes(assetBytes)}，占 ${formatStoragePercent(assetPercent)}；其他 ${formatStorageBytes(otherBytes)}，占 ${formatStoragePercent(otherPercent)}`}>
                                 <circle cx="60" cy="60" r="50" fill="none" stroke="var(--storage-track)" strokeWidth="16" />
                                 {contentBytes > 0 && <>
@@ -101,22 +101,22 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
                                 </>}
                             </svg>
                         </div>
-                        <div className="w-full min-w-0 flex-1 space-y-3 sm:w-56 sm:flex-none">
+                        <div className="w-full min-w-0 space-y-2.5 sm:w-56 sm:flex-none sm:space-y-3">
                             {parts.map((part) => (
-                                <div key={part.label} className="flex items-center gap-2 text-sm">
+                                <div key={part.label} className="flex items-center gap-2 whitespace-nowrap text-sm">
                                     <span className="size-2 shrink-0 rounded-full" style={{ background: part.color }} />
-                                    <span>{part.label}</span>
+                                    <span className="shrink-0">{part.label}</span>
                                     <span className="ml-auto font-medium tabular-nums">{formatStorageBytes(part.bytes)}</span>
-                                    <span className="w-14 text-right text-xs text-(--storage-secondary) tabular-nums">{formatStoragePercent(part.percent)}</span>
+                                    <span className="w-14 shrink-0 text-right text-xs text-(--storage-secondary) tabular-nums">{formatStoragePercent(part.percent)}</span>
                                 </div>
                             ))}
                         </div>
-                        <div className="grid w-full gap-4 border-t border-(--storage-line) pt-5 lg:ml-auto lg:w-auto lg:shrink-0 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
+                        <div className="grid w-full gap-4 border-t border-(--storage-line) pt-4 sm:pt-5 lg:ml-auto lg:w-auto lg:shrink-0 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
                             {metrics.map((metric) => (
                                 <div key={metric.label} className="min-w-0">
                                     <div className="text-xs text-(--storage-secondary)">{metric.label}</div>
-                                    <div className="mt-0.5 flex items-baseline gap-1.5">
-                                        <span className="text-2xl font-semibold tracking-tight tabular-nums">{metric.value === null ? "—" : formatStorageBytes(metric.value)}</span>
+                                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                                        <span className="text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">{metric.value === null ? "—" : formatStorageBytes(metric.value)}</span>
                                         {metric.value !== null && metric.total !== null && <span className="text-xs text-(--storage-tertiary) tabular-nums">/ {formatStorageBytes(metric.total)}</span>}
                                     </div>
                                 </div>
