@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>万象工坊 · 极简无限画布与多模态 AI 创作工作台</title>
+  <meta name="description" content="万象工坊是一款本地优先、自带 API Key、支持局域网同步与 OPAQUE 零知识端到端加密云协同的跨平台 AI 多模态创作工作台。" />
+  <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="./config.js"></script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="font-sans text-ink selection:bg-ink selection:text-white overflow-x-hidden">
+
+  <!-- ==================== 顶部极简毛玻璃导航栏 ==================== -->
+  <header class="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-[#ECEEF2]">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <!-- 左侧品牌标识 -->
+      <a href="#" class="flex items-center gap-2.5 group shrink-0">
+        <div class="w-8 h-8 rounded-xl bg-white border border-hairline flex items-center justify-center shadow-sm overflow-hidden group-hover:scale-105 transition-transform">
+          <img src="./logo.svg" alt="万象工坊" class="w-6 h-6 object-contain" />
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="font-semibold tracking-tight text-[15px] text-ink">万象工坊</span>
+        </div>
+      </a>
+
+      <!-- 中间导航锚点（桌面端） -->
+      <nav class="hidden md:flex items-center gap-1 text-[13.5px] font-medium text-muted">
+        <a href="#experience" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">核心体验</a>
+        <a href="#features" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">能力特性</a>
+        <a href="#privacy" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">数据主权</a>
+        <a href="#download" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">下载全端</a>
+        <a href="#faq" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">常见问题</a>
+      </nav>
+
+      <!-- 右侧操作按钮 -->
+      <div class="flex items-center gap-2.5 shrink-0">
+        <button id="openDocsBtn" type="button" class="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-medium text-ink bg-white border border-[#E5E7EB] rounded-full hover:bg-track transition-colors">
+          快速上手
+        </button>
+        <a id="navLaunchBtn" href="http://canvas.webpv.cn/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-4 py-1.5 text-[13px] font-medium text-white bg-ink rounded-full hover:bg-neutral-800 transition-colors shadow-sm">
+          <span>打开 Web 版</span>
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="7" y1="17" x2="17" y2="7"></line>
+            <polyline points="7 7 17 7 17 17"></polyline>
+          </svg>
+        </a>
+        <!-- 移动端汉堡按钮 -->
+        <button id="mobileMenuBtn" type="button" aria-label="展开导航菜单" class="md:hidden p-2 rounded-full border border-[#E5E7EB] bg-white text-ink hover:bg-track">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- 移动端折叠菜单 -->
+    <div id="mobileMenu" class="hidden md:hidden bg-white/95 backdrop-blur-md border-b border-hairline px-4 py-3 space-y-1">
+      <a href="#experience" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">核心体验</a>
+      <a href="#features" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">能力特性</a>
+      <a href="#privacy" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">数据主权</a>
+      <a href="#download" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">下载全端</a>
+      <a href="#faq" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">常见问题</a>
+      <button id="mobileDocsBtn" type="button" class="w-full text-left px-3 py-2 rounded-xl text-sm font-medium text-muted hover:text-ink hover:bg-track">查看快速上手文档</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ==================== 首屏 Hero 与极简交互体验区 ==================== -->
+    <section id="experience" class="pt-12 sm:pt-16 pb-20 sm:pb-24 px-4 sm:px-6">
+      <div class="max-w-4xl mx-auto text-center">
+        <!-- 顶部版本公告胶囊（支持云服务动态更新版本号） -->
+        <button id="heroChangelogTrigger" type="button" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-hairline shadow-pill text-[12.5px] font-medium text-muted hover:text-ink hover:border-[#D5D9E0] transition-colors mb-7">
+          <span class="w-1.5 h-1.5 rounded-full bg-ink"></span>
+          <span id="heroReleasePillText">v1.0.0 正式发布 · 全端支持 OPAQUE 零知识账号协同</span>
+          <svg class="w-3.5 h-3.5 text-subtle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18l6-6-6-6"></path>
+          </svg>
+        </button>
+
+        <!-- 主标题 -->
+        <h1 class="text-3xl sm:text-5xl font-bold tracking-[-0.03em] text-ink leading-[1.18] mb-5">
+          无限画布，让创作回归纯粹
+        </h1>
+
+        <!-- 副标题 -->
+        <p class="max-w-2xl mx-auto text-[15px] sm:text-[16.5px] text-muted leading-relaxed mb-8">
+          集 Agent 对话创作、节点无限画布、多模态图/音/视频生成与端到端加密协同于一体。本地优先、自带 API Key，跨 Web、Android、鸿蒙、桌面与 CLI 无缝衔接。
+        </p>
+
+        <!-- 双 CTA 按钮 -->
+        <div class="flex flex-wrap items-center justify-center gap-3 mb-12">
+          <a id="heroWebCta" href="http://canvas.webpv.cn/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-ink text-white text-sm font-medium hover:bg-neutral-800 transition-all shadow-sm active:scale-[0.98]">
+            <span>立即打开 Web 版</span>
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14"></path>
+              <path d="M12 5l7 7-7 7"></path>
+            </svg>
+          </a>
+          <a href="#download" class="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white text-ink text-sm font-medium border border-[#E5E7EB] hover:bg-track transition-all active:scale-[0.98]">
+            <svg class="w-4 h-4 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>下载全端客户端</span>
+          </a>
+        </div>
+
+        <!-- 居中的「创作 / 画布」双模式胶囊切换器 -->
+        <div class="inline-flex items-center p-1 rounded-full bg-track border border-hairline mb-6" role="tablist" aria-label="体验模式切换">
+          <button id="tabBtnCreate" type="button" role="tab" aria-selected="true" class="px-7 py-2 rounded-full text-[13.5px] font-medium transition-all bg-ink text-white shadow-sm">
+            创作
+          </button>
+          <button id="tabBtnCanvas" type="button" role="tab" aria-selected="false" class="px-7 py-2 rounded-full text-[13.5px] font-medium transition-all text-muted hover:text-ink">
+            画布
+          </button>
+        </div>
+      </div>
+
+      <!-- ==================== 交互区 Tab 1：悬浮创作卡 + 原地 Agent 确认生成流 ==================== -->
+      <div id="panelCreate" class="max-w-3xl mx-auto">
+        <div class="relative bg-white rounded-[24px] border border-hairline shadow-composer p-5 sm:p-6 transition-all">
+          <!-- 上半部：倾斜参考图上传块 + 已选参考图预览 -->
+          <div class="flex items-start gap-3.5 mb-3">
+            <button id="refTileBtn" type="button" title="点击添加或切换参考素材" class="group relative shrink-0 w-[54px] h-[66px] rounded-[13px] bg-[#F5F6F7] border border-[#EAECEF] flex flex-col items-center justify-center text-muted hover:text-ink hover:bg-[#EFEFF2] hover:border-[#D5D9E0] -rotate-[5deg] hover:rotate-0 transition-all duration-200 shadow-[0_2px_6px_rgba(0,0,0,0.03)]">
+              <svg class="w-4 h-4 transition-transform group-hover:scale-110" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+            </button>
+
+            <!-- 动态插入的参考图缩略卡 -->
+            <div id="refSampleCard" class="hidden animate-fade-up relative shrink-0 w-[58px] h-[66px] rounded-[13px] bg-white border border-[#DFE3EA] p-1.5 flex flex-col justify-between shadow-sm rotate-[3deg]">
+              <button id="removeRefBtn" type="button" aria-label="移除参考素材" class="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-ink text-white flex items-center justify-center text-[10px] hover:scale-110 transition-transform">×</button>
+              <div class="w-full h-9 rounded-lg bg-[#F3F4F6] flex items-center justify-center overflow-hidden">
+                <svg class="w-7 h-7 text-ink/70" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3">
+                  <rect x="4" y="6" width="12" height="20" rx="1"></rect>
+                  <rect x="18" y="12" width="10" height="14" rx="1"></rect>
+                  <circle cx="23" cy="7" r="2.2"></circle>
+                </svg>
+              </div>
+              <span id="refSampleName" class="text-[9px] font-medium text-muted truncate text-center">极简光影.png</span>
+            </div>
+
+            <!-- 右上角状态微提示 -->
+            <div class="ml-auto flex items-center gap-2 pt-1">
+              <span id="composerModeHint" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-track text-[11px] font-medium text-muted">
+                <span class="w-1.5 h-1.5 rounded-full bg-ink/70"></span>
+                <span>先给生成卡片 · 确认后原地出图</span>
+              </span>
+            </div>
+          </div>
+
+          <!-- 中部：文本输入区 + 右侧展开图标 -->
+          <div class="relative flex items-start gap-2 mb-5">
+            <textarea id="composerInput" rows="2" placeholder="描述你想完成的创作任务，Agent 会先整理提示词并给出生成卡片，确认后在当前对话直接出图..." class="w-full resize-none bg-transparent text-[15px] leading-relaxed text-ink placeholder:text-[#8E95A2] focus:outline-none pr-8 min-h-[60px] transition-all"></textarea>
+            <button id="expandComposerBtn" type="button" title="展开/收起输入框" class="p-1.5 rounded-lg text-subtle hover:text-ink hover:bg-track transition-colors shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <polyline points="9 21 3 21 3 15"></polyline>
+                <line x1="21" y1="3" x2="14" y2="10"></line>
+                <line x1="3" y1="21" x2="10" y2="14"></line>
+              </svg>
+            </button>
+          </div>
+
+          <!-- 可选折叠：参数设置微工具条 -->
+          <div id="paramsDrawer" class="hidden animate-fade-up mb-4 px-3.5 py-2.5 rounded-2xl bg-track border border-hairline flex flex-wrap items-center gap-3 text-xs">
+            <span class="font-medium text-muted">输出比例</span>
+            <div class="flex items-center gap-1">
+              <button type="button" data-ratio="16:9" class="ratio-btn px-2.5 py-1 rounded-full bg-ink text-white font-medium">16:9</button>
+              <button type="button" data-ratio="3:4" class="ratio-btn px-2.5 py-1 rounded-full bg-white border border-hairline text-muted hover:text-ink">3:4</button>
+              <button type="button" data-ratio="1:1" class="ratio-btn px-2.5 py-1 rounded-full bg-white border border-hairline text-muted hover:text-ink">1:1</button>
+            </div>
+            <span class="hidden sm:inline text-hairline">|</span>
+            <span class="font-medium text-muted">请求路径</span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-hairline text-ink font-medium">自带 API Key · 直连模型服务</span>
+          </div>
+
+          <!-- 可选折叠：提示词快选抽屉 -->
+          <div id="promptPickerDrawer" class="hidden animate-fade-up mb-4 p-3 rounded-2xl bg-track border border-hairline">
+            <div class="flex items-center justify-between mb-2 px-1">
+              <span class="text-xs font-semibold text-ink">精选提示词快选（内置多来源提示词 + 云端公共库）</span>
+              <button id="closePromptPicker" type="button" class="text-xs text-muted hover:text-ink">收起</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-left">
+              <button type="button" data-preset-kind="image" data-preset="设计一套极简黑白工业风桌面智能音箱概念图，柔光棚拍质感，输出 4 张不同角度" class="preset-card p-2.5 rounded-xl bg-white border border-hairline hover:border-ink/40 transition-colors text-left">
+                <div class="text-xs font-medium text-ink mb-0.5">工业产品概念图</div>
+                <div class="text-[11px] text-muted line-clamp-1">极简黑白棚拍 · 四视角出图</div>
+              </button>
+              <button type="button" data-preset-kind="video" data-preset="基于参考图保持人物一致性，生成一段 5 秒雨后庭院缓缓推近的电影感视频" class="preset-card p-2.5 rounded-xl bg-white border border-hairline hover:border-ink/40 transition-colors text-left">
+                <div class="text-xs font-medium text-ink mb-0.5">电影感参考视频</div>
+                <div class="text-[11px] text-muted line-clamp-1">首尾帧参考 · 运镜控制</div>
+              </button>
+              <button type="button" data-preset-kind="audio" data-preset="用沉稳克制的旁白音色朗读这段产品开场白，语速自然，导出清晰音频" class="preset-card p-2.5 rounded-xl bg-white border border-hairline hover:border-ink/40 transition-colors text-left">
+                <div class="text-xs font-medium text-ink mb-0.5">产品旁白配音</div>
+                <div class="text-[11px] text-muted line-clamp-1">音频生成 · 参数自定义</div>
+              </button>
+            </div>
+          </div>
+
+          <!-- 底部工具栏 -->
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <!-- 模式胶囊切换轨道 -->
+              <div class="inline-flex items-center p-0.5 rounded-full bg-[#F7F8FA] border border-[#ECEEF2] overflow-x-auto max-w-full no-scrollbar">
+                <button type="button" data-mode="agent" class="mode-pill px-3 py-1.5 rounded-full text-[12.5px] font-medium bg-white text-ink shadow-pill border border-[#E5E7EB] transition-all whitespace-nowrap">Agent 模式</button>
+                <button type="button" data-mode="image" class="mode-pill px-3 py-1.5 rounded-full text-[12.5px] font-medium text-muted hover:text-ink border border-transparent transition-all whitespace-nowrap">图片创作</button>
+                <button type="button" data-mode="video" class="mode-pill px-3 py-1.5 rounded-full text-[12.5px] font-medium text-muted hover:text-ink border border-transparent transition-all whitespace-nowrap">视频创作</button>
+                <button type="button" data-mode="audio" class="mode-pill px-3 py-1.5 rounded-full text-[12.5px] font-medium text-muted hover:text-ink border border-transparent transition-all whitespace-nowrap">音频创作</button>
+              </div>
+
+              <!-- 模型选择下拉胶囊 -->
+              <div class="relative">
+                <button id="modelSelectorBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E5E7EB] hover:border-[#CFD4DC] text-[12.5px] font-medium text-ink transition-colors">
+                  <svg class="w-3.5 h-3.5 text-ink shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <path d="M12 3a9 9 0 0 1 6.36 15.36"></path>
+                    <path d="M8.5 8.5l7 7M15.5 8.5l-7 7"></path>
+                  </svg>
+                  <span id="selectedModelLabel">gpt-5.4</span>
+                  <svg class="w-3.5 h-3.5 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </button>
+
+                <!-- 模型下拉浮层 -->
+                <div id="modelDropdown" class="hidden animate-fade-up absolute left-0 bottom-full mb-2 w-64 bg-white rounded-2xl border border-hairline shadow-composer p-1.5 z-30 text-left">
+                  <div class="px-2.5 py-1.5 text-[11px] font-medium text-subtle flex items-center justify-between">
+                    <span>选择已配置模型</span>
+                    <span>BYOK 直连</span>
+                  </div>
+                  <button type="button" data-model="gpt-5.4" class="model-option w-full px-2.5 py-2 rounded-xl hover:bg-track flex items-center justify-between text-left transition-colors">
+                    <div>
+                      <div class="text-xs font-semibold text-ink">gpt-5.4</div>
+                      <div class="text-[11px] text-muted">对话理解、提示词润色与工具规划</div>
+                    </div>
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-track text-ink font-medium">文本</span>
+                  </button>
+                  <button type="button" data-model="gpt-image-2.5" class="model-option w-full px-2.5 py-2 rounded-xl hover:bg-track flex items-center justify-between text-left transition-colors">
+                    <div>
+                      <div class="text-xs font-semibold text-ink">gpt-image-2.5</div>
+                      <div class="text-[11px] text-muted">高一致性商业图像与参考图编辑</div>
+                    </div>
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-white border border-hairline text-muted">图片</span>
+                  </button>
+                  <button type="button" data-model="seedance-v2" class="model-option w-full px-2.5 py-2 rounded-xl hover:bg-track flex items-center justify-between text-left transition-colors">
+                    <div>
+                      <div class="text-xs font-semibold text-ink">seedance-v2</div>
+                      <div class="text-[11px] text-muted">首尾帧与全能参考动态视频</div>
+                    </div>
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-white border border-hairline text-muted">视频</span>
+                  </button>
+                  <button type="button" data-model="gpt-4o-mini-tts" class="model-option w-full px-2.5 py-2 rounded-xl hover:bg-track flex items-center justify-between text-left transition-colors">
+                    <div>
+                      <div class="text-xs font-semibold text-ink">gpt-4o-mini-tts</div>
+                      <div class="text-[11px] text-muted">自然语音合成与自定义脚本适配</div>
+                    </div>
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-white border border-hairline text-muted">音频</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 三个极简细线条功能图标 -->
+              <div class="flex items-center gap-0.5 text-ink/80">
+                <button id="toggleParamsBtn" type="button" title="生成参数与比例设置" class="p-2 rounded-full hover:bg-track hover:text-ink transition-colors">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="4" y1="9" x2="20" y2="9"></line>
+                    <line x1="4" y1="15" x2="20" y2="15"></line>
+                    <circle cx="9" cy="9" r="2" fill="white"></circle>
+                    <circle cx="15" cy="15" r="2" fill="white"></circle>
+                  </svg>
+                </button>
+                <button id="togglePromptsBtn" type="button" title="提示词库快选" class="p-2 rounded-full hover:bg-track hover:text-ink transition-colors">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H10a2 2 0 0 1 2 2v14a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 0 2 20V5.5z"></path>
+                    <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H14a2 2 0 0 0-2 2v14a1.5 1.5 0 0 1 1.5-1.5h6a2.5 2.5 0 0 1 2.5 2.5V5.5z"></path>
+                  </svg>
+                </button>
+                <button id="addLocalAssetBtn" type="button" title="添加参考图" class="p-2 rounded-full hover:bg-track hover:text-ink transition-colors">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                    <line x1="12" y1="11" x2="12" y2="17"></line>
+                    <line x1="9" y1="14" x2="15" y2="14"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- 右侧圆形发送按钮 -->
+            <button id="sendComposerBtn" type="button" aria-label="发送创作任务" class="w-9 h-9 rounded-full bg-[#9CA3AF] text-white flex items-center justify-center transition-all hover:scale-105 active:scale-95 shrink-0">
+              <svg class="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 输入框下方的快速体验示例胶囊 -->
+        <div class="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs">
+          <span class="text-subtle">试试点击体验：</span>
+          <button type="button" data-quick-kind="image" data-quick="生成一组极简黑白风格的智能硬件产品海报，输出 4 张棚拍质感成图" class="quick-chip px-3 py-1.5 rounded-full bg-white border border-hairline text-muted hover:text-ink hover:border-[#CFD4DC] transition-colors">
+            极简硬件海报（4 张）
+          </button>
+          <button type="button" data-quick-kind="video" data-quick="基于参考图保持人物一致性，生成一段 5 秒古风花景缓缓推近的首尾帧视频" class="quick-chip px-3 py-1.5 rounded-full bg-white border border-hairline text-muted hover:text-ink hover:border-[#CFD4DC] transition-colors">
+            古风人像首尾帧视频
+          </button>
+          <button type="button" data-quick-kind="audio" data-quick="用克制温和的旁白音色朗读一段产品介绍开场词，生成高清音频" class="quick-chip px-3 py-1.5 rounded-full bg-white border border-hairline text-muted hover:text-ink hover:border-[#CFD4DC] transition-colors">
+            产品旁白语音合成
+          </button>
+        </div>
+
+        <!-- 真实创作对话流（Agent 先给生成卡片 -> 点击「确认生成」直接原地等待出图，不跳转画布） -->
+        <div id="agentThreadSection" class="hidden animate-fade-up mt-6 bg-white rounded-[24px] border border-hairline shadow-card overflow-hidden text-left">
+          <div class="px-5 py-3.5 border-b border-[#F1F3F6] flex items-center justify-between gap-3 bg-[#FAFAFB]">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-ink text-white text-[11px] font-semibold shrink-0">A</span>
+              <span class="text-xs font-semibold text-ink truncate">创作对话演示</span>
+              <span id="threadModeBadge" class="px-2 py-0.5 rounded-full bg-white border border-hairline text-[11px] text-muted shrink-0">Agent 模式</span>
+            </div>
+            <button id="clearThreadBtn" type="button" class="text-xs text-muted hover:text-ink transition-colors shrink-0">清空对话</button>
+          </div>
+          <div id="agentThreadBody" class="p-5 space-y-5"></div>
+        </div>
+      </div>
+
+      <!-- ==================== 交互区 Tab 2：可拖拽迷你无限画布 ==================== -->
+      <div id="panelCanvas" class="hidden max-w-4xl mx-auto animate-fade-up">
+        <div class="bg-white rounded-[24px] border border-hairline shadow-composer overflow-hidden">
+          <!-- 画布顶部极简工具条 -->
+          <div class="px-4 sm:px-5 py-3 border-b border-[#F1F3F6] flex flex-wrap items-center justify-between gap-2 bg-white">
+            <div class="flex items-center gap-2.5">
+              <span class="text-xs font-semibold text-ink">协作画布 · 极简新品分镜</span>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-track border border-hairline text-[11px] font-medium text-ink">
+                <span class="w-1.5 h-1.5 rounded-full bg-ink animate-pulse"></span>
+                <span>协作工作区 · 实时同步</span>
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="hidden sm:inline text-[11px] text-subtle">按住节点自由拖拽，连线实时跟随</span>
+              <button id="resetCanvasBtn" type="button" class="px-3 py-1 rounded-full bg-white border border-hairline text-xs font-medium text-muted hover:text-ink hover:bg-track transition-colors">重置布局</button>
+              <span class="px-2.5 py-1 rounded-full bg-track text-[11px] font-mono text-muted">100%</span>
+            </div>
+          </div>
+
+          <!-- 可拖拽画布视口 -->
+          <div id="miniCanvasStage" class="relative w-full h-[430px] sm:h-[460px] canvas-dot-bg overflow-hidden select-none">
+            <svg id="canvasEdgesSvg" class="absolute inset-0 w-full h-full pointer-events-none" xmlns="http://www.w3.org/2000/svg"></svg>
+
+            <!-- 节点 1：文本提示词节点 -->
+            <div id="node-prompt" data-node="prompt" class="canvas-node absolute w-[195px] sm:w-[215px] bg-white rounded-2xl border border-[#E5E7EB] shadow-card p-3.5 cursor-grab active:cursor-grabbing touch-none hover:border-ink/40 transition-shadow" style="left: 4%; top: 14%;">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-[11px] font-semibold text-ink">文本节点</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-track text-muted">Prompt</span>
+              </div>
+              <p id="canvasPromptPreview" class="text-[11.5px] text-muted leading-relaxed">
+                极简黑白工业风桌面智能硬件，柔光棚拍，留白构图，强调精细结构线条。
+              </p>
+              <div class="mt-2.5 pt-2 border-t border-[#F3F4F6] flex items-center justify-between text-[10px] text-subtle">
+                <span>@引用上游文本</span>
+                <span class="w-2 h-2 rounded-full bg-ink"></span>
+              </div>
+            </div>
+
+            <!-- 节点 2：参考图节点 -->
+            <div id="node-ref" data-node="ref" class="canvas-node absolute w-[175px] sm:w-[195px] bg-white rounded-2xl border border-[#E5E7EB] shadow-card p-3.5 cursor-grab active:cursor-grabbing touch-none hover:border-ink/40 transition-shadow" style="left: 6%; top: 56%;">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-[11px] font-semibold text-ink">参考图节点</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-track text-muted">本地原件</span>
+              </div>
+              <div class="h-16 rounded-xl bg-track border border-hairline flex items-center justify-center mb-2">
+                <svg class="w-10 h-10 text-ink/75" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4">
+                  <rect x="8" y="14" width="32" height="20" rx="4"></rect>
+                  <circle cx="18" cy="24" r="3.5"></circle>
+                  <circle cx="30" cy="24" r="3.5"></circle>
+                  <path d="M24 14V8M18 8h12"></path>
+                </svg>
+              </div>
+              <div class="flex items-center justify-between text-[10px] text-subtle">
+                <span>chassis_v3.png</span>
+                <span class="w-2 h-2 rounded-full bg-ink"></span>
+              </div>
+            </div>
+
+            <!-- 节点 3：画布助手 / MCP 节点 -->
+            <div id="node-agent" data-node="agent" class="canvas-node absolute w-[185px] sm:w-[205px] bg-ink text-white rounded-2xl shadow-composer p-3.5 cursor-grab active:cursor-grabbing touch-none" style="left: 38%; top: 34%;">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-[11px] font-semibold">画布助手 · MCP</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-white/15 text-white/90">BYOK</span>
+              </div>
+              <div class="space-y-1.5 text-[11px] text-white/80">
+                <div class="flex items-center justify-between">
+                  <span>对话模型</span>
+                  <span class="font-mono text-white">gpt-5.4</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span>生图渠道</span>
+                  <span class="font-mono text-white">gpt-image-2.5</span>
+                </div>
+              </div>
+              <div class="mt-2.5 pt-2 border-t border-white/15 text-[10px] text-white/70 flex items-center justify-between">
+                <span>Tink 流式密文同步</span>
+                <span>Epoch v2</span>
+              </div>
+            </div>
+
+            <!-- 节点 4：图片组结果节点 -->
+            <div id="node-output" data-node="output" class="canvas-node absolute w-[205px] sm:w-[228px] bg-white rounded-2xl border border-[#E5E7EB] shadow-card p-3.5 cursor-grab active:cursor-grabbing touch-none hover:border-ink/40 transition-shadow" style="left: 69%; top: 24%;">
+              <div class="flex items-center justify-between mb-2.5">
+                <span class="text-[11px] font-semibold text-ink">图片组节点</span>
+                <span class="text-[10px] px-2 py-0.5 rounded-full bg-track text-ink font-medium">已同步</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 mb-2.5">
+                <div class="aspect-square rounded-xl bg-[#F5F6F8] border border-hairline flex items-center justify-center">
+                  <svg class="w-8 h-8 text-ink/80" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3">
+                    <rect x="6" y="10" width="20" height="14" rx="3"></rect>
+                    <circle cx="12" cy="17" r="2"></circle>
+                    <circle cx="20" cy="17" r="2"></circle>
+                  </svg>
+                </div>
+                <div class="aspect-square rounded-xl bg-[#0B0B0C] flex items-center justify-center">
+                  <svg class="w-8 h-8 text-white/90" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3">
+                    <circle cx="16" cy="16" r="8"></circle>
+                    <path d="M16 8v16M8 16h16"></path>
+                  </svg>
+                </div>
+                <div class="aspect-square rounded-xl bg-[#FAFAFB] border border-hairline flex items-center justify-center">
+                  <svg class="w-8 h-8 text-ink/60" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3">
+                    <polygon points="16,6 26,24 6,24"></polygon>
+                  </svg>
+                </div>
+                <div class="aspect-square rounded-xl bg-[#F3F4F6] border border-hairline flex items-center justify-center text-[10px] font-medium text-muted">
+                  叠卡展开
+                </div>
+              </div>
+              <div class="flex items-center justify-between text-[10px] text-subtle">
+                <span>16:9 · 2K</span>
+                <span>协作副本</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 核心能力 Bento Grid ==================== -->
+    <section id="features" class="py-20 px-4 sm:px-6 border-t border-[#F0F2F5] bg-white/60 backdrop-blur-[2px]">
+      <div class="max-w-5xl mx-auto">
+        <div class="text-center max-w-2xl mx-auto mb-14">
+          <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Capabilities</span>
+          <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink mb-3">为真实创作流程设计</h2>
+          <p class="text-sm sm:text-[15px] text-muted leading-relaxed">剥离繁杂装饰与订阅绑架，把多端同步、素材流式读写、插件扩展与隐私加密沉淀到底层。</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <!-- 卡片 1：全端覆盖 -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#D5D9E0] transition-all flex flex-col justify-between">
+            <div>
+              <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="4" width="14" height="10" rx="2"></rect>
+                  <line x1="6" y1="18" x2="12" y2="18"></line>
+                  <rect x="16" y="9" width="6" height="11" rx="1.5"></rect>
+                </svg>
+              </div>
+              <h3 class="text-lg font-semibold text-ink mb-2">五端统一，离线与协同无缝衔接</h3>
+              <p class="text-[14px] text-muted leading-relaxed mb-6">
+                一套工作台覆盖 Web、Android、鸿蒙、桌面端与 CLI。日常纯本地离线创作，按需在「局域网 HTTPS 同步」与「OPAQUE 云端协同」之间切换，重连后自动三方合并。
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2 pt-4 border-t border-[#F3F4F6]">
+              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">Web 工作台</span>
+              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">Android</span>
+              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">HarmonyOS</span>
+              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">桌面端</span>
+              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">CLI 本地主机</span>
+            </div>
+          </div>
+
+          <!-- 卡片 2：本地优先 BYOK -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#D5D9E0] transition-all flex flex-col justify-between">
+            <div>
+              <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
+                </svg>
+              </div>
+              <h3 class="text-lg font-semibold text-ink mb-2">本地优先，自带 API Key（BYOK）</h3>
+              <p class="text-[14px] text-muted leading-relaxed mb-6">
+                不绑月费订阅、不加收调用抽成。纯 Web 由浏览器直连（或可选本机代理），CLI 与桌面版由本地服务保护密钥代发；移动端采用原生 HTTPS 与 1 MiB 分块磁盘流式加解密，轻松处理 200 MiB 大素材。
+              </p>
+            </div>
+            <div class="p-3 rounded-2xl bg-track border border-hairline flex items-center justify-between text-xs gap-2">
+              <span class="text-muted">素材流式引擎</span>
+              <span class="font-mono font-medium text-ink">Tink 1 MiB 分块 · 原生零 OOM</span>
+            </div>
+          </div>
+
+          <!-- 卡片 3：OPAQUE 零知识协作 -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#D5D9E0] transition-all flex flex-col justify-between">
+            <div>
+              <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+              </div>
+              <h3 class="text-lg font-semibold text-ink mb-2">端到端加密，多人物理隔离协作</h3>
+              <p class="text-[14px] text-muted leading-relaxed mb-6">
+                基于 OPAQUE（RFC 9807）实现同账号免配对自动同步；需要与同事共创时，将画布复制为独立副本放入协作工作区，发出 24 小时一次性协同码（支持手机扫码与 PC 输入），撤销成员立即轮换密钥。
+              </p>
+            </div>
+            <div class="p-3 rounded-2xl bg-track border border-hairline flex items-center justify-between text-xs gap-2">
+              <span class="font-mono text-muted truncate">ic1.8k2m…9q4p</span>
+              <span class="px-2 py-0.5 rounded-full bg-ink text-white text-[10.5px] font-medium shrink-0">一人一码 · 24h 有效</span>
+            </div>
+          </div>
+
+          <!-- 卡片 4：提示词、脚本、插件与 MCP -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#D5D9E0] transition-all flex flex-col justify-between">
+            <div>
+              <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="16 18 22 12 16 6"></polyline>
+                  <polyline points="8 6 2 12 8 18"></polyline>
+                </svg>
+              </div>
+              <h3 class="text-lg font-semibold text-ink mb-2">自定义脚本、插件市场与 MCP 生态</h3>
+              <p class="text-[14px] text-muted leading-relaxed mb-6">
+                内置丰富的精选提示词来源与云端公共库；支持编写自定义模型调用脚本适配任意接口；插件市场可一键安装主题、3D 全景节点、WebDAV 与多格式渲染器；CLI 与桌面版开放 MCP 接入 Codex / Claude Code。
+              </p>
+            </div>
+            <div class="flex items-center justify-between pt-4 border-t border-[#F3F4F6] text-xs text-muted">
+              <span>内置插件市场 · 官方 SDK v3</span>
+              <span class="font-mono text-ink font-medium">MCP + Call Scripts</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 数据主权，清清楚楚 ==================== -->
+    <section id="privacy" class="py-20 px-4 sm:px-6 border-t border-[#F0F2F5]">
+      <div class="max-w-5xl mx-auto">
+        <div class="text-center max-w-2xl mx-auto mb-10">
+          <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Data Sovereignty</span>
+          <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink mb-3">数据主权，清清楚楚</h2>
+          <p class="text-sm sm:text-[15px] text-muted leading-relaxed">
+            纯本地离线可用、局域网 HTTPS 直连免云端、云协同全程零知识加密——每类数据去哪儿、谁能解密，边界一清二楚。
+          </p>
+        </div>
+
+        <!-- 三档真实运行模式切换器 -->
+        <div class="flex justify-center mb-10">
+          <div class="inline-flex flex-wrap justify-center gap-1 p-1 rounded-full bg-track border border-hairline">
+            <button id="privacyModePersonal" type="button" class="px-4 sm:px-5 py-2 rounded-full text-[13px] font-medium bg-ink text-white shadow-sm transition-all">
+              个人工作区（云端同步）
+            </button>
+            <button id="privacyModeShared" type="button" class="px-4 sm:px-5 py-2 rounded-full text-[13px] font-medium text-muted hover:text-ink transition-all">
+              独立协作工作区（协同码）
+            </button>
+            <button id="privacyModeLocal" type="button" class="px-4 sm:px-5 py-2 rounded-full text-[13px] font-medium text-muted hover:text-ink transition-all">
+              纯本地与局域网同步
+            </button>
+          </div>
+        </div>
+
+        <!-- 三栏水平数据流向图 -->
+        <div class="bg-white rounded-3xl border border-hairline shadow-card p-6 sm:p-8 mb-6">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch relative">
+            <div class="p-5 rounded-2xl bg-track border border-hairline text-left flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between mb-3">
+                  <span class="text-xs font-mono font-semibold text-muted">01</span>
+                  <span id="flowStep1Tag" class="px-2 py-0.5 rounded-full bg-white border border-hairline text-[11px] font-medium text-ink">明文仅驻留本机</span>
+                </div>
+                <h3 id="flowStep1Title" class="text-[15px] font-semibold text-ink mb-1.5">你的设备 · 本地存储</h3>
+                <p id="flowStep1Desc" class="text-xs text-muted leading-relaxed"></p>
+              </div>
+            </div>
+
+            <div class="p-5 rounded-2xl bg-ink text-white text-left shadow-sm flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between mb-3">
+                  <span class="text-xs font-mono font-semibold text-white/60">02</span>
+                  <span id="flowStep2Tag" class="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-medium text-white">零知识协议</span>
+                </div>
+                <h3 id="flowStep2Title" class="text-[15px] font-semibold mb-1.5">OPAQUE + Tink 流式加密</h3>
+                <p id="flowStep2Desc" class="text-xs text-white/80 leading-relaxed"></p>
+              </div>
+            </div>
+
+            <div class="p-5 rounded-2xl bg-track border border-hairline text-left flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between mb-3">
+                  <span class="text-xs font-mono font-semibold text-muted">03</span>
+                  <span id="flowStep3Tag" class="px-2 py-0.5 rounded-full bg-white border border-hairline text-[11px] font-medium text-ink">服务端盲区</span>
+                </div>
+                <h3 id="flowStep3Title" class="text-[15px] font-semibold text-ink mb-1.5">云服中转 · 仅存密文</h3>
+                <p id="flowStep3Desc" class="text-xs text-muted leading-relaxed"></p>
+              </div>
+            </div>
+          </div>
+
+          <div id="privacySpecBar" class="mt-5 pt-4 border-t border-[#F1F3F6] flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted"></div>
+        </div>
+
+        <!-- 双栏动态数据清单 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div class="bg-white rounded-3xl border border-hairline p-6 shadow-card">
+            <div class="flex items-center gap-2.5 mb-4">
+              <span class="w-7 h-7 rounded-full bg-ink text-white flex items-center justify-center shrink-0">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+              </span>
+              <h3 id="syncListTitle" class="text-[15px] font-semibold text-ink">加密同步至云端（服务端仅见密文）</h3>
+            </div>
+            <ul id="cloudSyncList" class="space-y-3 text-[13.5px] text-muted"></ul>
+          </div>
+
+          <div class="bg-white rounded-3xl border border-hairline p-6 shadow-card">
+            <div class="flex items-center gap-2.5 mb-4">
+              <span class="w-7 h-7 rounded-full bg-track border border-hairline text-ink flex items-center justify-center shrink-0">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
+              </span>
+              <h3 id="privateListTitle" class="text-[15px] font-semibold text-ink">严格留在本机（服务端永不可见）</h3>
+            </div>
+            <ul id="localOnlyList" class="space-y-3 text-[13.5px] text-muted"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 全端下载中心 ==================== -->
+    <section id="download" class="py-20 px-4 sm:px-6 border-t border-[#F0F2F5] bg-white/60 backdrop-blur-[2px]">
+      <div class="max-w-5xl mx-auto">
+        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+          <div>
+            <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2">Download</span>
+            <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">全端客户端下载</h2>
+            <p class="mt-2 text-sm text-muted">选择你的常用设备，一份工作区多端同步接续。</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="inline-flex p-0.5 rounded-full bg-white border border-hairline shadow-pill text-xs">
+              <button type="button" data-channel="stable" class="channel-btn px-3 py-1 rounded-full bg-ink text-white font-medium transition-all">正式版</button>
+              <button type="button" data-channel="preview" class="channel-btn px-3 py-1 rounded-full text-muted hover:text-ink font-medium transition-all">预览版</button>
+            </div>
+            <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-hairline shadow-pill text-xs">
+              <span id="releaseSourceDot" class="w-1.5 h-1.5 rounded-full bg-ink"></span>
+              <span id="releaseStatusSummary" class="font-medium text-ink">当前版本 v1.0.0</span>
+              <span class="text-hairline">|</span>
+              <button id="openChangelogBtn" type="button" class="font-medium text-ink underline underline-offset-4 hover:text-muted transition-colors">更新日志</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 聚焦式单卡下载工作台 -->
+        <div class="bg-white rounded-[28px] border border-hairline shadow-composer overflow-hidden">
+          <div class="px-4 sm:px-6 pt-4 pb-3 border-b border-[#F1F3F6] bg-[#FAFAFB] overflow-x-auto no-scrollbar">
+            <div id="platformTabBar" class="inline-flex sm:flex items-center gap-1.5 min-w-max sm:min-w-0" role="tablist" aria-label="选择客户端平台">
+              <button type="button" data-platform="desktop" class="platform-tab px-4 py-2 rounded-full text-[13px] font-medium transition-all flex items-center gap-2">
+                <span>桌面端</span>
+              </button>
+              <button type="button" data-platform="web" class="platform-tab px-4 py-2 rounded-full text-[13px] font-medium transition-all flex items-center gap-2">
+                <span>Web 工作台</span>
+              </button>
+              <button type="button" data-platform="android" class="platform-tab px-4 py-2 rounded-full text-[13px] font-medium transition-all flex items-center gap-2">
+                <span>Android</span>
+              </button>
+              <button type="button" data-platform="harmony" class="platform-tab px-4 py-2 rounded-full text-[13px] font-medium transition-all flex items-center gap-2">
+                <span>鸿蒙 HarmonyOS</span>
+              </button>
+              <button type="button" data-platform="cli" class="platform-tab px-4 py-2 rounded-full text-[13px] font-medium transition-all flex items-center gap-2">
+                <span>CLI 本地版</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="platformShowcase" class="p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+            <div class="lg:col-span-7 space-y-5">
+              <div class="flex flex-wrap items-center gap-3">
+                <div id="dlPlatformIcon" class="w-11 h-11 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink shrink-0"></div>
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 id="dlPlatformTitle" class="text-xl font-bold tracking-tight text-ink">桌面端</h3>
+                    <span id="dlPlatformVersionBadge" class="px-2.5 py-0.5 rounded-full bg-track border border-hairline font-mono text-[11.5px] font-medium text-ink">v1.0.0</span>
+                    <span id="dlRecommendedBadge" class="hidden px-2.5 py-0.5 rounded-full bg-ink text-white text-[11px] font-medium">当前设备推荐</span>
+                  </div>
+                  <p id="dlPlatformSubtitle" class="text-xs text-muted mt-0.5">Windows / macOS Electron 桌面工作台</p>
+                </div>
+              </div>
+
+              <p id="dlPlatformDesc" class="text-[14.5px] text-muted leading-relaxed"></p>
+              <ul id="dlPlatformBullets" class="space-y-2.5 text-[13.5px] text-ink/90"></ul>
+            </div>
+
+            <div class="lg:col-span-5">
+              <div id="dlActionBox" class="p-6 rounded-3xl bg-track border border-hairline space-y-4"></div>
+            </div>
+          </div>
+
+          <div id="platformOverviewStrip" class="border-t border-[#F1F3F6] bg-[#FAFAFB]/70 px-4 sm:px-6 py-3.5 grid grid-cols-2 sm:grid-cols-5 gap-2"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 极简 FAQ 手风琴 ==================== -->
+    <section id="faq" class="py-20 px-4 sm:px-6 border-t border-[#F0F2F5]">
+      <div class="max-w-3xl mx-auto">
+        <div class="text-center mb-12">
+          <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2">FAQ</span>
+          <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">常见问题</h2>
+        </div>
+
+        <div class="space-y-3" id="faqList">
+          <div class="accordion-item overflow-hidden bg-white rounded-2xl border border-hairline shadow-pill transition-colors" data-open="true">
+            <button type="button" aria-expanded="true" class="accordion-trigger w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFAFB] transition-colors">
+              <span class="text-[14.5px] font-semibold text-ink">什么是「自带 API Key（BYOK）」？使用万象工坊需要付费订阅吗？</span>
+              <svg class="accordion-chevron w-4 h-4 text-muted shrink-0 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-inner">
+                <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
+                  万象工坊客户端本身不加收模型调用抽成，也不强制绑定模型订阅。你可以在设置中自由填入任意 OpenAI 兼容渠道、Gemini、视频/音频 API，或通过自定义调用脚本接入各类中转站与本机推理服务；所有生成请求直接发往你配置的渠道。
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="accordion-item overflow-hidden bg-white rounded-2xl border border-hairline shadow-pill transition-colors" data-open="false">
+            <button type="button" aria-expanded="false" class="accordion-trigger w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFAFB] transition-colors">
+              <span class="text-[14.5px] font-semibold text-ink">断网或没有登录账号时，可以正常使用吗？</span>
+              <svg class="accordion-chevron w-4 h-4 text-muted shrink-0 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-inner">
+                <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
+                  完全可以。软件采用本地优先架构，日常画布编辑、本地保存，以及通过 CLI / 桌面版开启的局域网 HTTPS 直连同步，均无需注册或登录任何云账号；只有在开启跨公网云端同步或邀请同事进入协作工作区时，才需要登录云端账号。
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="accordion-item overflow-hidden bg-white rounded-2xl border border-hairline shadow-pill transition-colors" data-open="false">
+            <button type="button" aria-expanded="false" class="accordion-trigger w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFAFB] transition-colors">
+              <span class="text-[14.5px] font-semibold text-ink">发协同码让同事一起改画布时，我的私人 API Key 和其他画布会被看到吗？</span>
+              <svg class="accordion-chevron w-4 h-4 text-muted shrink-0 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-inner">
+                <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
+                  绝不会。协作成员只能加入独立的「协作工作区」，你需要主动将目标画布复制为独立副本放入其中，系统仅同步共享画布及其引用的素材副本。你的个人原画布、我的资产库、创作记录、模型渠道、API Key 和自定义脚本始终留在个人空间；撤销同事后，服务端立刻断开连接并轮换工作区密钥。
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="accordion-item overflow-hidden bg-white rounded-2xl border border-hairline shadow-pill transition-colors" data-open="false">
+            <button type="button" aria-expanded="false" class="accordion-trigger w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFAFB] transition-colors">
+              <span class="text-[14.5px] font-semibold text-ink">云端同步的空间配额有多大？超额或断网时会丢失本地数据吗？</span>
+              <svg class="accordion-chevron w-4 h-4 text-muted shrink-0 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-inner">
+                <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
+                  账号个人工作区默认提供 1 GiB 云端空间与 200 MiB 单素材上限，在配额内长期保留（取消闲置自动清理），随时可一键清理云副本释放空间。即使遇到空间超额、网络断开或服务维护，所有修改都会完整保留在你的本机，恢复后自动继续同步。
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== 极简页脚 ==================== -->
+  <footer class="border-t border-hairline bg-white/80 backdrop-blur-sm py-12 px-4 sm:px-6">
+    <div class="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-6">
+      <div class="flex items-center gap-2.5">
+        <div class="w-7 h-7 rounded-lg bg-white border border-hairline flex items-center justify-center overflow-hidden">
+          <img src="./logo.svg" alt="万象工坊" class="w-5 h-5 object-contain" />
+        </div>
+        <span class="text-sm font-semibold text-ink">万象工坊</span>
+        <span class="text-xs text-subtle">· 本地优先 · 端到端加密</span>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-center gap-5 text-xs text-muted">
+        <a href="#experience" class="hover:text-ink transition-colors">核心体验</a>
+        <a href="#privacy" class="hover:text-ink transition-colors">数据主权</a>
+        <a href="#download" class="hover:text-ink transition-colors">全端下载</a>
+        <button id="footerDocsBtn" type="button" class="hover:text-ink transition-colors">快速上手</button>
+        <button id="footerChangelogBtn" type="button" class="hover:text-ink transition-colors">更新日志</button>
+        <span class="text-subtle">© 2026 万象工坊</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ==================== 弹窗：快速上手文档 ==================== -->
+  <div id="docsModal" class="hidden fixed inset-0 z-50 bg-black/25 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="animate-fade-up bg-white w-full max-w-xl rounded-3xl border border-hairline shadow-composer overflow-hidden">
+      <div class="px-6 py-4 border-b border-hairline flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-semibold text-ink">快速上手</span>
+          <span class="text-[11px] px-2 py-0.5 rounded-full bg-track text-muted">Quick Start</span>
+        </div>
+        <button type="button" data-close-modal="docsModal" class="w-7 h-7 rounded-full hover:bg-track flex items-center justify-center text-muted hover:text-ink">✕</button>
+      </div>
+      <div class="p-6 space-y-4 text-[13.5px] text-muted leading-relaxed max-h-[70vh] overflow-y-auto">
+        <div class="p-4 rounded-2xl bg-track border border-hairline">
+          <div class="text-xs font-semibold text-ink mb-1">1. 配置你的第一个模型渠道（BYOK）</div>
+          <p class="text-xs text-muted">打开右上角「设置 → 模型渠道」，新建渠道并填入服务地址与 API Key，拉取模型或编写自定义调用脚本。纯 Web 密钥留在浏览器，CLI / 桌面版由本地服务保存。</p>
+        </div>
+        <div class="p-4 rounded-2xl bg-track border border-hairline">
+          <div class="text-xs font-semibold text-ink mb-1">2. 在创作页与 Agent 协作，或进入无限画布</div>
+          <p class="text-xs text-muted">在创作页使用 Agent 模式时，Agent 会先整理提示词并展示生成确认卡片，点击「确认生成」直接在当前对话等待出图；需要复杂分镜与多节点串联时，可随时切换到无限画布。</p>
+        </div>
+        <div class="p-4 rounded-2xl bg-track border border-hairline">
+          <div class="text-xs font-semibold text-ink mb-1">3. 按需选择局域网直连或 OPAQUE 云端协同</div>
+          <p class="text-xs text-muted">同 Wi-Fi 下可用 CLI / 桌面版开启「局域网工作区」免账号同步；跨公网或多端自动接续时，登录云端账号并妥善保存一次性紧急恢复密钥，需要同事共创时新建独立协作工作区发放协同码。</p>
+        </div>
+      </div>
+      <div class="px-6 py-3.5 border-t border-hairline bg-[#FAFAFB] flex items-center justify-between gap-3">
+        <span class="text-xs text-subtle">更多疑问可查阅页面「常见问题」</span>
+        <button type="button" data-close-modal="docsModal" class="px-4 py-1.5 rounded-full bg-ink text-white text-xs font-medium hover:bg-neutral-800">我知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗：版本更新日志 ==================== -->
+  <div id="changelogModal" class="hidden fixed inset-0 z-50 bg-black/25 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="animate-fade-up bg-white w-full max-w-lg rounded-3xl border border-hairline shadow-composer overflow-hidden">
+      <div class="px-6 py-4 border-b border-hairline flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-semibold text-ink">版本更新日志</span>
+          <span id="changelogSourceBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-track text-muted">默认清单</span>
+        </div>
+        <button type="button" data-close-modal="changelogModal" class="w-7 h-7 rounded-full hover:bg-track flex items-center justify-center text-muted hover:text-ink">✕</button>
+      </div>
+      <div id="changelogModalBody" class="p-6 space-y-5 max-h-[70vh] overflow-y-auto"></div>
+      <div class="px-6 py-3.5 border-t border-hairline bg-[#FAFAFB] flex items-center justify-between gap-3">
+        <span class="text-xs text-subtle">版本与更新说明随云服务自动同步</span>
+        <button type="button" data-close-modal="changelogModal" class="px-4 py-1.5 rounded-full bg-ink text-white text-xs font-medium hover:bg-neutral-800">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗：作品大图预览 ==================== -->
+  <div id="previewModal" class="hidden fixed inset-0 z-50 bg-black/30 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="animate-fade-up bg-white w-full max-w-md rounded-3xl border border-hairline shadow-composer overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-hairline flex items-center justify-between">
+        <span id="previewModalTitle" class="text-xs font-semibold text-ink">生成作品预览</span>
+        <button type="button" data-close-modal="previewModal" class="w-7 h-7 rounded-full hover:bg-track flex items-center justify-center text-muted hover:text-ink">✕</button>
+      </div>
+      <div id="previewModalBody" class="p-6 bg-track flex flex-col items-center justify-center"></div>
+      <div class="px-5 py-3 border-t border-hairline bg-white flex items-center justify-between gap-2">
+        <span id="previewModalMeta" class="text-[11px] text-muted">16:9 · 本地已保存</span>
+        <div class="flex items-center gap-2">
+          <button id="previewUseAsRefBtn" type="button" class="px-3 py-1.5 rounded-full bg-white border border-hairline text-xs font-medium text-ink hover:bg-track transition-colors">设为参考图</button>
+          <button type="button" data-close-modal="previewModal" class="px-3.5 py-1.5 rounded-full bg-ink text-white text-xs font-medium hover:bg-neutral-800">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 极简底部消息 Toast ==================== -->
+  <div id="toastBox" class="pointer-events-none fixed bottom-6 left-1/2 -translate-x-1/2 z-50 opacity-0 translate-y-2 transition-all duration-200">
+    <div id="toastText" class="px-4 py-2.5 rounded-full bg-ink text-white text-xs font-medium shadow-composer flex items-center gap-2 whitespace-nowrap"></div>
+  </div>
+
+  <script src="./main.js"></script>
+</body>
+</html>

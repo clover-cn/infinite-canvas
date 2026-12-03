@@ -1,0 +1,76 @@
+/* 极简白底浅灰点阵无限画布背景 */
+body {
+  background-color: #FFFFFF;
+  background-image: radial-gradient(#DFE3EA 1.15px, transparent 1.15px);
+  background-size: 22px 22px;
+  color: #0B0B0C;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 画布预览区内部稍密一点的点阵 */
+.canvas-dot-bg {
+  background-color: #FFFFFF;
+  background-image: radial-gradient(#DCE0E8 1.1px, transparent 1.1px);
+  background-size: 18px 18px;
+}
+
+/* 平滑折叠动画（内层不放 padding，避免 0fr 时撑出截断文字） */
+.accordion-content {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.24s ease, opacity 0.2s ease;
+}
+.accordion-item[data-open="true"] .accordion-content {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.accordion-item[data-open="true"] {
+  border-color: #D5D9E0;
+}
+.accordion-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.accordion-item[data-open="true"] .accordion-chevron {
+  transform: rotate(180deg);
+}
+
+/* 轻量进场动效 */
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-up {
+  animation: fadeSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 生成中骨架扫光 */
+@keyframes shimmerSweep {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #F3F4F6 25%, #E8EAEE 50%, #F3F4F6 75%);
+  background-size: 200% 100%;
+  animation: shimmerSweep 1.6s ease-in-out infinite;
+}
+
+/* 音频波形微动效 */
+@keyframes eqPulse {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+.audio-playing .eq-bar {
+  animation: eqPulse 0.9s ease-in-out infinite;
+}
+
+/* 隐藏横向滚动条但保持可滑动 */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
