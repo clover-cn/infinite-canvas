@@ -29,14 +29,25 @@ function parseLanHttpsOrigin(value: string) {
     return "";
 }
 
-export function LanSyncDialog({ className, style }: { className: string; style?: React.CSSProperties }) {
+type LanSyncDialogProps = {
+    className: string;
+    style?: React.CSSProperties;
+    /** 外部受控开关状态，用于移动端收进「更多」菜单后在外层持久挂载弹窗。 */
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    /** 隐藏触发按钮，仅保留弹窗本体。 */
+    hideTrigger?: boolean;
+};
+
+export function LanSyncDialog({ className, style, open: controlledOpen, onOpenChange, hideTrigger = false }: LanSyncDialogProps) {
     const status = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const native = isNativeWorkbench();
     const serverMode = storage.kind === "server";
     const needsFingerprint = native || serverMode;
     const hostSharing = serverMode && Boolean(status.hostSharing);
     const scanner = native ? (window as Window & { CanvasLanScan?: Scanner }).CanvasLanScan : undefined;
-    const [open, setOpen] = useState(false);
+    const [innerOpen, setInnerOpen] = useState(false);
+    const open = controlledOpen ?? innerOpen;
     const [address, setAddress] = useState("");
     const [code, setCode] = useState("");
     const [fingerprint, setFingerprint] = useState("");
@@ -50,12 +61,15 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
         && window.location.hostname !== "127.0.0.1";
 
     function changeOpen(next: boolean) {
-        setOpen(next);
-        if (next) {
-            setError("");
-            void canSwitchSync("lan").then(setSaved, () => setSaved(false));
-        }
+        if (controlledOpen === undefined) setInnerOpen(next);
+        onOpenChange?.(next);
     }
+
+    useEffect(() => {
+        if (!open) return;
+        setError("");
+        void canSwitchSync("lan").then(setSaved, () => setSaved(false));
+    }, [open]);
 
     useEffect(() => {
         if (!open || !scanner) return;
@@ -104,11 +118,13 @@ export function LanSyncDialog({ className, style }: { className: string; style?:
             : "局域网同步";
 
     return <Dialog.Root open={open} onOpenChange={changeOpen}>
-        <Dialog.Trigger asChild>
-            <button type="button" className={className} style={style} title={triggerTitle} aria-label={triggerTitle}>
-                <Network className="size-4" />
-            </button>
-        </Dialog.Trigger>
+        {!hideTrigger && (
+            <Dialog.Trigger asChild>
+                <button type="button" className={className} style={style} title={triggerTitle} aria-label={triggerTitle}>
+                    <Network className="size-4" />
+                </button>
+            </Dialog.Trigger>
+        )}
         <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/45" />
             <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(440px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg">

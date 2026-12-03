@@ -94,7 +94,6 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
         <Dialog.Trigger asChild>
             <button type="button" className={`${className} relative`} style={style} title={triggerTitle} aria-label={triggerTitle}>
                 <User className="size-4" />
-                {loggedIn && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-emerald-500" aria-hidden />}
                 {sessionExpired && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-amber-500" aria-hidden />}
             </button>
         </Dialog.Trigger>

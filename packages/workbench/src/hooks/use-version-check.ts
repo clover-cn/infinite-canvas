@@ -1,5 +1,4 @@
-import { requestNetwork } from "@workbench/services/network/runtime";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -8,117 +7,96 @@ import { parseChangelog, type ReleaseInfo } from "@workbench/lib/release";
 import { applyCloudUpdate, checkHarmonyUpdate, cloudClientVersion, fetchCloudRelease, hasCloudService, hasCloudUpdate } from "@workbench/services/cloud-service";
 import type { CloudRelease } from "@infinite-canvas/shared/cloud-service";
 
-const latestVersionUrl = "https://raw.githubusercontent.com/basketikun/infinite-canvas/main/VERSION";
-const latestChangelogUrl = "https://raw.githubusercontent.com/basketikun/infinite-canvas/main/CHANGELOG.md";
-
-function readLocalReleases(): ReleaseInfo[] {
-    return __APP_RELEASES__ || [];
-}
-
-function toVersionParts(version: string) {
-    const match = version.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
-    return match ? match.slice(1).map(Number) : null;
-}
-
-function isNewerVersion(latestVersion: string, currentVersion: string) {
-    const latest = toVersionParts(latestVersion);
-    const current = toVersionParts(currentVersion);
-    if (!latest || !current) return false;
-    return latest.some((value, index) => value > current[index] && latest.slice(0, index).every((part, prevIndex) => part === current[prevIndex]));
-}
-
 export function useVersionCheck() {
     const cloud = hasCloudService();
     const currentVersion = cloud ? cloudClientVersion() : APP_VERSION;
-    const localReleases = useMemo(readLocalReleases, []);
     const [latestVersion, setLatestVersion] = useState(currentVersion);
-    const [releases, setReleases] = useState<ReleaseInfo[]>(localReleases);
+    const [releases, setReleases] = useState<ReleaseInfo[]>([]);
     const [checking, setChecking] = useState(false);
+    const [checkError, setCheckError] = useState(false);
     const [updating, setUpdating] = useState(false);
     const [open, setOpen] = useState(false);
     const [cloudRelease, setCloudRelease] = useState<CloudRelease>();
     const [marketUpdate, setMarketUpdate] = useState(false);
-    const hasNewVersion = cloud ? marketUpdate || hasCloudUpdate(cloudRelease) : isNewerVersion(latestVersion, currentVersion);
+    const cloudUpdateAvailable = hasCloudUpdate(cloudRelease);
+    const hasNewVersion = cloud && (marketUpdate || cloudUpdateAvailable);
+    // 鸿蒙安装包更新仅由应用市场触发；CLI 与桌面版在后台配置下载地址后提供直达更新按钮。
+    const canApplyUpdate = cloud && (
+        cloudRelease?.platform === "harmony"
+            ? marketUpdate
+            : cloudRelease?.platform === "cli" || cloudRelease?.platform === "desktop"
+                ? cloudUpdateAvailable && Boolean(cloudRelease.downloadUrl)
+                : marketUpdate || cloudUpdateAvailable
+    );
 
-    const checkCloud = useCallback(async (signal?: AbortSignal, showChangelog = false) => {
+    const checkCloud = useCallback(async (signal?: AbortSignal) => {
         const [info, market] = await Promise.allSettled([fetchCloudRelease(signal), checkHarmonyUpdate()]);
         if (signal?.aborted) return false;
         const checked = info.status === "fulfilled" && info.value !== undefined;
-        const release = info.status === "fulfilled" ? info.value ?? undefined : undefined;
+        const release = info.status === "fulfilled" ? info.value : undefined;
         const available = market.status === "fulfilled" ? market.value : undefined;
         if (release) {
             setCloudRelease(release);
             setLatestVersion(release.version);
-            if (showChangelog && release.changelog.trim()) {
-                const notes = parseChangelog(release.changelog);
-                setReleases(notes.length ? notes : [{ version: release.version, date: "", items: [{ type: "更新", content: release.changelog }] }]);
+            const text = release.changelog.trim();
+            if (text) {
+                const notes = parseChangelog(text);
+                setReleases(notes.length ? notes : [{ version: release.version, date: "", items: [{ type: "更新", content: text }] }]);
+            } else {
+                setReleases([]);
             }
+        } else if (release === null) {
+            setCloudRelease(undefined);
+            setLatestVersion(currentVersion);
+            setReleases([]);
         }
         if (available !== undefined) setMarketUpdate(available);
-        return checked || available !== undefined;
-    }, []);
+        const ok = checked || available !== undefined;
+        setCheckError(!ok);
+        return ok;
+    }, [currentVersion]);
 
     const checkLatestVersion = useCallback(async (signal: AbortSignal) => {
-        if (cloud) return checkCloud(signal);
-        try {
-            const response = await requestNetwork(latestVersionUrl, { signal });
-            if (!response.ok) return false;
-            const version = await response.text();
-            signal.throwIfAborted();
-            setLatestVersion(version.trim() || currentVersion);
-            return true;
-        } catch {
-            return false;
-        }
-    }, [checkCloud, cloud, currentVersion]);
+        if (!cloud) return false;
+        return checkCloud(signal);
+    }, [checkCloud, cloud]);
 
     const checkLatestRelease = useCallback(
         async (showMessage = false) => {
+            if (!cloud) {
+                setCheckError(false);
+                if (showMessage) toast.info("当前环境未配置更新服务", workbenchMessageOptions.info);
+                return false;
+            }
             setChecking(true);
+            setCheckError(false);
             try {
-                if (cloud) {
-                    if (!await checkCloud(undefined, true)) throw new Error("版本读取失败");
-                    if (showMessage) toast.success("已完成版本检查", workbenchMessageOptions.success);
-                    return true;
-                }
-                const [versionResponse, changelogResponse] = await Promise.all([
-                    requestNetwork(latestVersionUrl),
-                    requestNetwork(latestChangelogUrl),
-                ]);
-                if (!versionResponse.ok) throw new Error("版本读取失败");
-                if (!changelogResponse.ok) throw new Error("更新日志读取失败");
-                const [version, changelog] = await Promise.all([versionResponse.text(), changelogResponse.text()]);
-                setLatestVersion(version.trim() || currentVersion);
-                if (changelog.trim()) setReleases(parseChangelog(changelog));
-                if (showMessage) toast.success("已获取最新版本信息", workbenchMessageOptions.success);
+                if (!await checkCloud()) throw new Error("版本读取失败");
+                if (showMessage) toast.success("已完成版本检查", workbenchMessageOptions.success);
                 return true;
             } catch {
-                if (!cloud) {
-                    setLatestVersion(currentVersion);
-                    setReleases(localReleases);
-                }
+                setCheckError(true);
                 if (showMessage) toast.error("获取最新版本信息失败", workbenchMessageOptions.error);
                 return false;
             } finally {
                 setChecking(false);
             }
         },
-        [checkCloud, cloud, currentVersion, localReleases],
+        [checkCloud, cloud],
     );
 
     useEffect(() => {
+        if (!cloud) return;
         let controller: AbortController | undefined;
         const refresh = () => {
-            if (cloud && document.hidden) return;
+            if (document.hidden) return;
             controller?.abort();
             controller = new AbortController();
             void checkLatestVersion(controller.signal);
         };
         refresh();
-        if (cloud) {
-            window.addEventListener("online", refresh);
-            document.addEventListener("visibilitychange", refresh);
-        }
+        window.addEventListener("online", refresh);
+        document.addEventListener("visibilitychange", refresh);
         return () => {
             controller?.abort();
             window.removeEventListener("online", refresh);
@@ -128,8 +106,8 @@ export function useVersionCheck() {
 
     const openReleaseModal = useCallback(() => {
         setOpen(true);
-        void checkLatestRelease();
-    }, [checkLatestRelease]);
+        if (cloud) void checkLatestRelease();
+    }, [checkLatestRelease, cloud]);
 
     const update = async () => {
         setUpdating(true);
@@ -144,6 +122,7 @@ export function useVersionCheck() {
     };
 
     return {
+        cloud,
         open,
         setOpen,
         openReleaseModal,
@@ -151,10 +130,17 @@ export function useVersionCheck() {
         currentVersion,
         releases,
         checking,
+        checkError,
         hasNewVersion,
         checkLatestRelease,
         updating,
-        update: cloud && hasNewVersion ? update : undefined,
-        updateLabel: marketUpdate ? "前往应用市场更新" : cloudRelease?.platform === "web" ? "刷新到新版" : "下载并安装",
+        update: canApplyUpdate ? update : undefined,
+        updateLabel: marketUpdate
+            ? "前往应用市场更新"
+            : cloudRelease?.platform === "web"
+                ? "刷新到新版"
+                : cloudRelease?.platform === "cli" || cloudRelease?.platform === "desktop"
+                    ? "前往下载更新"
+                    : "下载并安装",
     };
 }
