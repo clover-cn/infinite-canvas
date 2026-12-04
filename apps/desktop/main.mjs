@@ -37,6 +37,8 @@ function openWorkbench(origin) {
     });
     if (process.platform !== "darwin") window.setMenuBarVisibility(false);
     const contents = window.webContents;
+    // AI SDK 会把浏览器的 User-Agent 用作请求头，使用 ASCII 产品标识以免中文名称导致请求失败。
+    contents.setUserAgent(contents.getUserAgent().replace(`${appName}/`, "infinite-canvas/"));
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
     for (const event of ["will-navigate", "will-redirect"]) {
         contents.on(event, (details) => { if (details.isMainFrame && !local(details.url)) details.preventDefault(); });
