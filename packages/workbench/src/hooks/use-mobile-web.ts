@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { network } from "@workbench/services/network/runtime";
+import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { storage } from "@workbench/services/storage/runtime";
 import { isNativeWorkbench } from "@workbench/services/workbench-device";
 
 const mobileInput = "(pointer: coarse) and (hover: none)";
@@ -26,4 +28,10 @@ export function useMobileWeb() {
 export function useCreateAgentEnabled() {
     const mobile = useMobileWeb();
     return !mobile || isNativeWorkbench();
+}
+
+/** 当前是否运行在 Electron 桌面端宿主下。 */
+export function useDesktopHost() {
+    const lanStatus = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus, getLanSyncStatus);
+    return storage.kind === "server" && lanStatus.localPlatform === "desktop";
 }

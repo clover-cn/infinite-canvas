@@ -10,6 +10,7 @@ import { AgentHistoryView } from "./agent-history-view";
 import { ConfigExternalAgent } from "@workbench/components/layout/config-external-agent";
 import { AgentPanelTabs } from "./agent-panel-tabs";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
+import { useDesktopHost } from "@workbench/hooks/use-mobile-web";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { CANVAS_AGENT_PANEL_MOTION_MS, useAgentStore } from "@workbench/stores/use-agent-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
@@ -28,6 +29,15 @@ export function AgentPanel() {
     const panelOpen = useAgentStore((state) => state.panelOpen);
     const panelClosing = useAgentStore((state) => state.panelClosing);
     const setAgentState = useAgentStore((state) => state.setAgentState);
+    const showMcp = useDesktopHost();
+    const currentTab = !showMcp && activeTab === "mcp" ? "chat" : activeTab;
+    const tabItems: { value: "chat" | "history" | "mcp"; label: string; icon: ReactNode }[] = [
+        { value: "chat", label: "聊天", icon: <MessageSquare className="size-4" /> },
+        { value: "history", label: "历史", icon: <History className="size-4" /> },
+        // 暂时仅在桌面端展示画布 MCP 页签，Web 与 CLI 端先注释隐藏。
+        // { value: "mcp", label: "MCP", icon: <Plug className="size-4" /> },
+        ...(showMcp ? [{ value: "mcp" as const, label: "MCP", icon: <Plug className="size-4" /> }] : []),
+    ];
     // 进入或切换画布时收起助手面板，不在打开画布后自动占住右侧空间。
     useEffect(() => {
         if (useAgentStore.getState().panelOpen) useAgentStore.getState().closePanel();
@@ -69,13 +79,13 @@ export function AgentPanel() {
                 style={{ width, background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text }}
             >
                 <button type="button" className="absolute inset-y-0 left-0 z-40 w-4 -translate-x-1/2 cursor-col-resize" onPointerDown={startResize} aria-label="调整右侧面板宽度" />
-                <AgentPanelTabs value={activeTab} theme={theme} items={[{ value: "chat", label: "聊天", icon: <MessageSquare className="size-4" /> }, { value: "history", label: "历史", icon: <History className="size-4" /> }, { value: "mcp", label: "MCP", icon: <Plug className="size-4" /> }]} onChange={(activeTab) => setAgentState({ activeTab })}
+                <AgentPanelTabs value={currentTab} theme={theme} items={tabItems} onChange={(activeTab) => setAgentState({ activeTab })}
                     right={<>
                         <PanelHeaderAction label="新对话" disabled={busy || !historyReady} onClick={() => { useAgentChatStore.getState().createThread(projectId); setAgentState({ activeTab: "chat" }); }}><Plus className="size-4" /></PanelHeaderAction>
                         <PanelHeaderAction label="收起面板" onClick={() => useAgentStore.getState().closePanel()}><PanelRightClose className="size-4" /></PanelHeaderAction>
                     </>}
                 />
-                {activeTab === "chat" ? <AgentChat key={projectId} /> : activeTab === "history" ? <AgentHistoryView /> : <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5"><p className="text-center text-sm font-medium">让 Codex、Claude Code 等 Agent 连接并操作这张画布</p><ConfigExternalAgent /></div>}
+                {currentTab === "chat" ? <AgentChat key={projectId} /> : currentTab === "history" ? <AgentHistoryView /> : <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5"><p className="text-center text-sm font-medium">让 Codex、Claude Code 等 Agent 连接并操作这张画布</p><ConfigExternalAgent /></div>}
             </motion.aside>
         </motion.div>
     );
