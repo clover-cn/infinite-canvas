@@ -37,7 +37,7 @@ const allTabs: SettingsTab[] = [
     { id: "builtin:preferences", title: "偏好设置", icon: <Settings2 className="size-[18px]" />, Content: ConfigPreferences },
     { id: "builtin:prompt-sources", title: "提示词来源", icon: <MessageSquareText className="size-[18px]" />, Content: ConfigPromptSources },
     { id: "builtin:local-storage", title: "本地存储", icon: <HardDrive className="size-[18px]" />, Content: ConfigLocalStorage },
-].filter((tab) => !tab.hidden);
+];
 
 function AppConfigPanel() {
     const configInputRef = useRef<HTMLInputElement>(null);
@@ -48,7 +48,7 @@ function AppConfigPanel() {
     const configModel = useConfigStore((state) => state.configModel);
     usePluginStore((state) => state.revision);
     const appearanceEmpty = !pluginRegistry.query(themes, applicationBinding).length && !pluginRegistry.query(layouts, applicationBinding).length;
-    const appTabs = allTabs.filter((tab) => !appearanceEmpty || tab.id !== "builtin:appearance");
+    const appTabs = allTabs.filter((tab) => !tab.hidden && (!appearanceEmpty || tab.id !== "builtin:appearance"));
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
