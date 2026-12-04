@@ -1,4 +1,4 @@
-import { Bot, CircleAlert, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, X } from "lucide-react";
+import { CircleAlert, Download, HardDrive, MessageSquareText, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, X } from "lucide-react";
 import { Dialog, Tabs } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -7,17 +7,16 @@ import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import { layouts, themes } from "@infinite-canvas/plugin-sdk/builtin";
 import { applicationBinding, pluginRegistry } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
-import { useDesktopHost, useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { network } from "@workbench/services/network/runtime";
 import { exportAppConfig, importAppConfig } from "@workbench/services/config-file";
 import { workspaceConfigWrites } from "@workbench/stores/use-workspace-config-store";
 import { getModelConfigIssue, modelOptionLabel, useConfigStore, channelWrites } from "@workbench/stores/use-config-store";
 import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
 import { ConfigAppearance } from "./config-appearance";
 import { ConfigChannels } from "./config-channels";
-import { ConfigExternalAgent } from "./config-external-agent";
-import { ConfigLocalProxy } from "./config-local-proxy";
+// 暂时在前端隐藏「Agent配置」与「本地代理」页签。
+// import { ConfigExternalAgent } from "./config-external-agent";
+// import { ConfigLocalProxy } from "./config-local-proxy";
 import { ConfigLocalStorage } from "./config-local-storage";
 import { ConfigObjectStorage } from "./config-object-storage";
 import { ConfigPlugins } from "./config-plugins";
@@ -28,10 +27,12 @@ import styles from "./app-config-modal.module.css";
 type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean; hidden?: boolean; Content: (props: { signal: AbortSignal }) => ReactNode };
 const allTabs: SettingsTab[] = [
     { id: "builtin:channels", title: "渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
-    { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
+    // 暂时在前端注释隐藏「Agent配置」（含桌面端）。
+    // { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
     { id: "builtin:plugins", title: "插件", icon: <Puzzle className="size-[18px]" />, page: true, Content: ConfigPlugins },
     { id: "builtin:appearance", title: "外观", icon: <Palette className="size-[18px]" />, Content: ConfigAppearance },
-    { id: "builtin:local-proxy", title: "本地代理", icon: <Network className="size-[18px]" />, hidden: network.kind !== "browser", Content: ConfigLocalProxy },
+    // 暂时在前端注释隐藏「本地代理」。
+    // { id: "builtin:local-proxy", title: "本地代理", icon: <Network className="size-[18px]" />, hidden: network.kind !== "browser", Content: ConfigLocalProxy },
     { id: "builtin:object-storage", title: "对象存储", icon: <Server className="size-[18px]" />, Content: ConfigObjectStorage },
     { id: "builtin:preferences", title: "偏好设置", icon: <Settings2 className="size-[18px]" />, Content: ConfigPreferences },
     { id: "builtin:prompt-sources", title: "提示词来源", icon: <MessageSquareText className="size-[18px]" />, Content: ConfigPromptSources },
@@ -46,12 +47,8 @@ function AppConfigPanel() {
     const config = useConfigStore((state) => state.config);
     const configModel = useConfigStore((state) => state.configModel);
     usePluginStore((state) => state.revision);
-    const mobileWeb = useMobileWeb();
-    const showExternalAgent = useDesktopHost();
     const appearanceEmpty = !pluginRegistry.query(themes, applicationBinding).length && !pluginRegistry.query(layouts, applicationBinding).length;
-    // 暂时仅在桌面端保留「Agent配置」页签，Web 与 CLI 端先注释隐藏。
-    // const appTabs = allTabs.filter((tab) => (!appearanceEmpty || tab.id !== "builtin:appearance") && (!mobileWeb || tab.id !== "builtin:external-agent"));
-    const appTabs = allTabs.filter((tab) => (!appearanceEmpty || tab.id !== "builtin:appearance") && ((showExternalAgent && !mobileWeb) || tab.id !== "builtin:external-agent"));
+    const appTabs = allTabs.filter((tab) => !appearanceEmpty || tab.id !== "builtin:appearance");
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {

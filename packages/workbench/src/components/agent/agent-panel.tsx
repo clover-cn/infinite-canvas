@@ -4,13 +4,13 @@ import { useMatch } from "react-router-dom";
 
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
-import { History, MessageSquare, PanelRightClose, Plug, Plus } from "lucide-react";
+import { History, MessageSquare, PanelRightClose, Plus } from "lucide-react";
 import { AgentChat } from "./agent-chat";
 import { AgentHistoryView } from "./agent-history-view";
-import { ConfigExternalAgent } from "@workbench/components/layout/config-external-agent";
+// 暂时在前端注释隐藏画布 MCP 页签（含桌面端）。
+// import { ConfigExternalAgent } from "@workbench/components/layout/config-external-agent";
 import { AgentPanelTabs } from "./agent-panel-tabs";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
-import { useDesktopHost } from "@workbench/hooks/use-mobile-web";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { CANVAS_AGENT_PANEL_MOTION_MS, useAgentStore } from "@workbench/stores/use-agent-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
@@ -29,14 +29,12 @@ export function AgentPanel() {
     const panelOpen = useAgentStore((state) => state.panelOpen);
     const panelClosing = useAgentStore((state) => state.panelClosing);
     const setAgentState = useAgentStore((state) => state.setAgentState);
-    const showMcp = useDesktopHost();
-    const currentTab = !showMcp && activeTab === "mcp" ? "chat" : activeTab;
+    const currentTab = activeTab === "mcp" ? "chat" : activeTab;
     const tabItems: { value: "chat" | "history" | "mcp"; label: string; icon: ReactNode }[] = [
         { value: "chat", label: "聊天", icon: <MessageSquare className="size-4" /> },
         { value: "history", label: "历史", icon: <History className="size-4" /> },
-        // 暂时仅在桌面端展示画布 MCP 页签，Web 与 CLI 端先注释隐藏。
+        // 暂时在前端注释隐藏画布 MCP 页签（含桌面端）。
         // { value: "mcp", label: "MCP", icon: <Plug className="size-4" /> },
-        ...(showMcp ? [{ value: "mcp" as const, label: "MCP", icon: <Plug className="size-4" /> }] : []),
     ];
     // 进入或切换画布时收起助手面板，不在打开画布后自动占住右侧空间。
     useEffect(() => {
@@ -85,7 +83,10 @@ export function AgentPanel() {
                         <PanelHeaderAction label="收起面板" onClick={() => useAgentStore.getState().closePanel()}><PanelRightClose className="size-4" /></PanelHeaderAction>
                     </>}
                 />
+                {currentTab === "chat" ? <AgentChat key={projectId} /> : <AgentHistoryView />}
+                {/* 暂时在前端注释隐藏画布 MCP 面板（含桌面端）。
                 {currentTab === "chat" ? <AgentChat key={projectId} /> : currentTab === "history" ? <AgentHistoryView /> : <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5"><p className="text-center text-sm font-medium">让 Codex、Claude Code 等 Agent 连接并操作这张画布</p><ConfigExternalAgent /></div>}
+                */}
             </motion.aside>
         </motion.div>
     );
