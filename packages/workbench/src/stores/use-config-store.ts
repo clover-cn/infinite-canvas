@@ -342,15 +342,9 @@ export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) 
 export function loadChannelConfig(readOnly = false) {
     const apply = (value: ModelChannel[]) => useConfigStore.setState((state) => ({ config: withChannels(state.config, value.map(createModelChannel)) }));
     const ready = (async () => {
-        let saved = await channels.load();
-        if (saved === null && !readOnly) {
-            try { saved = await channels.save(defaultConfig.channels); }
-            catch (error) {
-                if (!(error instanceof StorageError) || error.code !== "STORAGE_CONFLICT") throw error;
-                saved = await channels.load();
-            }
-        }
-        apply(saved ?? []);
+        const saved = await channels.load();
+        // 首次启动只在界面显示默认渠道，有实际编辑后才保存并参与同步。
+        apply(saved ?? (readOnly ? [] : defaultConfig.channels));
         if (!readOnly) void importChannelFromUrl();
     })();
     if (!readOnly) {
@@ -363,7 +357,7 @@ export function loadChannelConfig(readOnly = false) {
                 if (update !== sequence) return;
                 const previous = useConfigStore.getState().config.channels;
                 const saved = await channels.load();
-                if (update === sequence && useConfigStore.getState().config.channels === previous) apply(saved ?? []);
+                if (update === sequence && useConfigStore.getState().config.channels === previous) apply(saved ?? defaultConfig.channels);
             })().catch(reportStorageError);
         });
     }
