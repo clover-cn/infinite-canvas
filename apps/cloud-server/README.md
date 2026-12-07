@@ -51,6 +51,10 @@ pnpm build:cloud
    ```
 5. 配置 Nginx 反向代理到 `http://127.0.0.1:8180`（默认端口），建议按需放宽上传上限（如 `client_max_body_size 256m;`）、关闭代理缓冲（`proxy_buffering off;`）以支持大素材上传与 SSE 实时推送，并透传 `Host`、`X-Forwarded-For`、`X-Forwarded-Proto`。
 
+### 查看同步日志
+
+云服务将启动状态、同步请求和 SSE 连接事件按行输出为 JSON，由启动终端或部署面板收集标准输出和标准错误。排查同步请求时，在浏览器响应标头里查看 `X-Request-Id`，用同一 ID 在日志里定位路由、状态和耗时。遇到 `429` 时可查看限流原因和该来源每分钟请求上限。日志使用路由模板，省略请求正文、认证信息和素材签名参数。
+
 ## 网页后台
 
 运行 `pnpm start:cloud`，打开服务地址的 `/admin/`，输入 `.env` 中的 `CLOUD_ADMIN_TOKEN`。默认本机入口为 [云服务管理](http://localhost:8180/admin/)。访问服务根路径会进入后台。管理令牌仅保存在当前页面内存中，退出或刷新后需重新输入。

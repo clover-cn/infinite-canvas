@@ -8,6 +8,7 @@ import {
     cloudWorkspaceNameSchema,
 } from "@infinite-canvas/shared/cloud-sync";
 import { AuthError, authenticateSession, initializeAuth, mountAuthRoutes, sweepAuth } from "./auth.mjs";
+import { cloudErrorFields, cloudLog } from "./logger.mjs";
 
 const credential = /^[0-9a-f]{64}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -18,9 +19,10 @@ const randomUrlToken = () => randomBytes(32).toString("base64url");
 const sseHeartbeatMs = 25_000;
 
 class SyncError extends Error {
-    constructor(status, message) {
+    constructor(status, message, code) {
         super(message);
         this.status = status;
+        this.code = code;
     }
 }
 
@@ -72,22 +74,30 @@ export class SyncEventHub {
                     const event = JSON.parse(msg.payload);
                     if (event.origin === this.#instanceId) return;
                     if (event.type === "settings") {
-                        void this.onSettingsChange?.().catch(() => {});
+                        void this.onSettingsChange?.().catch((error) => {
+                            cloudLog("warn", "同步跨实例云端配置失败", cloudErrorFields(error));
+                        });
                     } else {
                         this.#deliver(event);
                     }
                 } catch { /* 忽略格式异常的通知 */ }
             });
-            client.on("error", () => {
+            client.on("error", (error) => {
+                if (this.#listenerClient !== client) return;
+                cloudLog("warn", "云端同步数据库通知连接异常", cloudErrorFields(error));
                 this.#cleanupListener();
                 if (!this.#closed) this.#scheduleReconnect();
             });
             client.on("end", () => {
+                if (this.#listenerClient !== client) return;
+                cloudLog("warn", "云端同步数据库通知连接已结束");
                 this.#cleanupListener();
                 if (!this.#closed) this.#scheduleReconnect();
             });
             await client.query("LISTEN cloud_sync_events");
-        } catch {
+            cloudLog("info", "云端同步数据库通知已连接");
+        } catch (error) {
+            if (!this.#closed) cloudLog("warn", "云端同步数据库通知订阅失败", cloudErrorFields(error));
             this.#cleanupListener();
             if (!this.#closed) this.#scheduleReconnect();
         }
@@ -188,7 +198,9 @@ export class SyncEventHub {
     publish(event) {
         this.#deliver(event);
         const payload = JSON.stringify({ ...event, origin: this.#instanceId });
-        void this.pool.query("SELECT pg_notify('cloud_sync_events', $1)", [payload]).catch(() => {});
+        void this.pool.query("SELECT pg_notify('cloud_sync_events', $1)", [payload]).catch((error) => {
+            cloudLog("warn", "发送跨实例云端同步通知失败", { type: event.type, ...cloudErrorFields(error) });
+        });
     }
 
     disconnectSession(sessionId) {
@@ -313,7 +325,7 @@ async function adjust(db, limits, workspaceId, amount) {
         "UPDATE cloud_sync_totals SET bytes = GREATEST(0, bytes + $1::bigint) WHERE ($1::bigint <= 0 OR bytes + $1::bigint <= $2::bigint)",
         [amount, limits.totalBytes],
     );
-    if (!total.rowCount) throw new SyncError(507, "全站云存储已达上限，修改已保存到本机，请稍后重试。");
+    if (!total.rowCount) throw new SyncError(507, "全站云存储已达上限，修改已保存到本机，请稍后重试。", "SITE_QUOTA_EXCEEDED");
     if (workspaceId) {
         const local = await db.query(
             `UPDATE cloud_workspaces w
@@ -323,7 +335,7 @@ async function adjust(db, limits, workspaceId, amount) {
                AND ($2::bigint <= 0 OR w.bytes + $2::bigint <= COALESCE(a.workspace_bytes_override, $3::bigint))`,
             [workspaceId, amount, limits.workspaceBytes],
         );
-        if (!local.rowCount) throw new SyncError(507, "工作区云存储已达上限，修改已保存到本机，请清理部分画布或素材后重试。");
+        if (!local.rowCount) throw new SyncError(507, "工作区云存储已达上限，修改已保存到本机，请清理部分画布或素材后重试。", "WORKSPACE_QUOTA_EXCEEDED");
     }
 }
 
@@ -351,7 +363,7 @@ async function authorizeMember(db, req, workspaceId, mode, defaultWorkspaceBytes
     }
     if (mode === "write") {
         if (req.get("x-canvas-epoch") !== String(workspace.epoch)) {
-            throw new SyncError(409, "工作区密钥已轮换，请刷新工作区密钥后继续同步。");
+            throw new SyncError(409, "工作区密钥已轮换，请刷新工作区密钥后继续同步。", "KEY_EPOCH_CHANGED");
         }
     }
     return { session, workspace };
@@ -460,6 +472,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
 
     router.use((_req, res, next) => {
         if (!settings.get().enabled) {
+            res.locals.cloudRequestDetails = { reason: "云端协同已暂停" };
             return void res.status(503).json({ error: "云端协同已暂停，修改已保存到本机。" });
         }
         next();
@@ -474,7 +487,10 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
                 count = CASE WHEN cloud_sync_sources.minute < EXCLUDED.minute THEN 1 ELSE cloud_sync_sources.count + 1 END
             WHERE cloud_sync_sources.minute < EXCLUDED.minute OR cloud_sync_sources.count < $2
         `, [source, limit]);
-        if (!rowCount) return void res.status(429).json({ error: "请求过于频繁，请稍后重试。" });
+        if (!rowCount) {
+            res.locals.cloudRequestDetails = { reason: "超过单来源请求上限", limitPerMinute: limit };
+            return void res.status(429).json({ error: "请求过于频繁，请稍后重试。" });
+        }
         next();
     });
 
@@ -888,6 +904,9 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             Connection: "keep-alive",
             "X-Accel-Buffering": "no",
         });
+        const started = performance.now();
+        const requestId = res.locals.cloudRequestId;
+        res.locals.cloudEventStream = true;
         res.flushHeaders();
         const detach = hub.attach({
             res,
@@ -896,7 +915,16 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             sessionId: initial.session.session_id,
             epoch: initial.workspace.epoch,
         });
-        res.once("close", detach);
+        cloudLog("info", "云端同步 SSE 已连接", { requestId, connections: hub.connectionCount() });
+        res.once("close", () => {
+            detach();
+            cloudLog("info", "云端同步 SSE 已断开", {
+                requestId,
+                durationMs: Math.round(performance.now() - started),
+                completed: res.writableFinished,
+                connections: hub.connectionCount(),
+            });
+        });
         res.write(`data: ${JSON.stringify({ type: "ready", workspace: initial.detail })}\n\n`);
     });
 
@@ -944,14 +972,14 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             const encoded = Buffer.from(cipher, "base64url");
             requireInput(encoded.byteLength >= 30);
             if (encoded.byteLength > limits.recordBytes) {
-                throw new SyncError(413, "单条加密记录超过云端大小限制，修改已保存到本机。");
+                throw new SyncError(413, "单条加密记录超过云端大小限制，修改已保存到本机。", "RECORD_TOO_LARGE");
             }
             const { rows } = await db.query(
                 "SELECT revision, octet_length(cipher) AS bytes FROM cloud_workspace_records WHERE workspace_id = $1 AND slot = $2",
                 [workspace.id, slot],
             );
             if ((rows[0]?.revision ?? null) !== revision) {
-                throw new SyncError(409, "云端记录已更新，请重新读取后合并。");
+                throw new SyncError(409, "云端记录已更新，请重新读取后合并。", "RECORD_REVISION_CONFLICT");
             }
             await adjust(db, limits, workspace.id, encoded.byteLength - Number(rows[0]?.bytes ?? 0));
             const updated = randomUUID();
@@ -1012,7 +1040,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             );
             const workspaceQuota = Number(workspace.quota_bytes ?? limits.workspaceBytes);
             if (plaintextBytes > limits.assetBytes || bytes > workspaceQuota) {
-                throw new SyncError(413, "单个素材超过云端大小限制，修改已保存到本机，请清理或压缩素材后重试。");
+                throw new SyncError(413, "单个素材超过云端大小限制，修改已保存到本机，请清理或压缩素材后重试。", "ASSET_TOO_LARGE");
             }
             // 先查是否已有任意有效代际的就绪素材（所有现存成员均持有历史 epoch 密钥，无需重复上传同一内容）。
             const existingReady = await db.query(
@@ -1086,6 +1114,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
 
     router.use((error, _req, res, next) => {
         if (error instanceof SyncError || error instanceof AuthError) {
+            res.locals.cloudRequestDetails = cloudErrorFields(error);
             return void res.status(error.status).json({ error: error.message });
         }
         next(error);
@@ -1124,7 +1153,7 @@ export async function sweepSync(pool, settings, storage) {
                 await storage.remove(objectKey(asset));
                 await adjust(db, limits, asset.counted_in_workspace && asset.workspace_id ? asset.workspace_id : null, -Number(asset.bytes));
                 await db.query("DELETE FROM cloud_workspace_assets WHERE id = $1", [id]);
-            }).catch(() => console.error("云端协同对象清理失败，将在后续重试。"));
+            }).catch((error) => cloudLog("warn", "云端协同对象清理失败，将在后续重试", cloudErrorFields(error)));
             cursor = id;
         }
     }

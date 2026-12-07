@@ -4,6 +4,7 @@ import pg from "pg";
 import { cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { serveAdmin } from "./admin.mjs";
 import { createCloudPluginRegistry } from "./plugin-registry.mjs";
+import { cloudErrorFields, cloudLog, logCloudSyncRequest } from "./logger.mjs";
 import { createPromptLibrary } from "./prompt-library.mjs";
 import { initializeReleases, readRelease } from "./releases.mjs";
 import { initializeSync, serveSync, sweepSync, SyncEventHub } from "./sync.mjs";
@@ -18,7 +19,7 @@ if (!DATABASE_URL || !CLOUD_USAGE_SECRET || !CLOUD_ADMIN_TOKEN || !CLOUD_RELEASE
 }
 
 const pool = new pg.Pool({ connectionString: DATABASE_URL });
-pool.on("error", () => console.error("统计数据库连接中断"));
+pool.on("error", (error) => cloudLog("error", "云服务数据库连接中断", cloudErrorFields(error)));
 const syncStorage = createSyncStorage(process.env, CLOUD_USAGE_SECRET);
 const syncSettings = new SyncSettingsStore(pool, seedSyncSettings(process.env));
 const syncHub = new SyncEventHub(pool, () => syncSettings.reload(true));
@@ -37,7 +38,7 @@ function scheduleArchive() {
     const midnight = Date.parse(`${cloudUsageDay()}T00:00:00+08:00`) + 86_400_000;
     return setTimeout(async () => {
         try { await archiveUsage(pool); }
-        catch { console.error("使用统计归档失败"); }
+        catch (error) { cloudLog("error", "使用统计归档失败", cloudErrorFields(error)); }
         if (!stopping) archiveTimer = scheduleArchive();
     }, Math.max(0, midnight - Date.now()));
 }
@@ -50,6 +51,7 @@ plugins.mount(app);
 prompts.publicRoutes(app);
 const origins = new Set((CLOUD_WEB_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
 if (CLOUD_TRUST_PROXY) app.set("trust proxy", CLOUD_TRUST_PROXY);
+app.use("/v1/sync", logCloudSyncRequest);
 serveAdmin(app, {
     pool,
     token: CLOUD_ADMIN_TOKEN,
@@ -65,7 +67,10 @@ app.use("/v1", (req, res, next) => {
     const origin = req.get("origin");
     res.vary("Origin");
     res.set("Cache-Control", "no-store");
-    if (origin && !origins.has(origin)) return void res.sendStatus(403);
+    if (origin && !origins.has(origin)) {
+        res.locals.cloudRequestDetails = { reason: "来源不在跨域白名单" };
+        return void res.sendStatus(403);
+    }
     if (origin) {
         res.set({
             "Access-Control-Allow-Origin": origin,
@@ -115,9 +120,14 @@ app.get("/health", async (_req, res) => {
     res.json({ ok: true });
 });
 app.use((error, _req, res, _next) => {
-    if (error.status === 400 || error.status === 413) return void res.sendStatus(error.status);
-    console.error("云服务请求失败", error.code ?? error.name);
-    res.sendStatus(503);
+    const status = error.status === 400 || error.status === 413 ? error.status : 503;
+    const details = cloudErrorFields(error);
+    if (res.locals.cloudRequestId && !res.headersSent && !res.destroyed) res.locals.cloudRequestDetails = details;
+    else if (status >= 500 || res.headersSent) {
+        cloudLog("error", "云服务请求失败", { requestId: res.locals.cloudRequestId, status, ...details });
+    }
+    if (res.headersSent || res.destroyed) return void res.destroy();
+    res.sendStatus(status);
 });
 
 let stopping = false;
@@ -135,7 +145,7 @@ async function runSweep() {
     if (sweeping || stopping) return;
     sweeping = true;
     try { await sweepSync(pool, syncSettings, syncStorage); }
-    catch { console.error("云端协同过期清理失败，将在后续重试。"); }
+    catch (error) { cloudLog("error", "云端协同过期清理失败，将在后续重试", cloudErrorFields(error)); }
     finally {
         sweeping = false;
         scheduleSweep();
@@ -151,12 +161,18 @@ void runSweep();
 const server = app.listen(Number(process.env.PORT ?? 8180), process.env.HOST ?? "127.0.0.1");
 server.once("listening", () => {
     plugins.start();
-    console.log("云服务已启动", server.address(), `协同存储=${syncStorage.type}`);
-    console.log(`管理后台：http://localhost:${server.address().port}/admin/`);
+    const { address, port } = server.address();
+    cloudLog("info", "云服务已启动", {
+        address, port, adminUrl: `http://localhost:${port}/admin/`,
+        syncEnabled: syncSettings.get().enabled,
+        syncStorage: syncStorage.type,
+        syncRequestsPerMinute: syncSettings.get().requestsPerMinute,
+    });
 });
 function stop() {
     if (stopping) return;
     stopping = true;
+    cloudLog("info", "云服务正在停止");
     clearTimeout(archiveTimer);
     clearTimeout(sweepTimer);
     plugins.stop();
