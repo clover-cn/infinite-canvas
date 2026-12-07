@@ -1,4 +1,5 @@
 import { StorageError } from "@infinite-canvas/shared/storage-data";
+import { appPreferencesKey, appPreferencesSchema, sameLanValue } from "@infinite-canvas/shared/lan-sync";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -8,6 +9,7 @@ import { toast } from "sonner";
 import { createSettingsWriter } from "@workbench/utils/settings-writer";
 import { channels } from "@workbench/services/channels/runtime";
 import { reportStorageError } from "@workbench/services/storage/status";
+import { storage } from "@workbench/services/storage/runtime";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
 import { defaultGenerationOptions, normalizeGenerationOptions, type GenerationOptions } from "@workbench/lib/generation-options";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -48,7 +50,6 @@ export type AiConfig = {
     proxyEnabled: boolean;
     proxyUrl: string;
     autoFocusOnSelect: boolean;
-    anonymousUsage: boolean;
     generationOptions: GenerationOptions;
 };
 
@@ -89,7 +90,6 @@ export const defaultConfig: AiConfig = {
     proxyEnabled: false,
     proxyUrl: DEFAULT_LOCAL_PROXY_URL,
     autoFocusOnSelect: false,
-    anonymousUsage: true,
     generationOptions: defaultGenerationOptions,
 };
 
@@ -191,6 +191,60 @@ export const useConfigStore = create<ConfigStore>()(persist(
         merge: (persisted, current) => ({ ...current, config: { ...defaultConfig, ...(persisted as Pick<ConfigStore, "config"> | undefined)?.config, channels: [], models: [] } }),
     },
 ));
+
+/** 读取工作区偏好，只同步偏好页字段。浏览器现有偏好用于首次初始化。 */
+export async function loadAppPreferences() {
+    const read = async () => {
+        const value = await storage.state.getItem<string>(appPreferencesKey);
+        return value === null ? null : appPreferencesSchema.parse(JSON.parse(value));
+    };
+    type Preferences = NonNullable<Awaited<ReturnType<typeof read>>>;
+    const changes = (config: AiConfig, previous: AiConfig) => {
+        const before = appPreferencesSchema.parse(previous);
+        const current = appPreferencesSchema.parse(config);
+        return Object.fromEntries(Object.entries(current).filter(([key, value]) => !sameLanValue(value, before[key as keyof Preferences])));
+    };
+    let applying = false;
+    const apply = (value: Preferences) => {
+        applying = true;
+        try {
+            useConfigStore.setState(({ config }) => ({ config: {
+                ...config,
+                ...value,
+                generationOptions: normalizeGenerationOptions(value.generationOptions ?? config.generationOptions),
+            } }));
+        } finally { applying = false; }
+    };
+    const saved = await read();
+    if (saved) apply(saved);
+    else {
+        const initial = changes(useConfigStore.getState().config, defaultConfig);
+        if (Object.keys(initial).length) await storage.state.setItem(appPreferencesKey, JSON.stringify(initial));
+    }
+
+    let revision = 0;
+    let queue = Promise.resolve();
+    const enqueue = (run: () => Promise<void>) => { queue = queue.then(run).catch(reportStorageError); };
+    storage.state.subscribe?.((key) => {
+        if (key !== null && key !== appPreferencesKey) return;
+        const expected = revision;
+        enqueue(async () => {
+            const next = await read();
+            if (next && revision === expected) apply(next);
+        });
+    });
+    useConfigStore.subscribe(({ config }, previous) => {
+        if (applying || config === previous.config || config.channels !== previous.config.channels) return;
+        const patch = changes(config, previous.config);
+        if (!Object.keys(patch).length) return;
+        const expected = ++revision;
+        enqueue(async () => {
+            const next = { ...await read(), ...patch };
+            await storage.state.setItem(appPreferencesKey, JSON.stringify(next));
+            if (revision === expected) apply(appPreferencesSchema.parse(next));
+        });
+    });
+}
 
 export function useEffectiveConfig() {
     const config = useConfigStore((state) => state.config);

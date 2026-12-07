@@ -9,6 +9,7 @@ import { chatSyncBaseline, serializeCanvasDocument, serializeStandaloneWork, ser
 import { reportStorageError } from "./status";
 import { saveArchivePreferences } from "./browser-archive";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
+import { appPreferencesKey } from "@infinite-canvas/shared/lan-sync";
 import { callScriptDirectoryKey } from "@infinite-canvas/shared/models";
 import { openLocalSocket } from "@workbench/lib/local-socket";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, workspaceClientId } from "../lan-workspace";
@@ -136,7 +137,7 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
         collections.set(name, result);
         return result;
     }
-    const stateCollections: Record<string, string> = { [assetLibraryKey]: "library", [callScriptDirectoryKey]: "scripts" };
+    const stateCollections: Record<string, string> = { [assetLibraryKey]: "library", [callScriptDirectoryKey]: "scripts", [appPreferencesKey]: "appPreferences" };
     const state: StorageCollection = {
         async getItem<T>(key: string) {
             const value = await collection(stateCollections[key]).getItem("state");

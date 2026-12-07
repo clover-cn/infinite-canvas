@@ -13,6 +13,7 @@ import {
 } from "@infinite-canvas/shared/cloud-sync";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
 import {
+    appPreferencesKey,
     lanMediaReferences,
     lanSingletonKeys,
     lanSyncCollections,
@@ -1028,23 +1029,25 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         return result;
     }
 
+    const stateKeys = { library: assetLibraryKey, scripts: callScriptDirectoryKey, appPreferences: appPreferencesKey };
+
     function notify(collection: LanSyncCollection, key: string) {
-        const storageKey = collection === "library" ? assetLibraryKey : collection === "scripts" ? callScriptDirectoryKey : key;
+        const storageKey = collection === "library" || collection === "scripts" || collection === "appPreferences" ? stateKeys[collection] : key;
         incoming.get(collection)?.forEach((listener) => listener(storageKey));
     }
 
     async function read(collection: LanSyncCollection, key: string) {
         if (collection === "channels") return baseChannels.load();
-        if (collection !== "library" && collection !== "scripts") return base[collection].getItem(key);
-        const json = await base.state.getItem<string>(collection === "scripts" ? callScriptDirectoryKey : assetLibraryKey);
+        if (collection !== "library" && collection !== "scripts" && collection !== "appPreferences") return base[collection].getItem(key);
+        const json = await base.state.getItem<string>(stateKeys[collection]);
         return json === null ? null : JSON.parse(json);
     }
 
     async function write(entry: Entry, raw: unknown) {
         const { collection, key } = entry;
         if (collection === "channels") await baseChannels.save((raw ?? []) as ModelChannel[]);
-        else if (collection === "library" || collection === "scripts") {
-            const storageKey = collection === "scripts" ? callScriptDirectoryKey : assetLibraryKey;
+        else if (collection === "library" || collection === "scripts" || collection === "appPreferences") {
+            const storageKey = stateKeys[collection];
             if (raw === null) await base.state.removeItem(storageKey);
             else await base.state.setItem(storageKey, JSON.stringify(raw));
         } else if (raw === null) await base[collection].removeItem(key);
@@ -1067,7 +1070,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         }
         const excluded = options?.excludeSharedProjects ? allSharedProjectIds() : undefined;
         for (const collection of lanSyncCollections) {
-            if (collection === "library" || collection === "scripts" || collection === "channels") {
+            if (collection === "library" || collection === "scripts" || collection === "channels" || collection === "appPreferences") {
                 const key = lanSingletonKeys[collection]!;
                 const value = await read(collection, key);
                 if (value !== null) add(collection, key, value);
@@ -1330,7 +1333,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         };
     }
 
-    const state = wrapped(base.state, "library", "scripts");
+    const state = wrapped(base.state, "library", "scripts", "appPreferences");
     let scriptSnapshot: string | null = null;
     const portableScripts = (json: string | null) => portableLanValue("scripts", "state", json === null ? null : JSON.parse(json));
     useStorage = {
@@ -1347,6 +1350,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 });
             },
             setItem<T>(key: string, value: T) {
+                if (key === appPreferencesKey) return localWrite(() => base.state.setItem(key, value), { collection: "appPreferences", key: "state" });
                 if (key !== callScriptDirectoryKey || typeof value !== "string") return state.setItem(key, value);
                 const expected = scriptSnapshot;
                 return localWrite(async () => {

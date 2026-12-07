@@ -26,7 +26,8 @@ export async function startLocal() {
     await loadWorkspaceConfig();
     initializeNetwork(createLocalNetwork(location.origin));
     initializeChannels(createHttpChannels(storage.subscribeChannels));
-    const { loadChannelConfig } = await import("../stores/use-config-store");
+    const { loadAppPreferences, loadChannelConfig } = await import("../stores/use-config-store");
+    await loadAppPreferences();
     await loadChannelConfig();
     const { cloudServiceUrl, cloudReleaseChannel, localPlatform } = getLanSyncStatus();
     if (cloudServiceUrl) {

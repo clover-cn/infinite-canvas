@@ -31,7 +31,8 @@ export async function startBrowser() {
     // 模型脚本库在导入时读取存储，必须等存储初始化后再加载。
     const { createBrowserModels } = await import("../services/api/models/browser");
     initializeChannels(channels);
-    const { loadChannelConfig } = await import("../stores/use-config-store");
+    const { loadAppPreferences, loadChannelConfig } = await import("../stores/use-config-store");
+    await loadAppPreferences();
     await loadChannelConfig();
     initializeModels(createBrowserModels());
     const { createBrowserPlugins } = await import("../services/plugins/browser");

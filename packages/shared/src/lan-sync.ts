@@ -8,10 +8,22 @@ import { serializeCanvasDocument, serializeStorageData, StorageError } from "./s
 import { channelsSchema } from "./channels.js";
 import { modelCapabilities } from "./models.js";
 
-export const lanSyncCollections = ["scripts", "channels", "projects", "library", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords"] as const;
+export const appPreferencesKey = "app-preferences";
+export const appPreferencesSchema = z.object({
+    imageModel: z.string(),
+    videoModel: z.string(),
+    textModel: z.string(),
+    audioModel: z.string(),
+    canvasImageCount: z.string(),
+    autoFocusOnSelect: z.boolean(),
+    systemPrompt: z.string(),
+    generationOptions: z.record(z.string(), z.array(z.object({ value: z.string(), label: z.string(), enabled: z.boolean() }))),
+}).partial();
+
+export const lanSyncCollections = ["scripts", "channels", "appPreferences", "projects", "library", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords"] as const;
 export const lanSyncCollectionSchema = z.enum(lanSyncCollections);
 export type LanSyncCollection = z.infer<typeof lanSyncCollectionSchema>;
-export const lanSingletonKeys: Partial<Record<LanSyncCollection, string>> = { channels: "channels", scripts: "state", library: "state" };
+export const lanSingletonKeys: Partial<Record<LanSyncCollection, string>> = { channels: "channels", appPreferences: "state", scripts: "state", library: "state" };
 export type LanSyncRow = { collection: LanSyncCollection; key: string; revision: string; value: unknown };
 export type LanSyncMedia = { collection: "images" | "media"; key: string };
 export const lanSyncWriteSchema = z.object({ base: z.unknown(), value: z.unknown(), clientId: z.string().min(1) })
@@ -133,6 +145,7 @@ export function portableLanValue(collection: LanSyncCollection, key: string, val
     const expected = lanSingletonKeys[collection];
     if (expected && key !== expected) throw new StorageError("STORAGE_INVALID");
     if (value == null) return null;
+    if (collection === "appPreferences") return appPreferencesSchema.parse(value);
     if (collection === "channels") {
         const parsed = channelsSchema.safeParse(value);
         if (!parsed.success) throw new StorageError("STORAGE_INVALID");
@@ -169,7 +182,7 @@ export function portableLanValue(collection: LanSyncCollection, key: string, val
 }
 
 export function lanMediaReferences(collection: LanSyncCollection, value: unknown): LanSyncMedia[] {
-    if (collection === "scripts" || collection === "channels") return [];
+    if (collection === "scripts" || collection === "channels" || collection === "appPreferences") return [];
     if (!object(value)) return [];
     if (collection === "projects") return canvasNodeMedia(canvasDocumentSchema.parse(value).nodes)
         .filter((resource): resource is LanSyncMedia => resource.collection === "images" || resource.collection === "media");
