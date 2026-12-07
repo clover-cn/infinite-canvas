@@ -7,7 +7,6 @@ import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plug
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { bindHostActions } from "@workbench/lib/canvas/host-actions";
-import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
 
 export function registerMediaPicker(session: CanvasSession, reportError: (message: string) => void, getPosition: () => Position) {
     const active = new Set<() => void>();
@@ -43,10 +42,7 @@ export function registerMediaPicker(session: CanvasSession, reportError: (messag
                 if (!files.length) { cancel(); return; }
                 pending = undefined;
                 removeInput();
-                const before = session.getSnapshot().nodes;
-                void executeCommand(canvasImportMedia, { nodeId, position, files }, { scope, session }).then((snapshot) => {
-                    if (!signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
-                }).catch((error) => {
+                void executeCommand(canvasImportMedia, { nodeId, position, files }, { scope, session }).catch((error) => {
                     if (!signal.aborted) {
                         console.error("[canvas] media picker import", nodeId, error);
                         reportError(getPluginErrorMessage(error));

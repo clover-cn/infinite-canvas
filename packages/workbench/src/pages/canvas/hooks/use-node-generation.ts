@@ -864,14 +864,15 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 toast.success("已加入我的资产", workbenchMessageOptions.success);
                 return;
             }
-            if (resource?.kind === "video") {
+            if (resource?.kind === "video" || resource?.kind === "audio") {
                 if (!(resource.storageKey || resource.url)) throw new PluginError("PLUGIN_OPERATION_FAILED");
+                const isAudio = resource.kind === "audio";
                 addAsset({
-                    kind: "video",
-                    title: node.metadata?.prompt?.slice(0, 24) || "画布视频",
+                    kind: resource.kind,
+                    title: node.metadata?.prompt?.slice(0, 24) || node.title || (isAudio ? "画布音频" : "画布视频"),
                     coverUrl: "",
                     source: "Canvas",
-                    data: { url: resource.url, storageKey: resource.storageKey, width: node.width, height: node.height, bytes: node.metadata?.bytes || 0, mimeType: node.metadata?.mimeType || "video/mp4" },
+                    data: { url: resource.url, storageKey: resource.storageKey, width: isAudio ? 0 : node.width, height: isAudio ? 0 : node.height, bytes: node.metadata?.bytes || 0, mimeType: node.metadata?.mimeType || (isAudio ? "audio/mpeg" : "video/mp4") },
                     metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
                 });
                 toast.success("已加入我的资产", workbenchMessageOptions.success);
