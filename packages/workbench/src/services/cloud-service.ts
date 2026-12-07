@@ -1,6 +1,5 @@
 import { cloudReleaseSchema, cloudUsageDay, releaseChannelSchema, releaseVersionSchema, type CloudRelease } from "@infinite-canvas/shared/cloud-service";
 import { APP_VERSION } from "@workbench/constant/env";
-import { CONFIG_STORE_KEY, useConfigStore } from "@workbench/stores/use-config-store";
 import { network } from "./network/runtime";
 import { isCloudSyncEnabled, onCloudSyncChange, setCloudServerAddress } from "./cloud-runtime";
 import { isNativeWorkbench, nativeAppVersion } from "./workbench-device";
@@ -46,13 +45,12 @@ export function initializeCloudService(base: string, channel: string, webBuildId
     configuration = { base: url.href.replace(/\/+$/, ""), channel: selected.data, webBuildId, platform };
     setCloudServerAddress(configuration.base);
 
-    let active = false;
     let pending: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     onCloudSyncChange(() => { if (!pending) report(); });
     function report() {
         clearTimeout(timer);
-        if (!active || document.hidden) return;
+        if (document.hidden) return;
         const day = cloudUsageDay();
         const nextDay = Date.parse(`${day}T00:00:00+08:00`) + 86_400_000;
         timer = setTimeout(report, Math.max(0, nextDay - Date.now()));
@@ -87,25 +85,9 @@ export function initializeCloudService(base: string, channel: string, webBuildId
             if (cloudEnabled !== isCloudSyncEnabled() && !pending) report();
         });
     }
-    function setEnabled(enabled: boolean) {
-        active = enabled;
-        if (!enabled) { pending?.abort(); pending = undefined; }
-        report();
-    }
-    useConfigStore.subscribe((state, previous) => {
-        if (state.config.anonymousUsage !== previous.config.anonymousUsage) setEnabled(state.config.anonymousUsage);
-    });
-    window.addEventListener("storage", (event) => {
-        if (event.key !== CONFIG_STORE_KEY || !event.newValue) return;
-        try {
-            const enabled = JSON.parse(event.newValue).state?.config?.anonymousUsage;
-            const state = useConfigStore.getState();
-            if (typeof enabled === "boolean" && enabled !== state.config.anonymousUsage) state.updateConfig("anonymousUsage", enabled);
-        } catch { /* 忽略内容不完整的浏览器偏好。 */ }
-    });
     document.addEventListener("visibilitychange", report);
     window.addEventListener("online", report);
-    setEnabled(useConfigStore.getState().config.anonymousUsage);
+    report();
 }
 
 function request(path: string, init: RequestInit, purpose: "download" | "usage") {

@@ -10,8 +10,6 @@ import { generationOptionCatalog, normalizeGenerationOptions, type GenerationOpt
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import styles from "./app-config-modal.module.css";
 import { SettingsNetworkSwitch } from "./settings-network-controls";
-import { hasCloudService } from "@workbench/services/cloud-service";
-import { isNativeWorkbench } from "@workbench/services/workbench-device";
 
 const modelGroups: { capability: ModelCapability; modelKey: "imageModel" | "videoModel" | "textModel" | "audioModel"; label: string }[] = [
     { capability: "image", modelKey: "imageModel", label: "默认生图模型" },
@@ -24,7 +22,6 @@ export function ConfigPreferences() {
     const sectionId = useId();
     const config = useConfigStore((state) => state.config);
     const updateConfig = useConfigStore((state) => state.updateConfig);
-    const cloudConfigured = hasCloudService();
     const options = normalizeGenerationOptions(config.generationOptions);
     const updateOptions = (category: GenerationOptionCategory, next: (typeof options)[GenerationOptionCategory]) => updateConfig("generationOptions", { ...options, [category]: next });
     const toggleOption = (category: GenerationOptionCategory, value: string) => {
@@ -49,15 +46,6 @@ export function ConfigPreferences() {
         } else updateOptions(category, [...current, { value: text, label: label.trim() || (category === "imageCount" ? `${text} 张` : text), enabled: true }]);
     };
     return <>
-        {cloudConfigured || isNativeWorkbench() ? <div className="settings-network mb-6 flex items-center justify-between gap-3">
-            <div>
-                <label htmlFor={`${sectionId}-usage`} className="text-sm">匿名使用统计</label>
-                <p id={`${sectionId}-usage-help`} className="text-xs text-muted-foreground">
-                    {cloudConfigured ? "统计活跃安装、平台、版本和云同步启用情况。" : "此版本未配置统计服务，当前不会上报。"}
-                </p>
-            </div>
-            <SettingsNetworkSwitch id={`${sectionId}-usage`} aria-describedby={`${sectionId}-usage-help`} checked={config.anonymousUsage} onCheckedChange={(checked) => updateConfig("anonymousUsage", checked)} />
-        </div> : null}
         <section aria-labelledby={sectionId} className="mb-4">
             <h3 id={sectionId} className="mb-2 text-sm font-semibold">默认模型</h3>
             <div className="grid gap-4 md:grid-cols-2">
