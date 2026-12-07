@@ -111,8 +111,10 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         session.updateDocument(() => ({ nodes, connections: document.connections }), { source: { kind: "system", id: "generation" }, history: false });
         if (models.tasks && taskId) task.applied(taskId, signal);
         emitPluginEvent("result.applied", { projectId: session.projectId, kind, nodeIds: [nodeId], ...(taskId ? { taskId } : {}) });
-        const applied = nodes.find((node) => node.id === nodeId);
-        if (applied) registerCanvasNodeAsset(applied, "生成");
+        if (kind === "video" || kind === "audio") {
+            const applied = nodes.find((node) => node.id === nodeId);
+            if (applied) void registerCanvasNodeAsset(applied, "生成");
+        }
         return true;
     }, [session, task.canApply, task.applied]);
 

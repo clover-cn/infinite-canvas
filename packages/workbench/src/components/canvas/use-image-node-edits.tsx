@@ -19,7 +19,6 @@ import { cropImage, splitImage, upscaleImage } from "@workbench/lib/canvas/canva
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
-import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
 import { bindHostActions } from "@workbench/lib/canvas/host-actions";
 import { executeCommand } from "@workbench/lib/plugins/commands";
@@ -88,7 +87,6 @@ async function editImage(session: CanvasSession, nodeId: string, edit: ImageEdit
             ...children.map((child) => ({ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: nodeId, toNodeId: child.id } })),
         ], { selection: { nodeIds: children.map((child) => child.id), connectionId: null } });
         signal.throwIfAborted();
-        await Promise.all(children.map((child) => registerCanvasNodeAsset(child, "上传")));
         if (edit.tool === "split") setDialogNodeId(null);
         else await executeCommand(nodeOpenPanel, { nodeId: children[0].id }, { scope: context.scope, signal, session });
         signal.throwIfAborted();

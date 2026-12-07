@@ -85,7 +85,7 @@ function sameMediaAsset(asset: Asset, input: MediaAssetInput) {
     return asset.kind === "image" ? asset.data.dataUrl === input.url : asset.data.url === input.url;
 }
 
-/** 上传或生成得到的新文件自动进默认文件夹；同一原件只登记一条资产。 */
+/** 登记媒体到资产库，同一原件只登记一次。 */
 export function registerMediaAsset(input: MediaAssetInput): Promise<string | null> {
     if (!input.storageKey && !input.url) return Promise.resolve(null);
     const key = `${input.kind}:${input.storageKey ?? input.url}`;
