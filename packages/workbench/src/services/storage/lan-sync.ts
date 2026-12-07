@@ -160,6 +160,10 @@ function addSharedProject(accountId: string, workspaceId: string, projectId: str
 }
 
 export function getLanSyncStatus() { return status; }
+export function getInitialSyncPhase(snapshot: Status) {
+    return snapshot.kind && (snapshot.phase === "connecting" || snapshot.phase === "syncing") ? snapshot.phase : undefined;
+}
+
 export function subscribeLanSyncStatus(listener: () => void) {
     observers.add(listener);
     return () => { observers.delete(listener); };

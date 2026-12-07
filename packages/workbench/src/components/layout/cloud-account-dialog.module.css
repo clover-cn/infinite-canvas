@@ -1,0 +1,8 @@
+.transfer {
+    animation: transfer 1.6s linear infinite;
+}
+
+@keyframes transfer {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(300%); }
+}

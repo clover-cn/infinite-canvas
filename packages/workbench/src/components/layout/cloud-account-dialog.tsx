@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Cloud, Copy, KeyRound, LogOut, User, X } from "lucide-react";
+import { Cloud, Copy, KeyRound, LogOut, Monitor, Smartphone, User, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -7,7 +7,9 @@ import type { CloudAvailability } from "@infinite-canvas/shared/cloud-sync";
 import { readCloudAvailability } from "@workbench/services/cloud-collaboration";
 import { storage } from "@workbench/services/storage/runtime";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
+import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import {
+    getInitialSyncPhase,
     getLanSyncStatus,
     loginCloudAccount,
     logoutCloudAccount,
@@ -17,6 +19,7 @@ import {
     registerCloudAccount,
     subscribeLanSyncStatus,
 } from "@workbench/services/storage/lan-sync";
+import styles from "./cloud-account-dialog.module.css";
 
 type AuthTab = "login" | "register" | "recover";
 
@@ -31,6 +34,8 @@ type CloudAccountDialogProps = {
 /** 顶栏最右侧独立的云端账号弹窗，负责登录、注册、找回密码、紧急恢复密钥展示与退出登录。 */
 export function CloudAccountDialog({ className, style, open, onOpenChange, onOpenCloudSync }: CloudAccountDialogProps) {
     const status = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
+    const syncPhase = status.kind === "cloud" ? getInitialSyncPhase(status) : undefined;
+    const DeviceIcon = useMobileWeb() ? Smartphone : Monitor;
     const copyText = useCopyText();
     const serverMode = storage.kind === "server";
     const [availability, setAvailability] = useState<CloudAvailability>();
@@ -147,10 +152,20 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                             <p className="font-medium text-foreground">用户名：{account!.username}</p>
                             <p className="text-xs text-muted-foreground">
                                 {status.kind === "cloud" && status.cloudWorkspace
-                                    ? `当前已连接：${status.cloudWorkspace.name}（${status.cloudWorkspace.kind === "personal" ? "个人工作区" : "协作工作区"}）`
+                                    ? `当前工作区：${status.cloudWorkspace.name}（${status.cloudWorkspace.kind === "personal" ? "个人工作区" : "协作工作区"}）`
                                     : `已关联 ${(status.cloudWorkspaces ?? []).length} 个云端工作区`}
                             </p>
                         </div>
+                        {syncPhase ? <div className="rounded-lg bg-muted/40 px-3 py-2.5" role="status">
+                            <div className="mx-auto flex w-full max-w-48 items-center gap-2.5 text-muted-foreground" aria-hidden>
+                                <Cloud className="size-5 shrink-0" />
+                                <span className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-muted-foreground/25">
+                                    {syncPhase === "syncing" ? <span className={`${styles.transfer} absolute inset-y-0 left-0 w-1/3 rounded-full bg-linear-to-r from-transparent to-sky-500 motion-reduce:hidden dark:to-sky-400`} /> : null}
+                                </span>
+                                <DeviceIcon className="size-5 shrink-0" />
+                            </div>
+                            <p className="mt-1.5 text-center text-xs text-muted-foreground">{syncPhase === "syncing" ? "正在同步到此设备…" : "正在连接云端…"}</p>
+                        </div> : null}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             {onOpenCloudSync && (
                                 <Button
