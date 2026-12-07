@@ -197,11 +197,14 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
         else scanner.postMessage?.("scan");
     }
 
-    const triggerTitle = hostSharing
-        ? "云端同步（本机正在共享）"
-        : connected && status.phase === "online"
-            ? `云端同步（已连接 · ${activeWorkspace?.name || "工作区"}）`
-            : "云端同步";
+    const temporarilyOffline = status.kind === "cloud" && status.phase === "offline";
+    const triggerTitle = temporarilyOffline
+        ? `云端同步（${phaseLabels.offline}）`
+        : hostSharing
+            ? "云端同步（本机正在共享）"
+            : connected && status.phase === "online"
+                ? `云端同步（已连接 · ${activeWorkspace?.name || "工作区"}）`
+                : "云端同步";
 
     const statusDotClass = status.phase === "online"
         ? "bg-emerald-500"
@@ -218,8 +221,9 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
 
     return <Dialog.Root open={open} onOpenChange={onOpenChange}>
         <Dialog.Trigger asChild>
-            <button type="button" className={className} style={style} title={triggerTitle} aria-label={triggerTitle}>
+            <button type="button" className={`${className} relative`} style={style} title={triggerTitle} aria-label={triggerTitle}>
                 <Cloud className="size-4" />
+                {temporarilyOffline ? <span className={`pointer-events-none absolute right-1 top-1 size-1.5 rounded-full ${statusDotClass}`} aria-hidden /> : null}
             </button>
         </Dialog.Trigger>
         <Dialog.Portal>
