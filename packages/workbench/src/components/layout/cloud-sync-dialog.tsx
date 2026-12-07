@@ -37,6 +37,7 @@ import {
     disconnectLanSync,
     dismissLegacyCloudPairing,
     getLanSyncStatus,
+    isWorkspaceSyncInProgress,
     leaveCloudWorkspace,
     readLocalCloudAvailability,
     redeemCloudInvite,
@@ -197,9 +198,9 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
         else scanner.postMessage?.("scan");
     }
 
-    const temporarilyOffline = status.kind === "cloud" && status.phase === "offline";
-    const triggerTitle = temporarilyOffline
-        ? `云端同步（${phaseLabels.offline}）`
+    const showTriggerStatus = status.kind === "cloud" && (status.phase === "offline" || isWorkspaceSyncInProgress(status));
+    const triggerTitle = showTriggerStatus
+        ? `云端同步（${phaseLabels[status.phase]}）`
         : hostSharing
             ? "云端同步（本机正在共享）"
             : connected && status.phase === "online"
@@ -209,7 +210,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
     const statusDotClass = status.phase === "online"
         ? "bg-emerald-500"
         : status.phase === "connecting" || status.phase === "syncing"
-            ? "bg-sky-500 animate-pulse"
+            ? "bg-sky-500 motion-safe:animate-pulse"
             : status.phase === "offline" || status.phase === "unauthorized" || status.phase === "revoked"
                 ? "bg-amber-500"
                 : "bg-muted-foreground/40";
@@ -223,7 +224,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
         <Dialog.Trigger asChild>
             <button type="button" className={`${className} relative`} style={style} title={triggerTitle} aria-label={triggerTitle}>
                 <Cloud className="size-4" />
-                {temporarilyOffline ? <span className={`pointer-events-none absolute right-1 top-1 size-1.5 rounded-full ${statusDotClass}`} aria-hidden /> : null}
+                {showTriggerStatus ? <span className={`pointer-events-none absolute right-1 top-1 size-1.5 rounded-full ${statusDotClass}`} aria-hidden /> : null}
             </button>
         </Dialog.Trigger>
         <Dialog.Portal>
