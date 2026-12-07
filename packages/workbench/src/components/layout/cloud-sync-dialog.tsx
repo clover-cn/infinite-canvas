@@ -736,7 +736,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                             {confirmAction && (
                                 <div role="alertdialog" className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs">
                                     {confirmAction.type === "clear" && (
-                                        <p>确认清理「{confirmAction.name}」的云端副本？云端记录与素材将清空并释放配额，本机数据保留。</p>
+                                        <p>确认清理「{confirmAction.name}」的云端副本？云端记录与素材将清空，本机数据保留。已连接此工作区的客户端会暂停同步，重新连接时，本机已有数据仍可上传。</p>
                                     )}
                                     {confirmAction.type === "delete" && (
                                         <p>确认解散「{confirmAction.name}」？所有成员将断开同步，各设备已下载的本机副本仍保留。</p>

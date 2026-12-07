@@ -3,12 +3,14 @@ import { Cloud, Copy, KeyRound, LogOut, Monitor, Smartphone, User, X } from "luc
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
-import type { CloudAvailability } from "@infinite-canvas/shared/cloud-sync";
+import type { CloudAvailability, CloudSyncStage } from "@infinite-canvas/shared/cloud-sync";
 import { readCloudAvailability } from "@workbench/services/cloud-collaboration";
 import { storage } from "@workbench/services/storage/runtime";
 import { isNativeWorkbench } from "@workbench/services/workbench-device";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import {
+    connectCloudWorkspace,
+    disconnectLanSync,
     getLanSyncStatus,
     isWorkspaceSyncInProgress,
     loginCloudAccount,
@@ -22,6 +24,21 @@ import {
 import "./cloud-account-dialog.css";
 
 type AuthTab = "login" | "register" | "recover";
+
+const syncStageLabels = {
+    "reading-records": "正在读取工作区记录…",
+    "applying-records": "正在同步记录和素材到此设备…",
+    scripts: "正在同步自定义调用脚本…",
+    channels: "正在同步模型渠道…",
+    appPreferences: "正在同步工作台偏好…",
+    library: "正在同步素材库…",
+    projects: "正在同步画布及其素材…",
+    chats: "正在同步聊天记录及其素材…",
+    agentRecords: "正在同步创作对话及其素材…",
+    imageRecords: "正在同步图片创作记录及其素材…",
+    videoRecords: "正在同步视频创作记录及其素材…",
+    audioRecords: "正在同步音频创作记录及其素材…",
+} satisfies Record<CloudSyncStage, string>;
 
 type CloudAccountDialogProps = {
     className: string;
@@ -52,6 +69,8 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
     const sessionExpired = Boolean(account && status.phase === "unauthorized");
     const loggedIn = Boolean(account && !sessionExpired);
     const syncingToDevice = isWorkspaceSyncInProgress(status);
+    const cloudOffline = status.kind === "cloud" && status.phase === "offline";
+    const workspaceId = status.cloudActiveWorkspaceId;
     const DeviceIcon = isNativeWorkbench() ? Smartphone : Monitor;
 
     useEffect(() => {
@@ -157,7 +176,7 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                             </p>
                         </div>
                         {syncingToDevice && (
-                            <div role="status" className="space-y-2 rounded-lg bg-muted/30 p-3 text-center text-xs text-muted-foreground">
+                            <div className="space-y-2 rounded-lg bg-muted/30 p-3 text-center text-xs text-muted-foreground">
                                 <div aria-hidden="true" className="mx-auto flex max-w-48 items-center gap-3">
                                     <Cloud className="size-5 shrink-0" />
                                     <div className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-border">
@@ -165,7 +184,25 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                                     </div>
                                     <DeviceIcon className="size-5 shrink-0" />
                                 </div>
-                                <p>正在同步到此设备…</p>
+                                <p role="status">{status.cloudSyncStage ? syncStageLabels[status.cloudSyncStage] : "正在同步到此设备…"}</p>
+                                {status.kind === "cloud" && (
+                                    <Button type="button" size="sm" variant="ghost" disabled={busy}
+                                        onClick={() => void run(disconnectLanSync, "已暂停云端同步。")}>暂停同步</Button>
+                                )}
+                            </div>
+                        )}
+                        {cloudOffline && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/30 p-3">
+                                <div role="status" className="min-w-0 space-y-1 text-xs text-muted-foreground">
+                                    <p className="font-medium text-foreground">云端同步暂时离线</p>
+                                    {status.error && <p className="wrap-anywhere">{status.error}</p>}
+                                </div>
+                                {workspaceId && (
+                                    <Button type="button" size="sm" variant="outline" disabled={busy}
+                                        onClick={() => void run(() => connectCloudWorkspace(workspaceId))}>
+                                        重试同步
+                                    </Button>
+                                )}
                             </div>
                         )}
                         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -21,6 +21,7 @@ import {
     type CloudAccountInfo,
     type CloudAvailability,
     type CloudPhase,
+    type CloudSyncStage,
     type CloudWorkspaceKind,
     type CloudWorkspaceStatus,
     type CloudWorkspaceSummary,
@@ -63,6 +64,7 @@ import {
 
 export type CloudClientStatus = {
     phase: CloudPhase;
+    syncStage?: CloudSyncStage;
     address?: string;
     serviceUrl: string;
     error?: string;
@@ -332,6 +334,7 @@ export class CloudSyncClient {
     private sharedProjects: Record<string, string[]> = {};
     private hasLegacyPairing = false;
     private phase: CloudPhase = "idle";
+    private syncStage?: CloudSyncStage;
     private error?: string;
     private controller?: AbortController;
     private syncing = false;
@@ -368,6 +371,7 @@ export class CloudSyncClient {
     status(): CloudClientStatus {
         return {
             phase: this.phase,
+            syncStage: this.syncStage,
             address: this.activeWorkspaceId ? this.serviceUrl : undefined,
             serviceUrl: this.serviceUrl,
             error: this.error,
@@ -389,9 +393,10 @@ export class CloudSyncClient {
         for (const listener of this.listeners) listener();
     }
 
-    private publish(phase: CloudPhase, error?: string) {
+    private publish(phase: CloudPhase, error?: string, syncStage?: CloudSyncStage) {
         this.phase = phase;
         this.error = error;
+        this.syncStage = syncStage;
         this.emit();
     }
 
@@ -753,16 +758,16 @@ export class CloudSyncClient {
 
     async clearWorkspace(workspaceId: string) {
         if (!this.session) throw new Error("请先登录云端协同账号。");
-        const detail = await this.callAuth<CloudWorkspaceStatus>(`/workspaces/${workspaceId}/clear`, "POST");
-        const baseKey = `${baselinePrefix}${this.session.account.id}-${workspaceId}`;
+        const accountId = this.session.account.id;
+        if (this.activeWorkspaceId === workspaceId) await this.disconnect();
+        await this.callAuth<CloudWorkspaceStatus>(`/workspaces/${workspaceId}/clear`, "POST");
+        await this.clearSyncBaseline(accountId, workspaceId);
+        return this.refreshWorkspaces();
+    }
+
+    private async clearSyncBaseline(accountId: string, workspaceId: string) {
+        const baseKey = `${baselinePrefix}${accountId}-${workspaceId}`;
         await this.storage.save("privateConfig", baseKey, {}, syncClientId);
-        this.workspaces = await this.callAuth<CloudWorkspaceSummary[]>("/workspaces", "GET");
-        if (this.activeWorkspaceId === workspaceId) {
-            this.activeWorkspace = detail;
-            this.scheduleSync();
-        }
-        this.emit();
-        return this.status();
     }
 
     async deleteWorkspace(workspaceId: string) {
@@ -1006,7 +1011,17 @@ export class CloudSyncClient {
                                 this.scheduleSync();
                                 return;
                             }
-                            if (event.type === "status" || event.type === "key_rotated" || event.type === "cleared") {
+                            if (event.type === "cleared") {
+                                const accountId = this.session?.account.id;
+                                if (!accountId || signal.aborted || this.activeWorkspaceId !== workspaceId) return;
+                                stopped = true;
+                                void this.disconnect().then(async () => {
+                                    await this.clearSyncBaseline(accountId, workspaceId);
+                                    await this.refreshWorkspaces();
+                                }).catch((error) => logger.warn("清理云副本后暂停同步失败", { error }));
+                                return;
+                            }
+                            if (event.type === "status" || event.type === "key_rotated") {
                                 void this.callAuth<CloudWorkspaceStatus>(`/workspaces/${workspaceId}`, "GET", undefined, requestSignal).then(async (detail) => {
                                     if (requestSignal.aborted || !this.session) return;
                                     this.activeWorkspace = detail;
@@ -1214,7 +1229,7 @@ export class CloudSyncClient {
         const workspace = this.activeWorkspace;
         const ring = this.keyRing;
         if (!session || !workspace || !ring || workspace.id !== workspaceId) return;
-        if (this.phase === "connecting") this.publish("syncing");
+        if (this.phase === "connecting" || this.phase === "syncing") this.publish("syncing", undefined, "reading-records");
 
         const allowedCollections: readonly LanSyncCollection[] = workspace.kind === "shared"
             ? cloudSharedSyncCollections
@@ -1283,12 +1298,7 @@ export class CloudSyncClient {
             if (!allowedCollections.includes(baseline.collection)) continue;
             if (!entries.has(slot)) entries.set(slot, { collection: baseline.collection, key: baseline.key, value: null });
         }
-        for (const slot of indexed.keys()) {
-            if (entries.has(slot)) continue;
-            const remote = await getRecord(slot);
-            entries.set(slot, { ...remote, value: null });
-        }
-
+        if (!signal.aborted && this.phase === "syncing") this.publish("syncing", undefined, "applying-records");
         const transferred = new Set<string>();
         const syncFiles = async (collection: LanSyncCollection, value: unknown, direction: "push" | "pull") => {
             for (const target of lanMediaReferences(collection, value)) {
@@ -1299,14 +1309,29 @@ export class CloudSyncClient {
             }
         };
 
+        let remoteEntriesLoaded = false;
         try {
             for (const collection of allowedCollections) {
+                const key = lanSingletonKeys[collection];
+                if (key) {
+                    const slot = slotFor(collection, key);
+                    if (indexed.has(slot) && !entries.has(slot)) entries.set(slot, { collection, key, value: null });
+                } else if (!remoteEntriesLoaded) {
+                    // 先按确定的槽位同步配置和素材库，再逐条读取其他远端记录的分类。
+                    for (const slot of indexed.keys()) {
+                        if (entries.has(slot)) continue;
+                        const remote = await getRecord(slot);
+                        entries.set(slot, { ...remote, value: null });
+                    }
+                    remoteEntriesLoaded = true;
+                }
                 for (const [slot, entry] of entries) {
                     if (entry.collection !== collection) continue;
                     signal.throwIfAborted();
                     const baseline = baselines[slot];
                     const revision = indexed.get(slot);
                     if (revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) continue;
+                    if (this.phase === "syncing" && this.syncStage !== collection) this.publish("syncing", undefined, collection);
                     const remote = revision ? (revision === baseline?.revision ? baseline : await getRecord(slot)) : undefined;
                     const merged = mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
                     let received = remote;

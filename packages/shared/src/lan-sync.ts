@@ -20,7 +20,7 @@ export const appPreferencesSchema = z.object({
     generationOptions: z.record(z.string(), z.array(z.object({ value: z.string(), label: z.string(), enabled: z.boolean() }))),
 }).partial();
 
-export const lanSyncCollections = ["scripts", "channels", "appPreferences", "projects", "library", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords"] as const;
+export const lanSyncCollections = ["scripts", "channels", "appPreferences", "library", "projects", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords"] as const;
 export const lanSyncCollectionSchema = z.enum(lanSyncCollections);
 export type LanSyncCollection = z.infer<typeof lanSyncCollectionSchema>;
 export const lanSingletonKeys: Partial<Record<LanSyncCollection, string>> = { channels: "channels", appPreferences: "state", scripts: "state", library: "state" };
