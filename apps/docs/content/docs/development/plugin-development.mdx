@@ -453,7 +453,7 @@ export const tips = defineExtensionPoint<{ text: string }>({ id: "example:tips",
 | --- | --- |
 | 直接发文件 | 用户在「设置 → 插件」点「上传插件包」选择 `.tgz` |
 | npm | 发布到 npm 后，用户在 CLI 运行 `infinite-canvas plugin add <包名>@<版本>` |
-| 软件源 | 自建插件源：静态目录根部放 `index.json`，列出插件、各版本的包路径、校验值、适用软件版本 `host` 与插件 API 版本 `pluginApi`；用户在「设置 → 插件 → 下载源设置」或 `infinite-canvas plugin registry <地址>` 中填写 |
+| 软件源 | 自建插件源：静态目录根部放 `index.json`，列出插件、各版本的包路径、校验值、适用软件版本 `host` 与插件 API 版本 `pluginApi`；停止工作区服务后，通过 `infinite-canvas plugin registry <地址>` 配置 |
 
 官方插件源是仓库的 `plugins-dist-v1` 分支，由「Publish Plugins」工作流构建并通过 `scripts/publish-plugin-index.mjs` 更新；同一版本号不能重复发布。安装时不执行包的生命周期脚本，插件解压到工作区 `plugins/<插件id>/`。
 
