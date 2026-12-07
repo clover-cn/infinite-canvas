@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Cloud, Copy, KeyRound, LogOut, User, X } from "lucide-react";
+import { Cloud, Copy, KeyRound, LogOut, Monitor, Smartphone, User, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import type { CloudAvailability } from "@infinite-canvas/shared/cloud-sync";
 import { readCloudAvailability } from "@workbench/services/cloud-collaboration";
 import { storage } from "@workbench/services/storage/runtime";
+import { isNativeWorkbench } from "@workbench/services/workbench-device";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import {
     getLanSyncStatus,
+    isWorkspaceSyncInProgress,
     loginCloudAccount,
     logoutCloudAccount,
     readLocalCloudAvailability,
@@ -17,6 +19,7 @@ import {
     registerCloudAccount,
     subscribeLanSyncStatus,
 } from "@workbench/services/storage/lan-sync";
+import "./cloud-account-dialog.css";
 
 type AuthTab = "login" | "register" | "recover";
 
@@ -48,6 +51,8 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
     const account = status.cloudAccount ?? null;
     const sessionExpired = Boolean(account && status.phase === "unauthorized");
     const loggedIn = Boolean(account && !sessionExpired);
+    const syncingToDevice = isWorkspaceSyncInProgress(status);
+    const DeviceIcon = isNativeWorkbench() ? Smartphone : Monitor;
 
     useEffect(() => {
         check.current?.abort();
@@ -151,6 +156,18 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                                     : `已关联 ${(status.cloudWorkspaces ?? []).length} 个云端工作区`}
                             </p>
                         </div>
+                        {syncingToDevice && (
+                            <div role="status" className="space-y-2 rounded-lg bg-muted/30 p-3 text-center text-xs text-muted-foreground">
+                                <div aria-hidden="true" className="mx-auto flex max-w-48 items-center gap-3">
+                                    <Cloud className="size-5 shrink-0" />
+                                    <div className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-border">
+                                        <div className="cloud-account-sync-flow absolute inset-y-0 w-1/3 rounded-full bg-linear-to-r from-transparent to-sky-500" />
+                                    </div>
+                                    <DeviceIcon className="size-5 shrink-0" />
+                                </div>
+                                <p>正在同步到此设备…</p>
+                            </div>
+                        )}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             {onOpenCloudSync && (
                                 <Button

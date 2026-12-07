@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { Ellipsis, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
@@ -12,6 +12,7 @@ import type { CreateSession } from "@workbench/services/create/logs";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
+import { getLanSyncStatus, isWorkspaceSyncInProgress, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
 import { canUseCanvas } from "@workbench/services/workbench-device";
 import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
 
@@ -20,8 +21,15 @@ const SIDEBAR_MOTION_MS = 260;
 const SIDEBAR_MOTION_SECONDS = SIDEBAR_MOTION_MS / 1000;
 const SIDEBAR_EASE = [0.22, 1, 0.36, 1] as const;
 
+function getSidebarSyncScope() {
+    const status = getLanSyncStatus();
+    if (!canUseCanvas() || !isWorkspaceSyncInProgress(status)) return undefined;
+    return status.cloudWorkspace?.kind === "shared" ? "canvas" : "workspace";
+}
+
 export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<PluginLayoutProps, "items" | "brand"> & { collapsed?: boolean; onToggle: () => void }) {
     const canUseAgent = useCreateAgentEnabled();
+    const syncScope = useSyncExternalStore(subscribeLanSyncStatus, getSidebarSyncScope);
     const { search } = useLocation();
     const allSessions = useCreateSessionStore((state) => state.sessions);
     const sessions = canUseAgent ? allSessions : allSessions.filter((session) => !session.agent);
@@ -105,8 +113,9 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         </nav>
         <div className={cn("thin-scrollbar mt-1 min-h-0 w-[220px] flex-1 overflow-y-auto px-2 pb-3 transition-opacity", collapsed ? "invisible pointer-events-none opacity-0" : "visible opacity-100 duration-150 delay-100")}
             inert={collapsed} aria-hidden={collapsed || undefined}>
-            <Section title="创作对话" allTo="/create/history" createTo="/create" createLabel="进入创作">
-                {!hydrated ? <Empty>加载中…</Empty> : sessions.length ? sessions.slice(0, RECENT_LIMIT).map((session) => <div key={session.id} className="group relative">
+            <Section title="创作对话" allTo="/create/history" createTo="/create" createLabel="进入创作"
+                syncing={syncScope === "workspace"} fallback={!hydrated ? "加载中…" : sessions.length ? undefined : "暂无对话"}>
+                {sessions.slice(0, RECENT_LIMIT).map((session) => <div key={session.id} className="group relative">
                     <Link to={`/create?session=${encodeURIComponent(session.id)}`}
                         className={cn("flex h-8 items-center gap-2 rounded-md px-2 pr-7 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
                             session.id === activeSession && "bg-foreground/[0.07] font-medium text-foreground")}>
@@ -128,14 +137,15 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
                             </DropdownMenu.Content>
                         </DropdownMenu.Portal>
                     </DropdownMenu.Root>
-                </div>) : <Empty>暂无对话</Empty>}
+                </div>)}
             </Section>
-            {canUseCanvas() && <Section title="画布历史" allTo="/canvas" createTo="/canvas?mode=new" createLabel="新建画布">
-                {!projectsHydrated ? <Empty>加载中…</Empty> : projects.length ? projects.slice(0, RECENT_LIMIT).map((project) => <Link key={project.id} to={`/canvas/${encodeURIComponent(project.id)}`}
+            {canUseCanvas() && <Section title="画布历史" allTo="/canvas" createTo="/canvas?mode=new" createLabel="新建画布"
+                syncing={syncScope !== undefined} fallback={!projectsHydrated ? "加载中…" : projects.length ? undefined : "暂无画布"}>
+                {projects.slice(0, RECENT_LIMIT).map((project) => <Link key={project.id} to={`/canvas/${encodeURIComponent(project.id)}`}
                     className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground">
                     <LayoutGrid className="size-3.5 shrink-0 opacity-55" />
                     <span className="min-w-0 flex-1 truncate">{project.title || "未命名画布"}</span>
-                </Link>) : <Empty>暂无画布</Empty>}
+                </Link>)}
             </Section>}
         </div>
         {folded ? <div className="flex shrink-0 justify-center pb-3"><button type="button" onClick={onToggle} aria-label="展开侧栏" title="展开侧栏" className="grid size-8 place-items-center rounded-md text-muted-foreground cursor-pointer transition hover:text-foreground"><PanelLeftOpen className="size-4" /></button></div> : null}
@@ -171,19 +181,36 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     </>;
 }
 
-function Section({ title, allTo, createTo, createLabel, children }: { title: string; allTo: string; createTo?: string; createLabel?: string; children: ReactNode }) {
+function Section({ title, allTo, createTo, createLabel, syncing, fallback, children }: {
+    title: string;
+    allTo: string;
+    createTo: string;
+    createLabel: string;
+    syncing: boolean;
+    fallback?: string;
+    children: ReactNode;
+}) {
     return <section className="mt-4">
         <div className="flex h-8 items-center justify-between px-2">
             <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground">{title}</h2>
             <div className="flex items-center gap-1">
                 <Link to={allTo} aria-label={`查看全部${title}`} className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground">全部</Link>
-                {createTo ? <Link to={createTo} aria-label={createLabel} title={createLabel} className="grid size-6 place-items-center rounded text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"><Plus className="size-3.5" /></Link> : null}
+                <Link to={createTo} aria-label={createLabel} title={createLabel} className="grid size-6 place-items-center rounded text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"><Plus className="size-3.5" /></Link>
             </div>
         </div>
-        <div className="space-y-0.5">{children}</div>
+        <div className="space-y-0.5">
+            {syncing && <p role="status" aria-label={`${title}同步状态`} className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-sky-500 motion-safe:animate-pulse" />
+                正在同步…
+            </p>}
+            {fallback ? syncing ? (
+                <div aria-hidden="true" className="motion-safe:animate-pulse">
+                    {["w-28", "w-20"].map((width) => <div key={width} className="flex h-8 items-center gap-2 px-2">
+                        <span className="size-3.5 rounded bg-foreground/10" />
+                        <span className={cn("h-2 rounded-full bg-foreground/10", width)} />
+                    </div>)}
+                </div>
+            ) : <p className="px-2 py-1.5 text-xs text-muted-foreground/60">{fallback}</p> : children}
+        </div>
     </section>;
-}
-
-function Empty({ children }: { children: ReactNode }) {
-    return <p className="px-2 py-1.5 text-xs text-muted-foreground/60">{children}</p>;
 }

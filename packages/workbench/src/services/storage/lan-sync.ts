@@ -165,6 +165,10 @@ export function subscribeLanSyncStatus(listener: () => void) {
     return () => { observers.delete(listener); };
 }
 
+export function isWorkspaceSyncInProgress(state: Status) {
+    return Boolean(state.kind) && (state.phase === "connecting" || state.phase === "syncing");
+}
+
 /** 启用本地服务代理模式，由本机服务端执行局域网客户端同步并与主机共享互斥。 */
 export function enableLocalLanSync() {
     localMode = true;

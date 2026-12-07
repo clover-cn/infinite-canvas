@@ -1,0 +1,16 @@
+.cloud-account-sync-flow {
+    left: 0;
+    animation: cloud-account-sync-flow 1.6s linear infinite;
+}
+
+@keyframes cloud-account-sync-flow {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(300%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cloud-account-sync-flow {
+        left: 33.333%;
+        animation: none;
+    }
+}
