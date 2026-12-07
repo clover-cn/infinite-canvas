@@ -1311,6 +1311,10 @@ export class CloudSyncClient {
                     const merged = mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
                     let received = remote;
                     if (!sameLanRecord(collection, merged, remote?.value ?? null)) {
+                        // 云端记录提交前已确认其素材，更新记录时复用已有引用。
+                        for (const target of lanMediaReferences(collection, remote?.value)) {
+                            transferred.add(JSON.stringify(["push", target.collection, target.key]));
+                        }
                         await syncFiles(collection, merged, "push");
                         received = await putRecord(slot, { ...entry, value: merged }, remote?.revision ?? null);
                     }
