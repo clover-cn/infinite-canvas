@@ -119,8 +119,8 @@ export class SyncEventHub {
         }, 3000);
     }
 
-    connectionCount() {
-        return this.#all.size;
+    connectionCount(workspace) {
+        return workspace ? this.#workspaces.get(workspace)?.size ?? 0 : this.#all.size;
     }
 
     attach(entry) {
@@ -132,7 +132,10 @@ export class SyncEventHub {
         }
         group.add(entry);
         const timer = setInterval(() => {
-            if (!entry.res.writableEnded && !entry.res.destroyed) entry.res.write(": ping\n\n");
+            if (entry.res.writableEnded || entry.res.destroyed) return;
+            entry.heartbeatsWritten++;
+            entry.lastHeartbeatAt = performance.now();
+            if (!entry.res.write(": ping\n\n")) entry.heartbeatBackpressure++;
         }, sseHeartbeatMs);
         return () => {
             clearInterval(timer);
@@ -148,11 +151,16 @@ export class SyncEventHub {
         }
     }
 
+    #end(entry, reason) {
+        entry.closeReason ??= reason;
+        entry.res.end();
+    }
+
     #deliver(event) {
         if (event.type === "disabled") {
             for (const entry of [...this.#all]) {
                 this.#send(entry.res, { type: "disabled" });
-                entry.res.end();
+                this.#end(entry, "disabled");
             }
             return;
         }
@@ -160,7 +168,7 @@ export class SyncEventHub {
             for (const entry of [...this.#all]) {
                 if (entry.sessionId === event.sessionId) {
                     this.#send(entry.res, { type: "session_revoked" });
-                    entry.res.end();
+                    this.#end(entry, "session_revoked");
                 }
             }
             return;
@@ -169,7 +177,7 @@ export class SyncEventHub {
             for (const entry of [...this.#all]) {
                 if (entry.accountId === event.accountId) {
                     this.#send(entry.res, { type: "session_revoked" });
-                    entry.res.end();
+                    this.#end(entry, "account_revoked");
                 }
             }
             return;
@@ -180,7 +188,7 @@ export class SyncEventHub {
             if (event.type === "member_revoked") {
                 if (entry.accountId === event.accountId) {
                     this.#send(entry.res, { type: "revoked" });
-                    entry.res.end();
+                    this.#end(entry, "member_revoked");
                 } else {
                     this.#send(entry.res, { type: "key_rotated", epoch: event.epoch });
                 }
@@ -188,7 +196,7 @@ export class SyncEventHub {
             }
             if (event.type === "deleted") {
                 this.#send(entry.res, { type: "deleted" });
-                entry.res.end();
+                this.#end(entry, "deleted");
                 continue;
             }
             this.#send(entry.res, event);
@@ -223,7 +231,7 @@ export class SyncEventHub {
         }
         this.#cleanupListener();
         for (const entry of [...this.#all]) {
-            entry.res.end();
+            this.#end(entry, "shutdown");
         }
         this.#all.clear();
         this.#workspaces.clear();
@@ -898,6 +906,8 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             const detail = await readWorkspaceDetail(db, workspace, session.account_id);
             return { session, workspace, detail };
         });
+        // 鉴权期间已经断开的请求不计入实时连接数。
+        if (res.destroyed) return;
         res.set({
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-store",
@@ -908,21 +918,34 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         const requestId = res.locals.cloudRequestId;
         res.locals.cloudEventStream = true;
         res.flushHeaders();
-        const detach = hub.attach({
+        const entry = {
             res,
             workspace: initial.workspace.id,
             accountId: initial.session.account_id,
             sessionId: initial.session.session_id,
             epoch: initial.workspace.epoch,
+            heartbeatsWritten: 0,
+            heartbeatBackpressure: 0,
+        };
+        const detach = hub.attach(entry);
+        cloudLog("info", "云端同步 SSE 已连接", {
+            requestId,
+            connections: hub.connectionCount(),
+            workspaceConnections: hub.connectionCount(entry.workspace),
         });
-        cloudLog("info", "云端同步 SSE 已连接", { requestId, connections: hub.connectionCount() });
         res.once("close", () => {
             detach();
+            const closedAt = performance.now();
             cloudLog("info", "云端同步 SSE 已断开", {
                 requestId,
-                durationMs: Math.round(performance.now() - started),
+                durationMs: Math.round(closedAt - started),
                 completed: res.writableFinished,
+                closeReason: entry.closeReason ?? "transport_closed",
+                heartbeatsWritten: entry.heartbeatsWritten,
+                heartbeatBackpressure: entry.heartbeatBackpressure,
+                lastHeartbeatAgeMs: entry.lastHeartbeatAt === undefined ? undefined : Math.round(closedAt - entry.lastHeartbeatAt),
                 connections: hub.connectionCount(),
+                workspaceConnections: hub.connectionCount(entry.workspace),
             });
         });
         res.write(`data: ${JSON.stringify({ type: "ready", workspace: initial.detail })}\n\n`);

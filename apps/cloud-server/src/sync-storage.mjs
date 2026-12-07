@@ -6,6 +6,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { AwsClient } from "aws4fetch";
+import { cloudErrorFields, cloudLog } from "./logger.mjs";
 
 const serverRoot = fileURLToPath(new URL("../", import.meta.url));
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -127,6 +128,33 @@ export function createSyncStorage(env, secret) {
             await rm(path.dirname(path.dirname(target)), { recursive: false }).catch(() => {});
         },
         mountRoutes(app, { pool, settings }) {
+            let activeTransfers = 0;
+            const transfersByObject = new Map();
+
+            function trackTransfer(res, key, expectedBytes, readBytes) {
+                if (res.destroyed) return;
+                const objectTransfersAtStart = (transfersByObject.get(key) ?? 0) + 1;
+                transfersByObject.set(key, objectTransfersAtStart);
+                const activeTransfersAtStart = ++activeTransfers;
+                const objectTraceId = createHmac("sha256", secret).update(`cloud-sync-log:${key}`).digest("hex").slice(0, 24);
+                // 请求日志在响应关闭时读取字节数，包含未写完响应时读到的进度。
+                res.locals.cloudRequestDetails = {
+                    objectTraceId,
+                    expectedBytes,
+                    get sourceBytesRead() { return readBytes(); },
+                    activeTransfersAtStart,
+                    objectTransfersAtStart,
+                    get activeTransfersAtClose() { return activeTransfers; },
+                    get objectTransfersAtClose() { return transfersByObject.get(key); },
+                };
+                res.once("close", () => {
+                    activeTransfers--;
+                    const remaining = transfersByObject.get(key) - 1;
+                    if (remaining) transfersByObject.set(key, remaining);
+                    else transfersByObject.delete(key);
+                });
+            }
+
             const parseParams = (req) => {
                 const { workspace, epoch, id } = req.params;
                 if (!uuidPattern.test(workspace) || !epochPattern.test(epoch) || !uuidPattern.test(id)) return null;
@@ -166,9 +194,17 @@ export function createSyncStorage(env, secret) {
                     "Cache-Control": "private, no-store",
                     "X-Content-Type-Options": "nosniff",
                 });
+                res.append("Access-Control-Expose-Headers", "X-Request-Id");
+                const source = createReadStream(file);
+                trackTransfer(res, parsed.key, info.size, () => source.bytesRead);
                 try {
-                    await pipeline(createReadStream(file), res);
+                    await pipeline(source, res);
                 } catch (error) {
+                    cloudLog("warn", "云端素材传输异常", {
+                        requestId: res.locals.cloudRequestId,
+                        method: "GET",
+                        ...cloudErrorFields(error),
+                    });
                     if (!res.destroyed && !res.writableEnded) throw error;
                 }
             });
@@ -217,6 +253,7 @@ export function createSyncStorage(env, secret) {
                         callback(null, chunk);
                     },
                 });
+                trackTransfer(res, parsed.key, expectedSize, () => received);
                 try {
                     await pipeline(req, limiter, createWriteStream(temp, { mode: 0o600 }));
                     if (received !== expectedSize) {
@@ -236,6 +273,11 @@ export function createSyncStorage(env, secret) {
                     await rename(temp, target);
                     res.sendStatus(200);
                 } catch (error) {
+                    cloudLog("warn", "云端素材传输异常", {
+                        requestId: res.locals.cloudRequestId,
+                        method: "PUT",
+                        ...cloudErrorFields(error),
+                    });
                     await rm(temp, { force: true }).catch(() => {});
                     if (error?.status === 413) return void res.status(413).json({ error: error.message });
                     if (req.aborted || res.destroyed) return;
