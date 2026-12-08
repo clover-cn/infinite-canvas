@@ -123,6 +123,7 @@ let controller: AbortController | undefined;
 let useStorage: StorageAdapter | undefined;
 let change: () => void = () => {};
 let syncQueue = Promise.resolve();
+let activeCloudSync: AbortSignal | undefined;
 let reconnect: (() => void) | undefined;
 let syncConversation: ((connection: LanConnection, signal: AbortSignal, id: string) => Promise<void>) | undefined;
 let copyLocalProjectImpl: ((projectId: string, workspaceId: string) => Promise<string>) | undefined;
@@ -818,6 +819,12 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
     const retry = () => { streamController?.abort(); };
     reconnect = retry;
 
+    function reportEventStreamInterrupted(error?: string) {
+        // 事件订阅与数据请求独立，重连期间让正在执行的同步继续报告结果。
+        if (activeCloudSync === signal || status.phase === "offline" || status.phase === "unauthorized" || status.phase === "revoked") return;
+        publish("offline", error ? `实时通知连接中断，正在重连。${error}` : "实时通知连接中断，正在重连。");
+    }
+
     async function applyDetail(detail: CloudWorkspaceStatus, triggerSync: boolean) {
         if (signal.aborted) return false;
         const previous = JSON.stringify(cloudWorkspaceDetail);
@@ -879,9 +886,10 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
                 }
                 if (!response.ok) {
                     const detail = await response.json().catch(() => null) as { error?: string } | null;
-                    const message = detail?.error || (response.status === 503 ? "云端协同已暂停，修改已保存到本机。" : `云端协同连接失败（${response.status}）。`);
+                    const message = detail?.error || `云端协同连接失败（${response.status}）。`;
                     consecutiveFailures++;
-                    publish("offline", message);
+                    if (response.status === 503 && detail?.error) publish("offline", message);
+                    else reportEventStreamInterrupted(message);
                     nextDelay = response.status === 503 || consecutiveFailures > 1 ? cloudFallbackPollMs : 3000;
                 } else if (!response.body) {
                     sseUnsupported = true;
@@ -957,7 +965,7 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
                     if (disabled) {
                         nextDelay = cloudFallbackPollMs;
                     } else {
-                        publish("offline", status.phase === "offline" ? status.error : undefined);
+                        reportEventStreamInterrupted();
                         nextDelay = 3000;
                     }
                 }
@@ -969,7 +977,7 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
                     return;
                 }
                 consecutiveFailures++;
-                publish("offline", error instanceof Error ? error.message : undefined);
+                reportEventStreamInterrupted(error instanceof Error ? error.message : undefined);
                 nextDelay = consecutiveFailures > 1 ? cloudFallbackPollMs : 3000;
             } finally {
                 if (streamController === stream) streamController = undefined;
@@ -1196,6 +1204,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         const workspace = cloudWorkspaceDetail;
         signal.throwIfAborted();
         if (!workspace || workspace.id !== connection.workspaceId) return;
+        const previousStatus = status;
         if (status.phase === "connecting" || status.phase === "syncing") publish("syncing", undefined, "reading-records");
         const isShared = workspace.kind === "shared";
         const allowedCollections: readonly LanSyncCollection[] = isShared ? cloudSharedSyncCollections : lanSyncCollections;
@@ -1217,7 +1226,10 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         }
         for (const entry of local.values()) entries.set(await api.recordSlot(entry.collection, entry.key), entry);
         for (const [slot, baseline] of baselines) if (!entries.has(slot)) entries.set(slot, { collection: baseline.collection, key: baseline.key, value: null });
-        if (!signal.aborted && status.phase === "syncing") publish("syncing", undefined, "applying-records");
+        const recovering = previousStatus.phase === "offline" && status.phase === "offline" && previousStatus.error === status.error;
+        if (!signal.aborted && (status.phase === "syncing" || recovering)) {
+            publish("syncing", undefined, "applying-records");
+        }
         const transferred = new Set<string>();
         let sharedListDirty = false;
         let remoteEntriesLoaded = false;
@@ -1307,6 +1319,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         if (current.kind === "cloud" && (status.phase === "unauthorized" || status.phase === "revoked")) return;
         const connection = current, { signal } = controller;
         syncing = true;
+        if (connection.kind === "cloud") activeCloudSync = signal;
         const run = async () => {
             while (pending && !signal.aborted) {
                 pending = false;
@@ -1338,6 +1351,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                     /^LAN_HTTP_[45]/.test(reason) ? "有记录暂未同步，修改已保存在此设备。" : undefined);
             }
         }).finally(() => {
+            if (activeCloudSync === signal) activeCloudSync = undefined;
             syncing = false;
             if (pending) change();
         });

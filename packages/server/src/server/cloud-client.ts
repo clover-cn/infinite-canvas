@@ -942,6 +942,11 @@ export class CloudSyncClient {
     private async watch(workspaceId: string, signal: AbortSignal) {
         let consecutiveFailures = 0;
         let streamController: AbortController | undefined;
+        const reportEventStreamInterrupted = (error?: string) => {
+            // 事件订阅重连时，素材请求仍由正在执行的同步负责回报结果。
+            if (this.syncing || this.phase === "offline" || this.phase === "unauthorized" || this.phase === "revoked") return;
+            this.publish("offline", error ? `实时通知连接中断，正在重连。${error}` : "实时通知连接中断，正在重连。");
+        };
         while (!signal.aborted) {
             const stream = new AbortController();
             streamController = stream;
@@ -973,9 +978,10 @@ export class CloudSyncClient {
                 }
                 if (!response.ok) {
                     const detail = await response.json().catch(() => null) as { error?: string } | null;
-                    const message = detail?.error || (response.status === 503 ? "云端协同已暂停，修改已保存到本机。" : `云端协同连接失败（${response.status}）。`);
+                    const message = detail?.error || `云端协同连接失败（${response.status}）。`;
                     consecutiveFailures++;
-                    this.publish("offline", message);
+                    if (response.status === 503 && detail?.error) this.publish("offline", message);
+                    else reportEventStreamInterrupted(message);
                     nextDelay = response.status === 503 || consecutiveFailures > 1 ? fallbackPollMs : reconnectDelayMs;
                 } else if (!response.body) {
                     const detail = await this.callAuth<CloudWorkspaceStatus>(`/workspaces/${workspaceId}`, "GET", undefined, signal);
@@ -1065,7 +1071,7 @@ export class CloudSyncClient {
                     if (disabled) {
                         nextDelay = fallbackPollMs;
                     } else {
-                        this.publish("offline");
+                        reportEventStreamInterrupted();
                         nextDelay = reconnectDelayMs;
                     }
                 }
@@ -1077,7 +1083,7 @@ export class CloudSyncClient {
                     return;
                 }
                 consecutiveFailures++;
-                this.publish("offline", error instanceof Error ? error.message : undefined);
+                reportEventStreamInterrupted(error instanceof Error ? error.message : undefined);
                 nextDelay = consecutiveFailures > 1 ? fallbackPollMs : reconnectDelayMs;
             } finally {
                 if (streamController === stream) streamController = undefined;
@@ -1229,6 +1235,8 @@ export class CloudSyncClient {
         const workspace = this.activeWorkspace;
         const ring = this.keyRing;
         if (!session || !workspace || !ring || workspace.id !== workspaceId) return;
+        const wasOffline = this.phase === "offline";
+        const previousError = this.error;
         if (this.phase === "connecting" || this.phase === "syncing") this.publish("syncing", undefined, "reading-records");
 
         const allowedCollections: readonly LanSyncCollection[] = workspace.kind === "shared"
@@ -1298,7 +1306,10 @@ export class CloudSyncClient {
             if (!allowedCollections.includes(baseline.collection)) continue;
             if (!entries.has(slot)) entries.set(slot, { collection: baseline.collection, key: baseline.key, value: null });
         }
-        if (!signal.aborted && this.phase === "syncing") this.publish("syncing", undefined, "applying-records");
+        const recovering = wasOffline && this.phase === "offline" && previousError === this.error;
+        if (!signal.aborted && (this.phase === "syncing" || recovering)) {
+            this.publish("syncing", undefined, "applying-records");
+        }
         const transferred = new Set<string>();
         const syncFiles = async (collection: LanSyncCollection, value: unknown, direction: "push" | "pull") => {
             for (const target of lanMediaReferences(collection, value)) {
