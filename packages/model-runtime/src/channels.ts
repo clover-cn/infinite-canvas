@@ -10,14 +10,34 @@ export async function fetchChannelModels(baseUrl: string, apiKey: string, format
     const endpoint = format === "gemini" ? `${root}/models` : buildModelApiUrl(baseUrl, "/models");
     const url = mapUrl(endpoint);
     try {
-        const response = await axios.get(url, {
-            headers: format === "gemini" ? { "x-goog-api-key": apiKey, "Content-Type": "application/json" } : { Authorization: `Bearer ${apiKey}` },
-            signal,
-            ...(send && { adapter: createFetchAxiosAdapter(send) }),
-        });
-        if (response.data.error) throw new axios.AxiosError("Model list failed", undefined, response.config, response.request, response);
-        const names = format === "gemini" ? (response.data.models || []).map((item: { name?: string }) => item.name?.replace(/^models\//, "")) : (response.data.data || []).map((item: { id?: string }) => item.id);
-        return names.filter((name: string | undefined): name is string => Boolean(name)).sort((a: string, b: string) => a.localeCompare(b));
+        const getPage = async (target: string) => {
+            const response = await axios.get(target, {
+                headers: format === "gemini" ? { "x-goog-api-key": apiKey, "Content-Type": "application/json" } : { Authorization: `Bearer ${apiKey}` },
+                signal,
+                ...(send && { adapter: createFetchAxiosAdapter(send) }),
+            });
+            if (response.data.error) throw new axios.AxiosError("Model list failed", undefined, response.config, response.request, response);
+            return response.data;
+        };
+        let page = await getPage(url);
+        if (format !== "gemini") {
+            return (page.data || []).map((item: { id?: string }) => item.id).filter(Boolean).sort((a: string, b: string) => a.localeCompare(b));
+        }
+        const models = new Set<string>();
+        const tokens = new Set<string>();
+        for (;;) {
+            for (const item of page.models || []) {
+                const name = item.name?.replace(/^models\//, "");
+                if (name) models.add(name);
+            }
+            const token = page.nextPageToken;
+            if (!token) break;
+            if (typeof token !== "string" || tokens.has(token)) throw new ModelExecutionError("MODEL_LIST_FAILED");
+            tokens.add(token);
+            // 分页参数属于上游模型服务，必须在本地代理包装 URL 之前加入。
+            page = await getPage(mapUrl(endpoint + "?" + new URLSearchParams({ pageToken: token })));
+        }
+        return [...models].sort((a, b) => a.localeCompare(b));
     } catch (error) {
         signal?.throwIfAborted();
         if (axios.isCancel(error)) throw error;
