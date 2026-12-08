@@ -21,6 +21,12 @@ export const cloudReleaseSchema = z.discriminatedUnion("platform", [
 ]);
 export type CloudRelease = z.infer<typeof cloudReleaseSchema>;
 
+export const CLOUD_ANNOUNCEMENT_PATH = "/v1/announcement";
+export const cloudAnnouncementSchema = z.object({
+    title: z.string().trim().min(1),
+    content: z.string().trim().min(1),
+}).strict();
+
 export const cloudUsageSchema = z.object({
     platform: cloudPlatformSchema,
     version: releaseVersionSchema,

@@ -1,3 +1,4 @@
+import { setupAnnouncementAdmin } from "./announcement.js";
 import { setupPromptAdmin } from "./prompts.js";
 import { setupUsersAdmin } from "./users.js";
 
@@ -19,6 +20,7 @@ let usageRequest;
 let syncRequest;
 let pluginRequest;
 const pendingPluginVisibility = new Set();
+const announcementAdmin = setupAnnouncementAdmin(request, () => session);
 const promptAdmin = setupPromptAdmin(request, () => session);
 const usersAdmin = setupUsersAdmin(request, () => session);
 
@@ -45,6 +47,7 @@ function screen(name) {
 function logout(message = "") {
     session?.controller.abort();
     session = undefined;
+    announcementAdmin.reset();
     promptAdmin.reset();
     usersAdmin.reset();
     $("workspace").hidden = true;
@@ -317,6 +320,7 @@ $("login-form").addEventListener("submit", async (event) => {
 $("logout").addEventListener("click", () => logout());
 for (const button of document.querySelectorAll("[data-screen]")) button.addEventListener("click", () => {
     screen(button.dataset.screen);
+    if (button.dataset.screen === "announcement" && session) announcementAdmin.open();
     if (button.dataset.screen === "sync" && session) void loadSync();
     if (button.dataset.screen === "users" && session) usersAdmin.open();
     if (button.dataset.screen === "plugins" && session) void loadPlugins();

@@ -29,6 +29,7 @@
             <nav aria-label="后台导航">
                 <button type="button" data-screen="usage" aria-current="page">使用统计</button>
                 <button type="button" data-screen="releases">软件更新</button>
+                <button type="button" data-screen="announcement">公告管理</button>
                 <button type="button" data-screen="sync">云端协同</button>
                 <button type="button" data-screen="users">用户管理</button>
                 <button type="button" data-screen="plugins">插件管理</button>
@@ -79,6 +80,31 @@
                         <p id="release-hint" class="hint"></p>
                         <label>更新说明<textarea name="changelog" rows="6" required></textarea></label>
                         <div class="form-actions"><button class="primary" type="submit">发布更新</button><p id="release-message" class="message" role="status"></p></div>
+                    </form>
+                </div>
+            </section>
+            <section id="announcement" aria-labelledby="announcement-title" hidden>
+                <header class="section-head">
+                    <div><h1 id="announcement-title" tabindex="-1">公告管理</h1><p>发布后，连接此云服务的客户端会在工作台顶栏显示当前公告。</p></div>
+                    <button id="announcement-refresh" class="secondary" type="button">刷新</button>
+                </header>
+                <div class="release-grid">
+                    <div class="panel announcement-panel">
+                        <h2>当前公告</h2>
+                        <p id="announcement-state" class="hint" role="status"></p>
+                        <h3 id="announcement-current-title" hidden></h3>
+                        <p id="announcement-current-content" hidden></p>
+                        <div class="form-actions">
+                            <button id="announcement-edit" class="secondary" type="button" hidden>载入编辑</button>
+                            <button id="announcement-withdraw" class="secondary" type="button" hidden>撤下公告</button>
+                        </div>
+                    </div>
+                    <form id="announcement-form" class="panel announcement-panel">
+                        <h2>发布公告</h2>
+                        <label>标题<input name="title" required></label>
+                        <label>正文<textarea name="content" rows="6" required></textarea></label>
+                        <p class="hint">客户端顶栏显示标题，点击查看正文。新公告会替换当前公告。</p>
+                        <div class="form-actions"><button class="primary" type="submit">发布公告</button><p id="announcement-message" class="message" role="status"></p></div>
                     </form>
                 </div>
             </section>

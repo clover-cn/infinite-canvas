@@ -1,8 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import express from "express";
-import { cloudReleaseSchema, cloudUsageDay } from "@infinite-canvas/shared/cloud-service";
+import { cloudAnnouncementSchema, cloudReleaseSchema, cloudUsageDay } from "@infinite-canvas/shared/cloud-service";
 import { PLUGIN_PACKAGE_MAX_BYTES, PluginError } from "@infinite-canvas/shared/plugins";
+import { publishAnnouncement, readAnnouncement, withdrawAnnouncement } from "./announcement.mjs";
 import { PluginUploadError } from "./plugin-registry.mjs";
 import { publishRelease, readReleases } from "./releases.mjs";
 import {
@@ -61,6 +62,17 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
         if (!input.success) return void res.status(400).json({ error: "发布信息有误，请检查版本号、构建标识、下载地址和 SHA-256。" });
         if (!await publishRelease(pool, releasesFile, input.data)) return void res.status(409).json({ error: "版本号低于当前发布，或替换 APK 时未提高版本代码。" });
         res.json(input.data);
+    });
+    admin.get("/announcement", async (_req, res) => res.json(await readAnnouncement(pool)));
+    admin.put("/announcement", express.json(), async (req, res) => {
+        const input = cloudAnnouncementSchema.safeParse(req.body);
+        if (!input.success) return void res.status(400).json({ error: "请填写公告标题和正文。" });
+        res.json(await publishAnnouncement(pool, input.data));
+    });
+    admin.post("/announcement/:id/withdraw", async (req, res) => {
+        const announcement = await withdrawAnnouncement(pool, req.params.id);
+        if (!announcement) return void res.status(409).json({ error: "当前公告已更新，请刷新后再操作。" });
+        res.json(announcement);
     });
     const syncPayload = async () => ({
         config: syncSettings.get(),

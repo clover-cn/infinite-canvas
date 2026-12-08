@@ -1,8 +1,9 @@
 import { createHmac } from "node:crypto";
 import express from "express";
 import pg from "pg";
-import { cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
+import { CLOUD_ANNOUNCEMENT_PATH, cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { serveAdmin } from "./admin.mjs";
+import { initializeAnnouncement, readAnnouncement } from "./announcement.mjs";
 import { createCloudPluginRegistry } from "./plugin-registry.mjs";
 import { cloudErrorFields, cloudLog, logCloudSyncRequest } from "./logger.mjs";
 import { createPromptLibrary } from "./prompt-library.mjs";
@@ -29,6 +30,7 @@ const [, , syncAuth] = await Promise.all([
     initializeReleases(pool, CLOUD_RELEASES_FILE),
     initializeSync(pool, { secret: CLOUD_USAGE_SECRET, configuredSetup: process.env.CLOUD_OPAQUE_SERVER_SETUP }),
     syncStorage.initialize(),
+    initializeAnnouncement(pool),
 ]);
 await syncSettings.initialize();
 await syncHub.start();
@@ -113,6 +115,12 @@ app.get("/v1/releases/:platform/:channel", async (req, res) => {
     const release = await readRelease(pool, CLOUD_RELEASES_FILE, platform, channel);
     if (!release) return void res.set("Cache-Control", "public, no-cache").sendStatus(204);
     res.set("Cache-Control", "public, no-cache").json(release);
+});
+
+app.get(CLOUD_ANNOUNCEMENT_PATH, async (_req, res) => {
+    const announcement = await readAnnouncement(pool);
+    if (!announcement?.publishedAt) return void res.sendStatus(204);
+    res.json({ title: announcement.title, content: announcement.content });
 });
 
 app.get("/health", async (_req, res) => {

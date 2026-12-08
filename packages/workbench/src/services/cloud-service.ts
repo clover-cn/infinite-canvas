@@ -1,4 +1,4 @@
-import { cloudReleaseSchema, cloudUsageDay, releaseChannelSchema, releaseVersionSchema, type CloudRelease } from "@infinite-canvas/shared/cloud-service";
+import { CLOUD_ANNOUNCEMENT_PATH, cloudAnnouncementSchema, cloudReleaseSchema, cloudUsageDay, releaseChannelSchema, releaseVersionSchema, type CloudRelease } from "@infinite-canvas/shared/cloud-service";
 import { APP_VERSION } from "@workbench/constant/env";
 import { network } from "./network/runtime";
 import { isCloudSyncEnabled, onCloudSyncChange, setCloudServerAddress } from "./cloud-runtime";
@@ -107,6 +107,14 @@ export async function fetchCloudRelease(signal?: AbortSignal) {
     const release = cloudReleaseSchema.parse(await response.json());
     if (release.platform !== platform || release.channel !== configuration.channel) throw new Error("版本清单与当前发行渠道不符");
     return release;
+}
+
+export async function fetchCloudAnnouncement(signal?: AbortSignal) {
+    if (!configuration) return null;
+    const response = await request(CLOUD_ANNOUNCEMENT_PATH, { signal, cache: "no-store" }, "download");
+    if (response.status === 204) return null;
+    if (!response.ok) throw new Error("读取公告失败。");
+    return cloudAnnouncementSchema.parse(await response.json());
 }
 
 export function hasCloudUpdate(release?: CloudRelease) {
