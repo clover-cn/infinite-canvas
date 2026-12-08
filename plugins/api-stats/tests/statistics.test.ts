@@ -192,3 +192,30 @@ test("视频查询合并到生成记录：查询中不新增行，最终结果�
     assert.equal(saved.upstream?.length, 2);
     await host.close();
 });
+
+test("关闭内容记录时异步视频仍能匹配正确渠道的任务，且不写入任务标识或内容", async () => {
+    const host = fixture([], { defaultPeriod: "month", recordingEnabled: true, capturePayloads: false, showInSidebar: false });
+    const stats = await createStatistics(host.ctx);
+    const taskId = "private-provider-task";
+    for (const id of ["first", "second"]) {
+        const submitted: ModelCallFinished = { ...record, id, groupId: id, kind: "video", startedAt: 100,
+            request: { prompt: "private-prompt" }, response: { video: { taskId, completed: false } } };
+        host.emit("model.call.started", submitted);
+        host.emit("model.call.finished", submitted);
+    }
+    const query: ModelCallFinished = { ...record, kind: "video-query", groupId: "first",
+        finishedAt: 700, request: { taskId }, response: { taskStatus: "completed" } };
+    host.emit("model.call.finished", { ...query, request: undefined });
+    host.emit("model.call.finished", { ...query, response: { taskStatus: "pending" } });
+    host.emit("model.call.finished", { ...query, status: "cancelled" });
+    assert.equal(stats.getSnapshot().records.every((r) => r.status === "running"), true);
+    host.emit("model.call.finished", query);
+    host.emit("model.call.finished", { ...query, status: "failed" });
+    host.emit("model.call.finished", { ...query, groupId: "second", status: "failed", response: undefined });
+    await host.close();
+    assert.deepEqual(host.state.saved.map(({ id, status, durationMs }) => ({ id, status, durationMs })), [
+        { id: "second", status: "failed", durationMs: 600 }, { id: "first", status: "success", durationMs: 600 },
+    ]);
+    assert.equal(host.state.saved.every((r) => r.request === undefined && r.response === undefined && r.upstream === undefined), true);
+    assert.doesNotMatch(JSON.stringify(host.state.saved), /private-provider-task|private-prompt/);
+});

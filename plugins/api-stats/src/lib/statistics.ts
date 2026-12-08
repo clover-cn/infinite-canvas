@@ -121,6 +121,8 @@ export async function createStatistics(ctx: PluginContext) {
     };
     const listeners = new Set<() => void>();
     const pending = new Set<Promise<void>>();
+    // 关闭内容记录时，任务关联只保留在当前会话，不把上游标识写入插件存储。
+    const privateVideoTasks = new Map<string, string>();
     let revision = 0;
     const notify = () => { for (const listener of listeners) listener(); };
     const save = () => {
@@ -160,14 +162,20 @@ export async function createStatistics(ctx: PluginContext) {
         if (!snapshot.records.some((record) => record.id === event.id && record.status === "running")) return;
         const next = compactEvent(event, capture());
         // 提交后需要查询结果的视频保持进行中，直到查询得到最终结果。
-        const waiting = event.kind === "video" && event.status === "success" && event.response?.video?.taskId && !event.response.video.completed;
+        const waiting = event.kind === "video" && event.status === "success" && !event.response?.video?.completed ? event.response?.video?.taskId : undefined;
+        if (waiting && !next.response) privateVideoTasks.set(event.id, waiting);
         void update(snapshot.records.map((record) => record.id === event.id ? (waiting ? { ...next, status: "running" } : next) : record));
     });
     // 仍在生成的查询不写记录；最终结果更新状态、总耗时，并追加最后一次查询的实际请求。
     const finishVideo = (event: ModelCallFinished) => {
         if (event.status === "success" && event.response?.taskStatus === "pending" || event.status === "cancelled") return;
-        const target = snapshot.records.find((record) => record.kind === "video" && (record.status === "running" || record.status === "interrupted") && record.response?.video?.taskId === event.request?.taskId);
+        const taskId = event.request?.taskId;
+        if (!taskId) return;
+        const target = snapshot.records.find((record) => record.kind === "video" && (record.status === "running" || record.status === "interrupted")
+            && record.channelId === event.channelId && record.groupId === event.groupId && record.model === event.model
+            && (record.response?.video?.taskId ?? privateVideoTasks.get(record.id)) === taskId);
         if (!target) return;
+        privateVideoTasks.delete(target.id);
         const query = compactEvent(event, capture());
         void update(snapshot.records.map((record) => record === target ? {
             ...record,
@@ -180,12 +188,12 @@ export async function createStatistics(ctx: PluginContext) {
             ...(record.upstream && query.upstream && { upstream: [...record.upstream, ...query.upstream] }),
         } : record));
     };
-    ctx.onDispose(async () => { await Promise.all(pending); listeners.clear(); });
+    ctx.onDispose(async () => { await Promise.all(pending); privateVideoTasks.clear(); listeners.clear(); });
     if (saved?.some((record) => record.status === "running")) void save();
     return {
         getSnapshot: () => snapshot,
         subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); },
-        clear: () => update([]),
+        clear: () => { privateVideoTasks.clear(); return update([]); },
         save,
     };
 }
