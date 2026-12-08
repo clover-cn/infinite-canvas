@@ -3,7 +3,7 @@ import { Cloud, Copy, KeyRound, LogOut, Monitor, Smartphone, User, X } from "luc
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
-import type { CloudAvailability, CloudSyncStage } from "@infinite-canvas/shared/cloud-sync";
+import type { CloudAvailability } from "@infinite-canvas/shared/cloud-sync";
 import { readCloudAvailability } from "@workbench/services/cloud-collaboration";
 import { storage } from "@workbench/services/storage/runtime";
 import { isNativeWorkbench } from "@workbench/services/workbench-device";
@@ -21,25 +21,11 @@ import {
     registerCloudAccount,
     subscribeLanSyncStatus,
 } from "@workbench/services/storage/lan-sync";
+import { cloudSyncStageLabel } from "./cloud-sync-stage-label";
 import "./cloud-account-dialog.css";
 import styles from "./cloud-account-dialog.module.css";
 
 type AuthTab = "login" | "register" | "recover";
-
-const syncStageLabels = {
-    "reading-records": "正在读取工作区记录…",
-    "applying-records": "正在同步记录和素材到此设备…",
-    scripts: "正在同步自定义调用脚本…",
-    channels: "正在同步模型渠道…",
-    appPreferences: "正在同步工作台偏好…",
-    library: "正在同步素材库…",
-    projects: "正在同步画布及其素材…",
-    chats: "正在同步聊天记录及其素材…",
-    agentRecords: "正在同步创作对话及其素材…",
-    imageRecords: "正在同步图片创作记录及其素材…",
-    videoRecords: "正在同步视频创作记录及其素材…",
-    audioRecords: "正在同步音频创作记录及其素材…",
-} satisfies Record<CloudSyncStage, string>;
 
 type CloudAccountDialogProps = {
     className: string;
@@ -185,7 +171,7 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                                     </div>
                                     <DeviceIcon className="size-5 shrink-0" />
                                 </div>
-                                <p role="status">{status.cloudSyncStage ? syncStageLabels[status.cloudSyncStage] : "正在同步到此设备…"}</p>
+                                <p role="status">{cloudSyncStageLabel(status.cloudSyncStage)}</p>
                                 {status.kind === "cloud" && (
                                     <Button type="button" size="sm" variant="ghost" disabled={busy}
                                         onClick={() => void run(disconnectLanSync, "已暂停云端同步。")}>暂停同步</Button>

@@ -45,6 +45,7 @@ import {
     revokeCloudMember,
     subscribeLanSyncStatus,
 } from "@workbench/services/storage/lan-sync";
+import { cloudSyncStageLabel } from "./cloud-sync-stage-label";
 
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
 type SyncTab = "personal" | "shared";
@@ -111,7 +112,13 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
     const personalWorkspace = workspaces.find((item) => item.kind === "personal");
     const sharedWorkspaces = workspaces.filter((item) => item.kind === "shared");
     const activeWorkspace = status.cloudWorkspace;
-    const connected = status.kind === "cloud" && Boolean(status.cloudActiveWorkspaceId) && status.phase !== "unauthorized" && status.phase !== "revoked";
+    const workspaceId = status.cloudActiveWorkspaceId;
+    const connected = status.kind === "cloud" && Boolean(workspaceId) && status.phase !== "unauthorized" && status.phase !== "revoked";
+    const cloudOffline = status.kind === "cloud" && status.phase === "offline";
+    const syncing = status.kind === "cloud" && isWorkspaceSyncInProgress(status);
+    const phaseLabel = syncing ? cloudSyncStageLabel(status.cloudSyncStage) : phaseLabels[status.phase];
+    const activeWorkspaceInTab = tab === "personal" ? personalWorkspace?.id === workspaceId : sharedWorkspaces.some((ws) => ws.id === workspaceId);
+    const showPauseFallback = syncing && !(availability?.enabled && connected && activeWorkspaceInTab);
     const limits: CloudLimits | undefined = availability?.limits;
 
     const allSharedIds = useMemo(() => {
@@ -191,6 +198,10 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
         }
     }
 
+    function pauseSync() {
+        void run(disconnectLanSync, "已暂停云端同步。");
+    }
+
     function triggerScan() {
         if (!scanner) return;
         setMessage("");
@@ -198,7 +209,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
         else scanner.postMessage?.("scan");
     }
 
-    const showTriggerStatus = status.kind === "cloud" && (status.phase === "offline" || isWorkspaceSyncInProgress(status));
+    const showTriggerStatus = cloudOffline || syncing;
     const triggerTitle = showTriggerStatus
         ? `云端同步（${phaseLabels[status.phase]}）`
         : hostSharing
@@ -233,14 +244,16 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                 {/* 顶栏标题与关闭 */}
                 <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                            <Dialog.Title className="text-base font-semibold tracking-tight">云端同步</Dialog.Title>
+                        <div className="flex items-start gap-2">
+                            <Dialog.Title className="shrink-0 text-base font-semibold tracking-tight">云端同步</Dialog.Title>
                             {loggedIn && (
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground" role="status">
-                                    <span className={`size-1.5 rounded-full ${statusDotClass}`} aria-hidden />
-                                    {connected && activeWorkspace
-                                        ? `${phaseLabels[status.phase]} · ${activeWorkspace.kind === "personal" ? "个人" : activeWorkspace.name}`
-                                        : phaseLabels[status.phase]}
+                                <span className="mt-0.5 inline-flex min-w-0 items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground" role="status">
+                                    <span className={`size-1.5 shrink-0 rounded-full ${statusDotClass}`} aria-hidden />
+                                    <span className="wrap-anywhere">
+                                        {connected && activeWorkspace
+                                            ? `${phaseLabel} · ${activeWorkspace.kind === "personal" ? "个人" : activeWorkspace.name}`
+                                            : phaseLabel}
+                                    </span>
                                 </span>
                             )}
                         </div>
@@ -274,6 +287,26 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
 
                 {/* 主内容区 */}
                 <div className="mt-4 space-y-4">
+                    {loggedIn && !hostSharing && (cloudOffline || showPauseFallback) && (
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                            {cloudOffline && (
+                                <>
+                                    <p role="status" className="min-w-0 flex-1 rounded-lg bg-muted/50 px-3 py-2 text-xs wrap-anywhere text-muted-foreground">
+                                        {status.error || "云端同步暂时离线"}
+                                    </p>
+                                    {workspaceId && (
+                                        <Button type="button" size="sm" variant="outline" disabled={busy}
+                                            onClick={() => void run(() => connectCloudWorkspace(workspaceId))}>
+                                            重试同步
+                                        </Button>
+                                    )}
+                                </>
+                            )}
+                            {showPauseFallback && (
+                                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={pauseSync}>暂停同步</Button>
+                            )}
+                        </div>
+                    )}
                     {hostSharing ? (
                         <div className="space-y-4">
                             <div role="status" className="rounded-xl bg-muted/50 p-3.5 text-sm">
@@ -325,7 +358,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                     ) : (
                         <>
                             {/* 局域网切换或错误状态条 */}
-                            {(status.kind === "lan" || status.error) && (
+                            {(status.kind === "lan" || (!cloudOffline && status.error)) && (
                                 <p role="status" className="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
                                     {status.kind === "lan" ? "当前正在使用局域网同步，连接云端工作区后会切换同步方式。" : status.error}
                                 </p>
@@ -394,8 +427,8 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                             </div>
 
                                             <div className="flex items-center justify-between gap-2">
-                                                {connected && status.cloudActiveWorkspaceId === personalWorkspace.id ? (
-                                                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void run(() => disconnectLanSync(), "已暂停云端同步。")}>
+                                                {connected && workspaceId === personalWorkspace.id ? (
+                                                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={pauseSync}>
                                                         暂停同步
                                                     </Button>
                                                 ) : (
@@ -519,7 +552,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                     {sharedWorkspaces.length ? (
                                         <ul className="divide-y divide-border/70 rounded-xl bg-muted/25">
                                             {sharedWorkspaces.map((ws) => {
-                                                const isActive = connected && status.cloudActiveWorkspaceId === ws.id;
+                                                const isActive = connected && workspaceId === ws.id;
                                                 return (
                                                     <li key={ws.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
                                                         <div className="min-w-0">
@@ -536,7 +569,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                         </div>
                                                         <div className="shrink-0">
                                                             {isActive ? (
-                                                                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void run(() => disconnectLanSync(), "已暂停云端同步。")}>
+                                                                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={pauseSync}>
                                                                     <Check className="size-3.5 text-emerald-500" />暂停
                                                                 </Button>
                                                             ) : (
