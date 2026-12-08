@@ -150,7 +150,7 @@ export function setupUsersAdmin(request, getSession) {
                 );
             });
 
-            const clearBtn = element("button", "清理云副本", "secondary");
+            const clearBtn = element("button", "清理云副本", "secondary danger");
             clearBtn.type = "button";
             clearBtn.addEventListener("click", () => {
                 if (!window.confirm(`确认清理「${user.username}」自有工作区的全部云端记录与素材？不会删除用户本机副本。`)) return;

@@ -5,6 +5,7 @@
   "pages": [
     "local-development",
     "local-server-architecture",
+    "cloud-admin-ui",
     "canvas-data-structure",
     "canvas-mcp",
     "call-scripts",

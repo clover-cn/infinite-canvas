@@ -35,7 +35,28 @@ function element(tag, text) {
     return node;
 }
 
+const navToggle = $("admin-nav-toggle");
+const sidebar = navToggle.closest(".sidebar");
+const compactNav = window.matchMedia("(max-width: 760px)");
+function setNavOpen(open) {
+    sidebar.toggleAttribute("data-open", open);
+    navToggle.setAttribute("aria-expanded", String(open));
+}
+navToggle.addEventListener("click", () => setNavOpen(!sidebar.hasAttribute("data-open")));
+sidebar.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && compactNav.matches && sidebar.hasAttribute("data-open")) {
+        setNavOpen(false);
+        navToggle.focus();
+    }
+});
+compactNav.addEventListener("change", () => {
+    if (compactNav.matches && sidebar.contains(document.activeElement)) navToggle.focus();
+    else if (!compactNav.matches && document.activeElement === navToggle) sidebar.querySelector('[aria-current="page"]')?.focus();
+    setNavOpen(false);
+});
+
 function screen(name) {
+    setNavOpen(false);
     for (const item of document.querySelectorAll("[data-screen]")) {
         $(item.dataset.screen).hidden = item.dataset.screen !== name;
         if (item.dataset.screen === name) item.setAttribute("aria-current", "page");

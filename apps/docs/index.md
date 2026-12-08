@@ -18,6 +18,7 @@
 
 - [本地开发](/docs/development/local-development)
 - [Web 与本地服务架构](/docs/development/local-server-architecture)
+- [云服务管理后台 UI 规范](/docs/development/cloud-admin-ui)
 - [MCP 连接与画布聊天](/docs/development/canvas-mcp)
 - [调用脚本开发](/docs/development/call-scripts)
 - [脚本包与分享](/docs/development/call-script-packages)
