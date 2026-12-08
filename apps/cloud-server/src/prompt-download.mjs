@@ -64,7 +64,7 @@ export async function downloadPromptResource(address, maxBytes, image = false, c
             let size = 0;
             for await (const chunk of response) {
                 size += chunk.length;
-                if (size > maxBytes) throw new PromptError(`文件超过 ${maxBytes / 1024 ** 2} MiB。`, 413);
+                if (size > maxBytes) throw new PromptError(`文件超过 ${maxBytes / 1024 ** 2} MB。`, 413);
                 chunks.push(chunk);
             }
             return { bytes: Buffer.concat(chunks, size), url: url.href };

@@ -63,9 +63,9 @@ const phaseLabels = {
 function formatQuotaBytes(bytes: number) {
     const gib = 1024 * 1024 * 1024;
     const mib = 1024 * 1024;
-    if (bytes >= gib && bytes % gib === 0) return `${bytes / gib} GiB`;
-    if (bytes >= gib) return `${(bytes / gib).toFixed(1)} GiB`;
-    if (bytes >= mib) return `${(bytes / mib).toFixed(1)} MiB`;
+    if (bytes >= gib && bytes % gib === 0) return `${bytes / gib} GB`;
+    if (bytes >= gib) return `${(bytes / gib).toFixed(1)} GB`;
+    if (bytes >= mib) return `${(bytes / mib).toFixed(1)} MB`;
     if (bytes >= 1024) return `${Math.round(bytes / 1024)} KiB`;
     return `${bytes} B`;
 }

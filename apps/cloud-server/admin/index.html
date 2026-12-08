@@ -100,12 +100,12 @@
                     </label>
                     <p id="sync-storage-info" class="hint"></p>
                     <div class="pair">
-                        <label>单工作区存储上限（MiB）<input type="number" name="workspaceMiB" min="1" step="1" required></label>
-                        <label>全站存储总上限（GiB）<input type="number" name="totalGiB" min="1" step="1" required></label>
+                        <label>单工作区存储上限（MB）<input type="number" name="workspaceMiB" min="1" step="1" required></label>
+                        <label>全站存储总上限（GB）<input type="number" name="totalGiB" min="1" step="1" required></label>
                     </div>
                     <div class="pair">
-                        <label>单素材明文上限（MiB）<input type="number" name="assetMiB" min="1" step="1" required></label>
-                        <label>单条加密记录上限（MiB）<input type="number" name="recordMiB" min="1" max="128" step="1" required></label>
+                        <label>单素材明文上限（MB）<input type="number" name="assetMiB" min="1" step="1" required></label>
+                        <label>单条加密记录上限（MB）<input type="number" name="recordMiB" min="1" max="128" step="1" required></label>
                     </div>
                     <div class="pair">
                         <label>单协作工作区成员上限（人）<input type="number" name="members" min="2" max="100" step="1" required></label>
@@ -148,7 +148,7 @@
                     <h2 id="user-quota-title">调整用户云空间上限</h2>
                     <p id="user-quota-hint" class="hint"></p>
                     <form id="user-quota-form" class="date-form">
-                        <label>单工作区空间上限（MiB）<input id="user-quota-mib" type="number" min="1" step="1" required></label>
+                        <label>单工作区空间上限（MB）<input id="user-quota-mib" type="number" min="1" step="1" required></label>
                         <button class="primary" type="submit">保存上限</button>
                         <button id="user-quota-reset" class="secondary" type="button">恢复全局默认</button>
                         <button id="user-quota-cancel" class="secondary" type="button">取消</button>

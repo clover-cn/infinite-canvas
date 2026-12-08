@@ -1255,7 +1255,7 @@ export async function updateAdminUserQuota(pool, settings, accountId, workspaceB
     if (workspaceBytes !== null && workspaceBytes !== undefined) {
         const parsed = Number(workspaceBytes);
         if (!Number.isSafeInteger(parsed) || parsed < 1024 * 1024 || parsed > limits.totalBytes) {
-            throw new SyncError(400, "用户云空间上限必须介于 1 MiB 与全站存储总上限之间。");
+            throw new SyncError(400, "用户云空间上限必须介于 1 MB 与全站存储总上限之间。");
         }
         value = parsed;
     }

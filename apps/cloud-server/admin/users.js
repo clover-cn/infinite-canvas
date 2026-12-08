@@ -3,8 +3,8 @@ const GiB = 1024 * 1024 * 1024;
 const numbers = new Intl.NumberFormat("zh-CN");
 
 function formatBytes(bytes) {
-    if (bytes >= GiB) return `${(bytes / GiB).toFixed(2)} GiB`;
-    if (bytes >= MiB) return `${(bytes / MiB).toFixed(1)} MiB`;
+    if (bytes >= GiB) return `${(bytes / GiB).toFixed(2)} GB`;
+    if (bytes >= MiB) return `${(bytes / MiB).toFixed(1)} MB`;
     if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
     return `${bytes} B`;
 }
@@ -53,7 +53,7 @@ export function setupUsersAdmin(request, getSession) {
     function openQuotaEditor(user) {
         editingUser = user;
         $("user-quota-title").textContent = `调整「${user.username}」的云空间上限`;
-        $("user-quota-hint").textContent = `当前已用 ${formatBytes(user.usedBytes)}，全局默认上限 ${formatBytes(latestData.defaultWorkspaceBytes)}（可设范围 1 MiB ～ ${formatBytes(latestData.totalBytes)}）。`;
+        $("user-quota-hint").textContent = `当前已用 ${formatBytes(user.usedBytes)}，全局默认上限 ${formatBytes(latestData.defaultWorkspaceBytes)}（可设范围 1 MB ～ ${formatBytes(latestData.totalBytes)}）。`;
         quotaMiB.max = String(Math.max(1, Math.floor(latestData.totalBytes / MiB)));
         quotaMiB.value = String(Math.max(1, Math.round(user.effectiveWorkspaceBytes / MiB)));
         quotaPanel.hidden = false;
@@ -272,7 +272,7 @@ export function setupUsersAdmin(request, getSession) {
         if (!editingUser) return;
         const mib = Number(quotaMiB.value);
         if (!Number.isSafeInteger(mib) || mib < 1) {
-            setMessage("users-message", "请输入有效的正整数空间上限（MiB）。", true);
+            setMessage("users-message", "请输入有效的正整数空间上限（MB）。", true);
             return;
         }
         const target = editingUser;
@@ -283,7 +283,7 @@ export function setupUsersAdmin(request, getSession) {
                 body: JSON.stringify({ workspaceBytes: mib * MiB }),
             }),
             "users-message",
-            `已将 ${target.username} 的单工作区云空间上限调整为 ${mib} MiB。`,
+            `已将 ${target.username} 的单工作区云空间上限调整为 ${mib} MB。`,
         );
         closeQuotaEditor();
     });

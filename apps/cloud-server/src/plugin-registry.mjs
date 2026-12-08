@@ -176,7 +176,7 @@ export async function createCloudPluginRegistry(directory = "data/plugins") {
                 const tar = await decompress(bytes, { maxOutputLength: unpackLimit });
                 files = pluginArchiveFiles(await unpackTar(tar));
             } catch (error) {
-                if (error.code === "ERR_BUFFER_TOO_LARGE") throw new PluginUploadError("插件解压后超过 256 MiB。");
+                if (error.code === "ERR_BUFFER_TOO_LARGE") throw new PluginUploadError("插件解压后超过 256 MB。");
                 throw new PluginError("PLUGIN_PACKAGE_INVALID");
             }
             const pkg = readPluginArchive(files);

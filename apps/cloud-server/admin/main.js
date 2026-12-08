@@ -162,8 +162,8 @@ function renderReleases(releases) {
 }
 
 function formatBytes(bytes) {
-    if (bytes >= GiB) return `${(bytes / GiB).toFixed(2)} GiB`;
-    if (bytes >= MiB) return `${(bytes / MiB).toFixed(1)} MiB`;
+    if (bytes >= GiB) return `${(bytes / GiB).toFixed(2)} GB`;
+    if (bytes >= MiB) return `${(bytes / MiB).toFixed(1)} MB`;
     if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
     return `${bytes} B`;
 }
