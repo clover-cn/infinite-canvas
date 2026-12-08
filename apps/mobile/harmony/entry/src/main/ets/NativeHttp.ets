@@ -251,13 +251,7 @@ class RequestTicket {
         }
       }
       if (this.cancelled) return;
-      const configuration: rcp.Configuration = { transfer: { autoRedirect: false } };
       const lan = this.request.purpose === 'lan-sync';
-      if (lan) {
-        const host = url.URL.parseURL(this.request.url).hostname;
-        const fingerprint = this.request.lanFingerprint ?? '';
-        configuration.security = { remoteValidation: (value: rcp.ValidationContext) => verifySyncCertificate(host, fingerprint, value) };
-      }
       // RCP 从 API 20 起提供独立的响应状态回调，低版本使用完整响应。
       const syncEvents = lan && this.request.url.endsWith('/api/lan/sync/events') ||
         this.request.purpose === 'cloud-sync' && this.request.url.includes('/v1/sync/') && this.request.url.endsWith('/events');
@@ -266,6 +260,15 @@ class RequestTicket {
         this.head = undefined;
         this.remove();
         return;
+      }
+      const transfer: rcp.TransferConfiguration = { autoRedirect: false };
+      // SSE 的心跳无法延长 RCP 的传输总时限，单独配置长连接和空闲超时。
+      if (syncEvents) transfer.timeout = { transferMs: 30 * 60 * 1000, inactivityMs: 75 * 1000 };
+      const configuration: rcp.Configuration = { transfer };
+      if (lan) {
+        const host = url.URL.parseURL(this.request.url).hostname;
+        const fingerprint = this.request.lanFingerprint ?? '';
+        configuration.security = { remoteValidation: (value: rcp.ValidationContext) => verifySyncCertificate(host, fingerprint, value) };
       }
       if (!this.request.destination && this.request.purpose !== 'object-upload' && this.request.purpose !== 'usage' && this.request.purpose !== 'cloud-asset' &&
         (!lan || syncEvents) && deviceInfo.sdkApiVersion >= 20) {
