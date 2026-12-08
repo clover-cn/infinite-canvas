@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/cn';
 import { SidebarTabsDropdown } from 'fumadocs-ui/components/sidebar/tabs/dropdown';
-import type { LayoutTab } from 'fumadocs-ui/layouts/shared';
+import { getLayoutTabs } from 'fumadocs-ui/layouts/shared';
+import { useTreeContext } from 'fumadocs-ui/contexts/tree';
 import { BookOpen, Code2, Handshake, HeartHandshake, ListChecks, MousePointer2, type LucideIcon } from 'lucide-react';
 
 type DocsSection = {
@@ -12,34 +13,38 @@ type DocsSection = {
   description: string;
   href: string;
   prefix: string;
-  pages: readonly string[];
   icon: LucideIcon;
 };
 
 const tabs: DocsSection[] = [
-  { title: '项目介绍', description: '快速开始与功能介绍', href: '/docs/overview/quick-start', prefix: '/docs/overview', pages: ['quick-start', 'codex-app-plugin', 'features', 'render', 'docker', 'third-party-prompt-repositories'], icon: BookOpen },
-  { title: '操作手册', description: '画布节点与快捷键', href: '/docs/canvas/canvas-node-manual', prefix: '/docs/canvas', pages: ['canvas-node-manual', 'canvas-shortcuts'], icon: MousePointer2 },
-  { title: '开发文档', description: '本地开发与内部结构', href: '/docs/development/local-development', prefix: '/docs/development', pages: ['local-development', 'local-server-architecture', 'canvas-mcp', 'canvas-data-structure', 'call-scripts', 'call-script-packages', 'builtin-call-scripts', 'plugin-development'], icon: Code2 },
-  { title: '项目进度', description: '变更、待测试与待办', href: '/docs/progress/changelog', prefix: '/docs/progress', pages: ['changelog', 'pending-test', 'todo'], icon: ListChecks },
-  { title: '商务合作', description: '合作方式与开源许可', href: '/docs/business/business', prefix: '/docs/business', pages: ['business', 'license'], icon: Handshake },
-  { title: '支持与安全', description: '项目支持与漏洞提交', href: '/docs/support/security', prefix: '/docs/support', pages: ['security', 'project-support'], icon: HeartHandshake },
+  { title: '项目介绍', description: '快速开始与功能介绍', href: '/docs/overview/quick-start', prefix: '/docs/overview', icon: BookOpen },
+  { title: '操作手册', description: '画布节点与快捷键', href: '/docs/canvas/canvas-node-manual', prefix: '/docs/canvas', icon: MousePointer2 },
+  { title: '开发文档', description: '本地开发与内部结构', href: '/docs/development/local-development', prefix: '/docs/development', icon: Code2 },
+  { title: '项目进度', description: '变更、待测试与待办', href: '/docs/progress/changelog', prefix: '/docs/progress', icon: ListChecks },
+  { title: '商务合作', description: '合作方式与开源许可', href: '/docs/business/business', prefix: '/docs/business', icon: Handshake },
+  { title: '支持与安全', description: '项目支持与漏洞提交', href: '/docs/support/security', prefix: '/docs/support', icon: HeartHandshake },
 ];
 
 export function DocsSidebarTabs() {
-  const options: LayoutTab[] = tabs.map((tab) => {
-    const Icon = tab.icon;
+  const { full } = useTreeContext();
+  const options = getLayoutTabs(full, {
+    transform(option) {
+      const tab = tabs.find(({ prefix }) => option.url.startsWith(prefix + '/'));
+      if (!tab) return option;
+      const Icon = tab.icon;
 
-    return {
-      title: tab.title,
-      description: tab.description,
-      url: tab.href,
-      urls: new Set(tab.pages.map((page) => `${tab.prefix}/${page}`)),
-      icon: (
-        <span className="flex size-full items-center justify-center rounded-md bg-fd-primary/10 text-fd-primary">
-          <Icon className="size-4" />
-        </span>
-      ),
-    };
+      return {
+        ...option,
+        title: tab.title,
+        description: tab.description,
+        url: tab.href,
+        icon: (
+          <span className="flex size-full items-center justify-center rounded-md bg-fd-primary/10 text-fd-primary">
+            <Icon className="size-4" />
+          </span>
+        ),
+      };
+    },
   });
 
   return <SidebarTabsDropdown className="md:hidden" options={options} />;

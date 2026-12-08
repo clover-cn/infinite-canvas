@@ -4,9 +4,11 @@
   /* ---------- 1. 站点集中配置（支持 URL 参数 ?cloud=... 与 config.js 覆盖） ---------- */
   const queryParams = new URLSearchParams(window.location.search);
   const externalConfig = window.INFINITE_CANVAS_SITE_CONFIG || {};
+  const queryChannel = queryParams.get('channel');
+  const channel = ['stable', 'preview'].includes(queryChannel) ? queryChannel : externalConfig.releaseChannel;
   const SITE_CONFIG = {
     cloudServiceUrl: (queryParams.get('cloud') || externalConfig.cloudServiceUrl || '').replace(/\/+$/, ''),
-    releaseChannel: queryParams.get('channel') === 'preview' ? 'preview' : (externalConfig.releaseChannel || 'stable'),
+    releaseChannel: channel === 'preview' ? 'preview' : 'stable',
     webAppUrl: externalConfig.webAppUrl || 'http://canvas.webpv.cn/',
     harmonyStoreUrl: externalConfig.harmonyStoreUrl || 'https://appgallery.huawei.com/',
     fallbackVersion: externalConfig.fallbackVersion || '1.0.0',
@@ -1024,6 +1026,7 @@
   let activePlatform = recommendedPlatform;
   let activeChannel = SITE_CONFIG.releaseChannel;
   let cloudConnected = false;
+  let releasesLoading = false;
 
   const platformMeta = {
     desktop: {
@@ -1102,14 +1105,13 @@
 
   // 动态拉取云服务 /v1/releases/<platform>/<channel>（204 或失败自动静默回退）
   async function fetchCloudReleases(channel) {
-    releaseState = createDefaultReleaseState();
+    const nextState = createDefaultReleaseState();
+    releaseState = nextState;
     cloudConnected = false;
-
-    if (!SITE_CONFIG.cloudServiceUrl) {
-      renderDownloadSection();
-      renderChangelogModal();
-      return;
-    }
+    releasesLoading = Boolean(SITE_CONFIG.cloudServiceUrl);
+    renderDownloadSection();
+    renderChangelogModal();
+    if (!releasesLoading) return;
 
     const results = await Promise.allSettled(
       PLATFORMS.map(async (platform) => {
@@ -1122,6 +1124,9 @@
       })
     );
 
+    // 对照请求实例：同一个渠道也可能被用户来回选中多次。
+    if (releaseState !== nextState) return;
+    releasesLoading = false;
     let anyCloudData = false;
     results.forEach((result) => {
       if (result.status !== 'fulfilled') return;
@@ -1153,6 +1158,11 @@
   function renderActionBox(platform, rel) {
     const box = document.getElementById('dlActionBox');
     const versionLabel = `v${rel.version}`;
+
+    if (releasesLoading && (platform === 'desktop' || platform === 'android')) {
+      box.innerHTML = '<p class="text-xs text-muted" role="status">正在获取当前渠道的安装包信息…</p>';
+      return;
+    }
 
     if (platform === 'desktop') {
       const hasUrl = Boolean(rel.downloadUrl);
@@ -1209,7 +1219,7 @@
         </div>
         ${hasApk ? `
           <a href="${escapeHtml(rel.apkUrl)}" target="_blank" rel="noopener noreferrer" class="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-full bg-ink text-white text-xs font-medium hover:bg-neutral-800 transition-colors shadow-sm">
-            <span>下载正式 APK（${escapeHtml(versionLabel)}）</span>
+            <span>下载${activeChannel === 'preview' ? '预览版' : '正式版'} APK（${escapeHtml(versionLabel)}）</span>
             <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
           </a>
         ` : `
@@ -1283,13 +1293,14 @@
     const headlineVersion = computeHeadlineVersion();
     const channelLabel = activeChannel === 'preview' ? '预览版' : '正式版';
 
-    document.getElementById('heroReleasePillText').textContent = `v${headlineVersion} 正式发布 · 全端支持 OPAQUE 零知识账号协同`;
-    document.getElementById('releaseStatusSummary').textContent = cloudConnected
-      ? `${channelLabel} v${headlineVersion} · 已同步云服务`
-      : `${channelLabel} v${headlineVersion}`;
+    document.getElementById('heroReleasePillText').textContent = releasesLoading ? '正在获取版本信息…' : `v${headlineVersion} ${channelLabel} · 全端支持 OPAQUE 零知识账号协同`;
+    document.getElementById('releaseStatusSummary').textContent = releasesLoading
+      ? `${channelLabel} · 正在获取版本信息…`
+      : `${channelLabel} v${headlineVersion}${cloudConnected ? ' · 已同步云服务' : ''}`;
 
     document.querySelectorAll('.channel-btn').forEach((btn) => {
       const active = btn.getAttribute('data-channel') === activeChannel;
+      btn.setAttribute('aria-pressed', String(active));
       btn.className = active
         ? 'channel-btn px-3 py-1 rounded-full bg-ink text-white font-medium transition-all'
         : 'channel-btn px-3 py-1 rounded-full text-muted hover:text-ink font-medium transition-all';
@@ -1309,7 +1320,7 @@
     document.getElementById('dlPlatformIcon').innerHTML = meta.icon;
     document.getElementById('dlPlatformTitle').textContent = meta.name;
     document.getElementById('dlPlatformSubtitle').textContent = meta.subtitle;
-    document.getElementById('dlPlatformVersionBadge').textContent = `v${rel.version}`;
+    document.getElementById('dlPlatformVersionBadge').textContent = releasesLoading ? '获取中' : `v${rel.version}`;
     document.getElementById('dlRecommendedBadge').classList.toggle('hidden', activePlatform !== recommendedPlatform);
     document.getElementById('dlPlatformDesc').textContent = meta.desc;
     document.getElementById('dlPlatformBullets').innerHTML = meta.bullets
@@ -1332,9 +1343,9 @@
         <button type="button" data-overview-platform="${p}" class="overview-slot px-3 py-2 rounded-2xl text-left transition-all border ${active ? 'bg-white border-[#D5D9E0] shadow-pill' : 'bg-transparent border-transparent hover:bg-white/80'}">
           <div class="flex items-center justify-between gap-1">
             <span class="text-xs font-semibold ${active ? 'text-ink' : 'text-muted'}">${itemMeta.shortName}</span>
-            <span class="font-mono text-[10.5px] ${active ? 'text-ink' : 'text-subtle'}">v${escapeHtml(itemRel.version)}</span>
+            <span class="font-mono text-[10.5px] ${active ? 'text-ink' : 'text-subtle'}">${releasesLoading ? '…' : 'v' + escapeHtml(itemRel.version)}</span>
           </div>
-          <div class="text-[10.5px] text-subtle mt-0.5 truncate">${itemRel.source === 'cloud' ? '云服务已发布' : (p === 'web' ? '即开即用' : p === 'harmony' ? 'AppGallery' : p === 'cli' ? 'Node 22+' : '待发布')}</div>
+          <div class="text-[10.5px] text-subtle mt-0.5 truncate">${releasesLoading ? '获取中' : itemRel.source === 'cloud' ? '云服务已发布' : (p === 'web' ? '即开即用' : p === 'harmony' ? 'AppGallery' : p === 'cli' ? 'Node 22+' : '待发布')}</div>
         </button>
       `;
     }).join('');
@@ -1350,6 +1361,11 @@
   function renderChangelogModal() {
     const badge = document.getElementById('changelogSourceBadge');
     const body = document.getElementById('changelogModalBody');
+    if (releasesLoading) {
+      badge.textContent = '正在获取';
+      body.textContent = '正在获取当前渠道的版本说明…';
+      return;
+    }
     badge.textContent = cloudConnected ? `云服务 · ${activeChannel === 'preview' ? '预览版' : '正式版'}` : '默认版本说明';
 
     const cloudNotes = PLATFORMS
