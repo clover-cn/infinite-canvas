@@ -14,6 +14,7 @@ import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { useVersionCheck } from "@workbench/hooks/use-version-check";
 import { canOpenWorkbenchPath } from "@workbench/services/workbench-device";
 import { storage } from "@workbench/services/storage/runtime";
+import { AppAnnouncement } from "./app-announcement";
 import { LanSyncDialog } from "./lan-sync-dialog";
 import { CloudSyncDialog } from "./cloud-sync-dialog";
 import { CloudAccountDialog } from "./cloud-account-dialog";
@@ -281,8 +282,13 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
         />
     ) : null;
 
+    const announcementNode = region === "status" && variant === "default" ? (
+        <AppAnnouncement className={applicationActionClassName} style={style} />
+    ) : null;
+
     if (useCompactOverflow) {
         return <div data-slot="user-status-actions" data-region={region} className="inline-flex shrink-0 items-center gap-1">
+            {announcementNode}
             {!showCloudSync && <LanSyncDialog className={applicationActionClassName} style={style} />}
             {showCloudSync && (
                 <CloudSyncDialog
@@ -306,6 +312,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     }
 
     return <div data-slot="user-status-actions" data-region={region} className={region === "canvas-leading" ? "flex min-w-0 items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
+        {announcementNode}
         {region === "status" && showCloudSync && (
             <CloudSyncDialog
                 className={applicationActionClassName}

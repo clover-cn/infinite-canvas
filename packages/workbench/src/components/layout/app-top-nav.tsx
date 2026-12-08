@@ -2,7 +2,6 @@ import { Link } from "react-router-dom";
 import type { PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { MobileNavDrawer } from "@workbench/components/layout/mobile-nav-drawer";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { AppAnnouncement } from "./app-announcement";
 
 export function AppTopNav({ items, brand, actions }: Pick<PluginLayoutProps, "items" | "brand" | "actions">) {
     return <header className="sticky top-0 z-20 shrink-0 border-b border-border bg-background/90 backdrop-blur-xl">
@@ -17,6 +16,5 @@ export function AppTopNav({ items, brand, actions }: Pick<PluginLayoutProps, "it
             </nav>
             <div className="hide-scrollbar ml-auto flex min-w-0 items-center overflow-x-auto">{actions}</div>
         </div>
-        <AppAnnouncement className="flex min-w-0 justify-center border-t border-border/70 px-3 py-0.5" />
     </header>;
 }
