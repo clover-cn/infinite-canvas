@@ -81,6 +81,22 @@ export function createBrowserStorage(): StorageAdapter {
                 await projects.setItem(key, structuredClone(value));
                 return value;
             },
+            updateDocument(key, update) {
+                return browserStorageTransaction([browserStores.projects, pluginVideoTaskStore], "readwrite", async (tx) => {
+                    const store = tx.objectStore(browserStores.projects);
+                    const current: CanvasDocument | null = (await readIDBRequest(store.get(key))) ?? null;
+                    const next = update(current);
+                    if (next === current) return current;
+                    if (next === null) {
+                        store.delete(key);
+                        tx.objectStore(pluginVideoTaskStore).delete(IDBKeyRange.bound(["canvas", key], ["canvas", key, []]));
+                    } else {
+                        if (next.id !== key || !canvasDocumentSchema.safeParse(next).success) throw new StorageError("STORAGE_INVALID");
+                        store.put(next, key);
+                    }
+                    return next;
+                });
+            },
             async removeItem(key) {
                 await projects.removeItem(key);
                 await removeCanvasTasks(key);

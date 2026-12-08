@@ -3,6 +3,9 @@ import { nanoid } from "nanoid";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { canvasDocumentSchema, type CanvasDocument, type PluginProjectDomainRecord } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { serializeCanvasDocument, StorageError } from "@infinite-canvas/shared/storage-data";
+import { sameLanValue } from "@infinite-canvas/shared/lan-sync";
+import { reportStorageError } from "@workbench/services/storage/status";
+import { mergeCanvasDraft } from "./merge-canvas-draft";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
 import type { CanvasChangeSource } from "@infinite-canvas/plugin-sdk";
@@ -45,7 +48,7 @@ export type CanvasStore = {
     savePluginDomain: (id: string, record: PluginProjectDomainRecord) => Promise<void>;
 };
 export const initialPreferences = { viewport: { x: 0, y: 0, k: 1 }, backgroundMode: "lines" as CanvasBackgroundMode, showImageInfo: false };
-type ProjectWrite = { project: CanvasProject | null; revision: number; commit?: CanvasSaveCommit; deletedAt?: string };
+type ProjectWrite = { base: string; project: CanvasProject | null; revision: number; commit?: CanvasSaveCommit; deletedAt?: string };
 type PreferenceValue = typeof initialPreferences | CanvasDeletedProject[];
 
 function documentOf(project: CanvasProject) {
@@ -112,7 +115,7 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
         const accepted = commit ? readonlySnapshot(commit) as CanvasSaveCommit : undefined;
         if (accepted) commits.set(id, accepted);
         else commits.delete(id);
-        dirty.set(id, { project: value, revision, commit: accepted, deletedAt });
+        dirty.set(id, { base: dirty.get(id)?.base ?? saved.get(id) ?? "null", project: value, revision, commit: accepted, deletedAt });
         clearTimeout(timers.get(id));
         timers.set(id, setTimeout(() => { void flushAccepted(id, false).catch(() => undefined); }, 400));
         if (notifyStatus) refreshStatus(id);
@@ -123,10 +126,23 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
         if (failed.get(id) === snapshot) failed.delete(id);
         let document = snapshot.project === null ? null : documentOf(snapshot.project);
         const write = Promise.resolve().then(async () => {
+            let submitted: CanvasDocument | undefined;
+            let rebased = false;
             try {
                 if (document !== null) {
-                    const snapshot = document = serializeCanvasDocument(document);
-                    await projects.setItem(id, snapshot);
+                    const candidate = submitted = serializeCanvasDocument(document);
+                    if (projects.updateDocument) {
+                        document = await projects.updateDocument(id, (current) => {
+                            if (JSON.stringify(current) === snapshot.base) return candidate;
+                            const base: CanvasDocument | null = JSON.parse(snapshot.base);
+                            const merged = mergeCanvasDraft(base, candidate, current);
+                            rebased = !sameLanValue(candidate, merged);
+                            return merged;
+                        });
+                    } else {
+                        await projects.setItem(id, candidate);
+                        document = candidate;
+                    }
                 } else if (snapshot.deletedAt !== undefined && projects.deleteProject) {
                     await (async () => {
                         const record = await projects.deleteProject!(id, { deletedAt: snapshot.deletedAt });
@@ -148,14 +164,24 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
                     await projects.removeItem(id);
                 }
                 saved.set(id, JSON.stringify(document));
-                if (dirty.get(id) === snapshot) {
+                const next = dirty.get(id);
+                if (next === snapshot) {
                     dirty.delete(id);
                     failed.delete(id);
+                    const visible = store.getState().openProject(id);
+                    if (rebased && document && visible) {
+                        const { viewport, backgroundMode, showImageInfo } = visible;
+                        showStoredProject(id, document, { ...document, viewport, backgroundMode, showImageInfo });
+                    }
+                } else if (next && submitted) {
+                    // 写入期间的下一笔编辑基于提交前的草稿，而不是刚落盘的合并结果。
+                    next.base = JSON.stringify(submitted);
                 }
                 notify({ projectId: id, revision: snapshot.revision, snapshot: document, commit: snapshot.commit, status: "saved" });
             } catch (error) {
                 if (dirty.get(id) === snapshot) failed.set(id, snapshot);
                 const failure = error instanceof StorageError ? error : new StorageError("STORAGE_UNAVAILABLE");
+                if (projects.updateDocument && failure.code === "STORAGE_CONFLICT") reportStorageError(failure);
                 notify({ projectId: id, revision: snapshot.revision, snapshot: document, commit: snapshot.commit, status: "failed", code: failure.code });
                 throw error instanceof PluginError ? error : failure;
             } finally {

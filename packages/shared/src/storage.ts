@@ -37,6 +37,8 @@ export interface StorageAdapter {
         save(next: WebPluginVideoReceipt, previous?: VideoTaskIdentity, blob?: Blob): Promise<WebPluginVideoReceipt>;
     };
     readonly projects: StorageCollection & {
+        /** 在同一事务内读取、同步变换并保存画布。 */
+        updateDocument?(key: string, update: (current: CanvasDocument | null) => CanvasDocument | null): Promise<CanvasDocument | null>;
         deleteProject?(key: string, deletion: ProjectDeletion): Promise<StorageRecord<CanvasDocument>>;
     };
     readonly works: StorageCollection & {
