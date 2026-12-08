@@ -399,6 +399,8 @@ export class FsStorage {
 
     private async writeAsset(collection: string, key: string, source: Readable, mime: string, clientId: string) {
         if (!isBinary(collection)) throw new StorageError("STORAGE_INVALID");
+        const previous = await this.read<{ mime: string }>(collection, key);
+        const oldFile = previous?.value ? this.binaryPath(collection, key, previous.value.mime) : undefined;
         const target = this.binaryPath(collection, key, mime), temporary = `${target}.${randomUUID()}.tmp`;
         await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
         try {
@@ -406,6 +408,10 @@ export class FsStorage {
             await rename(temporary, target);
         } finally { await rm(temporary, { force: true }); }
         await writeDiskJson(this.recordPath(collection, key), { key, value: { mime } });
+        // 只有新原件和索引都已写入，才能清理旧 MIME 对应的文件。
+        if (oldFile && oldFile !== target) {
+            await rm(oldFile, { force: true }).catch((error) => logger.warn("清理已替换的旧素材失败", { collection, key, error }));
+        }
         this.notify(collection, key, clientId);
     }
 

@@ -310,30 +310,15 @@ async function downloadEncryptedFile(targetUrl: string, filePath: string, plaint
     const response = await fetch(targetUrl, { signal, redirect: "error" });
     if (!response.ok || !response.body) throw new CloudSyncError(response.status, "云素材下载失败。", "ASSET_TRANSFER_FAILED");
     const limit = cloudCipherBytes(plaintextBytes);
-    const output = createWriteStream(filePath, { mode: 0o600 });
-    const reader = response.body.getReader();
-    let total = 0;
-    try {
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            total += value.byteLength;
+    await pipeline(response.body, async function* (chunks: AsyncIterable<Uint8Array>) {
+        let total = 0;
+        for await (const chunk of chunks) {
+            total += chunk.byteLength;
             if (total > limit) throw new Error("云素材大小不符。");
-            if (!output.write(value)) {
-                await new Promise<void>((resolve, reject) => {
-                    output.once("drain", resolve);
-                    output.once("error", reject);
-                });
-            }
+            yield chunk;
         }
-        await new Promise<void>((resolve, reject) => output.end((error?: Error | null) => error ? reject(error) : resolve()));
-    } catch (error) {
-        output.destroy();
-        await reader.cancel().catch(() => {});
-        throw error;
-    } finally {
-        reader.releaseLock();
-    }
+        if (total !== limit) throw new Error("云素材下载不完整。");
+    }, createWriteStream(filePath, { mode: 0o600 }), { signal });
 }
 
 async function buildKeyRing(workspace: CloudWorkspaceStatus, privateKeyPkcs8B64: string): Promise<WorkspaceKeyRing> {
