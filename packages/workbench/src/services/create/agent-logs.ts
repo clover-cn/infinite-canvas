@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { writeCreateRecord } from "./record-writes";
 import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
 import { storage } from "@workbench/services/storage/runtime";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -43,7 +44,7 @@ export async function readAgentThreads(signal?: AbortSignal) {
     return threads.sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
-export function saveAgentThread(thread: CreateAgentThread) {
+function storeThread(thread: CreateAgentThread) {
     return storage.agentRecords.setItem(thread.id, thread).then((value) => {
         const summary = sessionSummary(thread);
         if (sessionSummaries.get(thread.id) !== summary) {
@@ -54,9 +55,28 @@ export function saveAgentThread(thread: CreateAgentThread) {
     });
 }
 
+export function saveAgentThread(thread: CreateAgentThread, createIfMissing = false) {
+    return writeCreateRecord("agent", thread.id, async () => {
+        const stored = await storage.agentRecords.getItem<CreateAgentThread>(thread.id);
+        if (!stored && !createIfMissing) return null;
+        // 对话内容由正在运行的任务更新，标题可能已在侧栏单独更改。
+        return storeThread(stored && thread.title !== stored.title ? { ...thread, title: stored.title } : thread);
+    });
+}
+
+export function renameAgentThread(id: string, title: string) {
+    return writeCreateRecord("agent", id, async () => {
+        const stored = await storage.agentRecords.getItem<CreateAgentThread>(id);
+        if (stored && stored.title !== title) await storeThread({ ...stored, title });
+    });
+}
+
 export function deleteAgentThread(id: string) {
-    sessionSummaries.delete(id);
-    return storage.agentRecords.removeItem(id).then(() => { notifyCreateSessionsChanged(); });
+    return writeCreateRecord("agent", id, async () => {
+        await storage.agentRecords.removeItem(id);
+        sessionSummaries.delete(id);
+        notifyCreateSessionsChanged();
+    });
 }
 
 export function agentSession(thread: CreateAgentThread): CreateSession {

@@ -101,15 +101,30 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         const signal = pageSignal.current.signal;
         startSession(log.sessionId || "");
         const finishRun = submit ? announceLanGeneration("image", { page: "image", recordId: log.id }, log.sessionId) : undefined;
-        records.upsert(log);
+        if (submit) records.upsert(log);
         submittingRecords.add(log.id);
         try {
             try {
-                await storage.imageRecords.setItem(log.id, serializeLog(log));
-                notifyCreateSessionsChanged();
-                onStarted?.();
+                if (submit) {
+                    await storage.imageRecords.setItem(log.id, serializeLog(log));
+                    notifyCreateSessionsChanged();
+                    onStarted?.();
+                } else {
+                    // 恢复只观察已保存的任务，不用页面的旧快照重新建档或覆盖已完成的结果。
+                    const saved = await readImageLog(log.id);
+                    if (!saved || saved.generationId !== log.generationId || saved.status !== "pending") {
+                        if (saved) records.upsert(saved);
+                        else records.remove([log.id]);
+                        return;
+                    }
+                    log = saved;
+                }
             } catch {
                 if (!signal.aborted) {
+                    if (!submit) {
+                        toast.error("暂时无法读取图片生成记录，请稍后重试。", workbenchMessageOptions.error);
+                        return;
+                    }
                     const error = "生成记录尚未确认，尚未请求生成。请检查存储后重试。";
                     records.update(log.id, (current) => current.kind === "image" ? { ...current, status: "failed", slots: current.slots.map((slot) => ({ ...slot, error: slot.error || error })) } : current);
                     toast.error(error, workbenchMessageOptions.error);

@@ -83,8 +83,8 @@ export function useCreateAgent({ config, openConfigDialog }: {
         const current = threadsRef.current.find((thread) => thread.id === sessionId);
         if (!current) return;
         const next = { ...current, items: current.items.map((item) => item.id === itemId ? updater(item) : item), updatedAt: Date.now() };
-        await saveAgentThread(next);
-        commit(next);
+        const saved = await saveAgentThread(next);
+        if (saved) commit(saved);
     }, [commit]);
 
     const send = useCallback(async (sessionId: string, prompt: string, options: RunOptions, onAccepted?: () => void) => {
@@ -97,7 +97,9 @@ export function useCreateAgent({ config, openConfigDialog }: {
         let current = threadsRef.current.find((item) => item.id === sessionId);
         try {
             turn = await startWorkspaceTurn(sessionId, signal);
-            if (turn) current = await storage.agentRecords.getItem<CreateAgentThread>(sessionId) ?? undefined;
+            const stored = await storage.agentRecords.getItem<CreateAgentThread>(sessionId);
+            if (current && !stored) throw new Error("CREATE_SESSION_DELETED");
+            current = stored ?? undefined;
             signal.throwIfAborted();
         } catch (error) {
             if (turn) await finishWorkspaceTurn(turn, signal.aborted ? "cancelled" : "failed");
@@ -126,14 +128,24 @@ export function useCreateAgent({ config, openConfigDialog }: {
             commit(latest);
         };
         let saves = Promise.resolve();
-        const persist = (next: CreateAgentThread) => {
+        const persist = (next: CreateAgentThread, createIfMissing = false) => {
             commit(next);
             saves = saves.then(async () => {
-                if (!removedRef.current.has(sessionId)) await saveAgentThread(next);
+                if (removedRef.current.has(sessionId)) return;
+                const saved = await saveAgentThread(next, createIfMissing);
+                if (!saved) {
+                    removedRef.current.add(sessionId);
+                    threadsRef.current = threadsRef.current.filter((item) => item.id !== sessionId);
+                    setThreads(threadsRef.current);
+                    controller.abort();
+                } else if (saved.title !== latest.title) {
+                    latest = { ...latest, title: saved.title };
+                    commit(latest);
+                }
             });
             void saves.catch(() => {});
         };
-        persist(thread);
+        persist(thread, !current);
         setRunningSession(sessionId);
         let status: "completed" | "cancelled" | "failed" = "completed";
         const toolItemIds = new Map<string, string>();
@@ -258,10 +270,10 @@ export function useCreateAgent({ config, openConfigDialog }: {
     const stop = useCallback(() => runRef.current?.abort(), []);
 
     const remove = useCallback(async (sessionId: string) => {
+        await deleteAgentThread(sessionId);
         removedRef.current.add(sessionId);
         threadsRef.current = threadsRef.current.filter((item) => item.id !== sessionId);
         setThreads(threadsRef.current);
-        try { await deleteAgentThread(sessionId); } catch (error) { console.error("[create-agent] delete thread", error); }
         if (runningSession === sessionId) runRef.current?.abort();
     }, [runningSession]);
 

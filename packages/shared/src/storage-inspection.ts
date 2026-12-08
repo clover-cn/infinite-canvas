@@ -75,6 +75,7 @@ export const storageCategoryInfo = {
     projects: { label: "画布项目", kind: "records" },
     works: { label: "独立作品", kind: "records" },
     preferences: { label: "显示偏好", kind: "records" },
+    appPreferences: { label: "工作台偏好", kind: "records" },
     images: { label: "图片文件", kind: "images" },
     previews: { label: "图片缩略图", kind: "images" },
     media: { label: "音视频文件", kind: "media" },

@@ -1,25 +1,22 @@
 import { ModelExecutionError, videoChannelFingerprintSchema, type ModelTask } from "@infinite-canvas/shared/model-http";
 import { models } from "./api/models/runtime";
 import { storage } from "./storage/runtime";
+import { writeCreateRecord } from "./create/record-writes";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 
 // 仅用于区分本页仍在提交的请求与已中断的浏览器请求，查询编号始终使用保存的记录。
 export const submittingRecords = new Set<string>();
 
-const recordWrites = new Map<string, Promise<unknown>>();
-
-/** 同一条记录的更新按顺序读取、修改、写回；记录已被删除或不属于这次生成时返回 false。 */
+/** 回写、改名与删除共用同一条记录队列；旧任务不能重新创建已删除的记录。 */
 export function updateGenerationRecord<T extends { generationId: string }>(kind: "image" | "video" | "audio", id: string, generationId: string, update: (row: T) => T) {
-    const key = `${kind}:${id}`;
-    const write = (recordWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    return writeCreateRecord(kind, id, async () => {
         const store = recordStore(kind);
         const row = await store.getItem<T>(id);
         if (!row || row.generationId !== generationId) return false;
-        await store.setItem(id, update(row));
+        const next = update(row);
+        if (next !== row) await store.setItem(id, next);
         return true;
     });
-    recordWrites.set(key, write);
-    return write.finally(() => { if (recordWrites.get(key) === write) recordWrites.delete(key); });
 }
 
 export class GenerationRecordDeletion {
@@ -36,7 +33,7 @@ export class GenerationRecordDeletion {
         signal.throwIfAborted();
         const store = recordStore(this.kind);
         const results = await Promise.allSettled(Array.from(this.remaining, async (id) => {
-            await store.removeItem(id);
+            await writeCreateRecord(this.kind, id, () => store.removeItem(id));
             this.remaining.delete(id);
         }));
         notifyCreateSessionsChanged();

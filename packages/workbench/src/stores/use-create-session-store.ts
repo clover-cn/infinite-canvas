@@ -49,28 +49,27 @@ function subscribeStorage() {
     subscribeCreateSessionsChanged(scheduleRefresh);
 }
 
-export const useCreateSessionStore = create<CreateSessionStore>((set) => ({
+let readVersion = 0;
+
+export const useCreateSessionStore = create<CreateSessionStore>((set, get) => ({
     sessions: [],
     hydrated: false,
     loadError: "",
     load() {
         subscribeStorage();
         if (loading) return loading;
-        loading = readSessions().then(
-            (sessions) => set({ sessions, hydrated: true, loadError: "" }),
-            (error) => {
-                console.error("[create-sessions] read failed", error);
-                set({ hydrated: true, loadError: "暂时无法读取创作对话。" });
-            },
-        ).finally(() => { loading = undefined; });
+        loading = get().refresh().finally(() => { loading = undefined; });
         return loading;
     },
     async refresh() {
+        const version = ++readVersion;
         try {
-            set({ sessions: await readSessions(), hydrated: true, loadError: "" });
+            const sessions = await readSessions();
+            if (version === readVersion) set({ sessions, hydrated: true, loadError: "" });
         } catch (error) {
+            if (version !== readVersion) return;
             console.error("[create-sessions] refresh failed", error);
-            set({ loadError: "暂时无法读取创作对话。" });
+            set({ hydrated: true, loadError: "暂时无法读取创作对话。" });
         }
     },
     async renameSession(id, title) {
