@@ -23,11 +23,14 @@ import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
 import { defaultAssetFolderId } from "@infinite-canvas/shared/sync-records";
 import { AssetFolderMoveDialog, AssetFolderNameDialog, type AssetMoveTarget } from "./asset-folder-dialogs";
-import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderLatestUpdatedAt, folderPath } from "@workbench/lib/asset-folders";
+import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, assetFolderTreeTotals, defaultAssetFolder, folderChildren, folderLatestUpdatedAt, folderPath } from "@workbench/lib/asset-folders";
 
 const kindFilterLabels: Record<AssetKind | "all" | "folder", string> = { all: "全部类型", folder: "文件夹", text: "文本", image: "图片", video: "视频", audio: "音频" };
 const sortLabels = { newest: "最新添加", oldest: "最早上传", name: "名称排序" } as const;
 const assetPageSize = 10;
+const megabyte = 1024 ** 2;
+const gigabyte = 1024 ** 3;
+const folderSizeNumber = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 type AssetSort = keyof typeof sortLabels;
 type AssetMenuTarget =
     | { kind: "blank" }
@@ -77,6 +80,12 @@ export default function AssetsPage() {
 
     const validAssets = useMemo(() => assets.filter((asset) => asset.kind === "text" || asset.kind === "image" || asset.kind === "video" || asset.kind === "audio"), [assets]);
     const folderCounts = useMemo(() => assetFolderTreeCounts(validAssets, folders), [validAssets, folders]);
+    const folderSizes = useMemo(() => {
+        const encoder = new TextEncoder();
+        return assetFolderTreeTotals(validAssets, folders, (asset) => asset.kind === "text"
+            ? encoder.encode(asset.data.content).byteLength
+            : Math.max(0, asset.data.bytes));
+    }, [validAssets, folders]);
     const breadcrumb = useMemo(() => currentFolder === allAssetsFolderId ? [] : folderPath(folders, currentFolder), [folders, currentFolder]);
 
     useEffect(() => {
@@ -420,7 +429,7 @@ export default function AssetsPage() {
 
                     <div className="mt-6 flex flex-col gap-5">
                         {visibleFolders.length ? <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-                            {visibleFolders.map((folder) => <FolderCard key={folder.id} folder={folder} count={folderCounts.get(folder.id) ?? 0}
+                            {visibleFolders.map((folder) => <FolderCard key={folder.id} folder={folder} count={folderCounts.get(folder.id) ?? 0} bytes={folderSizes.get(folder.id) ?? 0}
                                 age={folderAge(validAssets, folders, folder)}
                                 onOpen={() => selectFolder(folder.id)}
                                 onContextMenu={(event) => openContextMenu(event, { kind: "folder", folder })} />)}
@@ -481,19 +490,24 @@ export default function AssetsPage() {
     );
 }
 
-function FolderCard({ folder, count, age, onOpen, onContextMenu }: {
+function FolderCard({ folder, count, bytes, age, onOpen, onContextMenu }: {
     folder: AssetFolder;
     count: number;
+    bytes: number;
     age?: string;
     onOpen: () => void;
     onContextMenu: (event: ReactMouseEvent<HTMLElement>) => void;
 }) {
+    const isGigabytes = bytes >= gigabyte;
+    const size = bytes > 0 && bytes < megabyte / 100 ? "<0.01 MB"
+        : `${folderSizeNumber.format(bytes / (isGigabytes ? gigabyte : megabyte))} ${isGigabytes ? "GB" : "MB"}`;
     return <article className="asset-folder-card" data-folder-card onContextMenu={onContextMenu}>
         <button type="button" className="asset-folder-title truncate" onClick={onOpen}>{folder.name}</button>
         <button type="button" className="asset-folder-card-icon" aria-label={`打开 ${folder.name}`} onClick={onOpen}><Folder aria-hidden strokeWidth={1.2} /></button>
         <div className="flex flex-wrap gap-2">
             <span className="asset-tag">文件夹</span>
             <span className="asset-tag">{count} 项{count && age ? ` · ${age}` : ""}</span>
+            <span className="asset-tag tabular-nums"><span className="sr-only">素材总大小 </span>{size}</span>
         </div>
     </article>;
 }

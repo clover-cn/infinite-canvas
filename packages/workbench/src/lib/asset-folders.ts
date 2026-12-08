@@ -48,29 +48,27 @@ export function folderDescendantIds(folders: readonly StoredAssetFolder[], id: s
     return descendants;
 }
 
-export function assetFolderCounts(assets: readonly { folderId?: string }[], folders: readonly StoredAssetFolder[]) {
-    const counts = new Map<string, number>();
+/** 将每条素材的数值汇总到所在文件夹及其上级。 */
+export function assetFolderTreeTotals<T extends { folderId?: string }>(assets: readonly T[], folders: readonly StoredAssetFolder[], measure: (asset: T) => number) {
+    const parents = new Map(folders.map((folder) => [folder.id, folder.parentId]));
+    const direct = new Map<string, number>();
     for (const asset of assets) {
-        const id = assetFolderId(asset, folders);
-        counts.set(id, (counts.get(id) ?? 0) + 1);
+        const id = asset.folderId && parents.has(asset.folderId) ? asset.folderId : defaultAssetFolderId;
+        direct.set(id, (direct.get(id) ?? 0) + measure(asset));
     }
-    return counts;
-}
-
-/** 文件夹卡片展示包含子文件夹在内的总项数。 */
-export function assetFolderTreeCounts(assets: readonly { folderId?: string }[], folders: readonly StoredAssetFolder[]) {
-    const direct = assetFolderCounts(assets, folders);
     const totals = new Map(direct);
-    const parentOf = (id: string) => id === defaultAssetFolderId ? null : folders.find((folder) => folder.id === id)?.parentId ?? null;
-    for (const [id, count] of direct) {
-        if (id === defaultAssetFolderId) continue;
-        let parent = parentOf(id);
+    for (const [id, value] of direct) {
+        let parent = parents.get(id);
         while (parent) {
-            totals.set(parent, (totals.get(parent) ?? 0) + count);
-            parent = parent === defaultAssetFolderId ? null : parentOf(parent);
+            totals.set(parent, (totals.get(parent) ?? 0) + value);
+            parent = parents.get(parent);
         }
     }
     return totals;
+}
+
+export function assetFolderTreeCounts(assets: readonly { folderId?: string }[], folders: readonly StoredAssetFolder[]) {
+    return assetFolderTreeTotals(assets, folders, () => 1);
 }
 
 export function folderLatestUpdatedAt(assets: readonly { folderId?: string; updatedAt: string }[], folders: readonly StoredAssetFolder[], folder: StoredAssetFolder) {
