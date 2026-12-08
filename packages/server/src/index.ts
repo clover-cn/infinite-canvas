@@ -269,7 +269,11 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                     await queueLan(async () => {
                         if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再开启云端同步。");
                         if (lanClient.active()) await lanClient.disconnect();
-                        await cloudClient.connectWorkspace(req.params.id);
+                        const expected = req.body?.resetGeneration;
+                        if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0)) {
+                            throw new Error("清理代际无效，请刷新工作区列表后重试。");
+                        }
+                        await cloudClient.connectWorkspace(req.params.id, expected);
                     });
                     res.json(lanSnapshot());
                 } catch (error) {

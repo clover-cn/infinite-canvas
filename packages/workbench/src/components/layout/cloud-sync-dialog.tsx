@@ -45,6 +45,7 @@ import {
     revokeCloudMember,
     subscribeLanSyncStatus,
 } from "@workbench/services/storage/lan-sync";
+import { CloudConnectButton } from "./cloud-connect-button";
 import { cloudSyncStageLabel } from "./cloud-sync-stage-label";
 
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
@@ -295,10 +296,11 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                         {status.error || "云端同步暂时离线"}
                                     </p>
                                     {workspaceId && (
-                                        <Button type="button" size="sm" variant="outline" disabled={busy}
-                                            onClick={() => void run(() => connectCloudWorkspace(workspaceId))}>
+                                        <CloudConnectButton key={workspaceId} type="button" size="sm" variant="outline" disabled={busy}
+                                            resetGeneration={workspaces.find((ws) => ws.id === workspaceId)?.resetGeneration}
+                                            onConnect={(generation) => void run(() => connectCloudWorkspace(workspaceId, undefined, generation))}>
                                             重试同步
-                                        </Button>
+                                        </CloudConnectButton>
                                     )}
                                 </>
                             )}
@@ -432,9 +434,10 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                         暂停同步
                                                     </Button>
                                                 ) : (
-                                                    <Button type="button" size="sm" disabled={busy} onClick={() => void run(() => connectCloudWorkspace(personalWorkspace.id), "已切换到个人工作区。")}>
+                                                    <CloudConnectButton key={personalWorkspace.id} type="button" size="sm" disabled={busy} resetGeneration={personalWorkspace.resetGeneration}
+                                                        onConnect={(generation) => void run(() => connectCloudWorkspace(personalWorkspace.id, undefined, generation), "已切换到个人工作区。")}>
                                                         连接个人工作区
-                                                    </Button>
+                                                    </CloudConnectButton>
                                                 )}
                                                 <Button
                                                     type="button"
@@ -573,9 +576,10 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                                     <Check className="size-3.5 text-emerald-500" />暂停
                                                                 </Button>
                                                             ) : (
-                                                                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => connectCloudWorkspace(ws.id), `已切换到「${ws.name}」。`)}>
+                                                                <CloudConnectButton type="button" size="sm" variant="ghost" disabled={busy} resetGeneration={ws.resetGeneration}
+                                                                    onConnect={(generation) => void run(() => connectCloudWorkspace(ws.id, undefined, generation), `已切换到「${ws.name}」。`)}>
                                                                     进入同步
-                                                                </Button>
+                                                                </CloudConnectButton>
                                                             )}
                                                         </div>
                                                     </li>

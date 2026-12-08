@@ -21,6 +21,7 @@ import {
     registerCloudAccount,
     subscribeLanSyncStatus,
 } from "@workbench/services/storage/lan-sync";
+import { CloudConnectButton } from "./cloud-connect-button";
 import { cloudSyncStageLabel } from "./cloud-sync-stage-label";
 import "./cloud-account-dialog.css";
 import styles from "./cloud-account-dialog.module.css";
@@ -185,10 +186,11 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                                     {status.error && <p className="wrap-anywhere">{status.error}</p>}
                                 </div>
                                 {workspaceId && (
-                                    <Button type="button" size="sm" variant="outline" disabled={busy}
-                                        onClick={() => void run(() => connectCloudWorkspace(workspaceId))}>
+                                    <CloudConnectButton key={workspaceId} type="button" size="sm" variant="outline" disabled={busy}
+                                        resetGeneration={status.cloudWorkspaces?.find((ws) => ws.id === workspaceId)?.resetGeneration}
+                                        onConnect={(generation) => void run(() => connectCloudWorkspace(workspaceId, undefined, generation))}>
                                         重试同步
-                                    </Button>
+                                    </CloudConnectButton>
                                 )}
                             </div>
                         )}

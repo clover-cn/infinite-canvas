@@ -2,6 +2,8 @@ import type { LanSyncCollection, LanSyncMedia, LanSyncRow } from "@infinite-canv
 import { lanSyncCollectionSchema } from "@infinite-canvas/shared/lan-sync";
 import {
     cloudCipherBytes,
+    cloudResetGeneration,
+    cloudResetMessage,
     cloudPasswordSchema,
     cloudUsernameSchema,
     formatCloudInviteCode,
@@ -46,6 +48,7 @@ export type { CloudAccountInfo, CloudAvailability, CloudLimits, CloudWorkspaceSt
 
 export type CloudAccountSession = {
     address: string;
+    loginId?: string;
     account: CloudAccountInfo;
     accessToken: string;
     accessExpiresAt: string;
@@ -70,11 +73,20 @@ type Manifest = { slot: string; revision: string; keyEpoch: number }[];
 const encode = (value: string) => new TextEncoder().encode(value);
 const decode = (value: ArrayBuffer) => new TextDecoder().decode(value);
 const refreshMarginMs = 60_000;
+export const cloudFallbackPollMs = 30_000;
 
 export class CloudSyncError extends Error {
-    constructor(readonly status: number, message: string) {
+    constructor(readonly status: number, message: string, readonly code?: string, readonly retryAfterMs?: number, readonly resetGeneration?: number) {
         super(message);
     }
+}
+
+export async function cloudResponseError(response: Response, fallback?: string) {
+    const detail = await response.json().catch(() => null) as { error?: string; code?: string; resetGeneration?: number } | null;
+    const retry = response.headers.get("retry-after");
+    const milliseconds = retry === null ? NaN : /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+    return new CloudSyncError(response.status, detail?.error || fallback || `云端协同请求失败（${response.status}）。`,
+        detail?.code, Number.isFinite(milliseconds) ? Math.max(0, milliseconds) : undefined, detail?.resetGeneration);
 }
 
 async function rawRequest(address: string, path: string, method: "GET" | "POST" | "PUT" | "DELETE", input: unknown, signal?: AbortSignal, headersInit?: Record<string, string>) {
@@ -89,8 +101,7 @@ async function rawRequest(address: string, path: string, method: "GET" | "POST" 
 async function callPublic<T>(address: string, path: string, method: "GET" | "POST", input?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await rawRequest(address, path, method, input, signal);
     if (!response.ok) {
-        const detail = await response.json().catch(() => null) as { error?: string } | null;
-        throw new CloudSyncError(response.status, detail?.error || (response.status === 404 ? "云服务未开启协同。" : `云端协同请求失败（${response.status}）。`));
+        throw await cloudResponseError(response, response.status === 404 ? "云服务未开启协同。" : undefined);
     }
     return response.json();
 }
@@ -247,10 +258,19 @@ export async function logoutCloudAccountDirect(session: CloudAccountSession) {
 
 export type CloudAuthBridge = {
     getSession: () => CloudAccountSession | undefined;
+    readSession: () => Promise<CloudAccountSession | null>;
+    adoptSession: (session: CloudAccountSession) => void;
+    onDataBackoff?: (error: CloudSyncError) => void;
     updateSession: (next: CloudAccountSession) => Promise<void>;
 };
 
-let refreshingPromise: Promise<void> | undefined;
+const refreshJobs = new Map<string, Promise<void>>();
+export function withCloudSessionLock<T>(action: () => Promise<T>): Promise<T> {
+    return navigator.locks ? navigator.locks.request("infinite-canvas-cloud-session-v2", action) : action();
+}
+function sameLogin(a: CloudAccountSession | null | undefined, b: CloudAccountSession) {
+    return a?.address === b.address && a.account.id === b.account.id && a.loginId === b.loginId;
+}
 
 export async function ensureFreshBrowserSession(bridge: CloudAuthBridge, signal?: AbortSignal) {
     const session = bridge.getSession();
@@ -259,24 +279,34 @@ export async function ensureFreshBrowserSession(bridge: CloudAuthBridge, signal?
     if (Number.isFinite(expiresAt) && expiresAt - Date.now() > refreshMarginMs) return session;
     await refreshBrowserSession(bridge, signal);
     const updated = bridge.getSession();
-    if (!updated) throw new CloudSyncError(401, "登录会话已失效，请重新登录。");
+    if (!updated || !sameLogin(updated, session)) throw new CloudSyncError(401, "登录会话已变更，请重新登录。");
     return updated;
 }
 
-export async function refreshBrowserSession(bridge: CloudAuthBridge, signal?: AbortSignal) {
-    if (refreshingPromise) return refreshingPromise;
+export async function refreshBrowserSession(bridge: CloudAuthBridge, signal?: AbortSignal, rejected = bridge.getSession()?.accessToken) {
     const session = bridge.getSession();
     if (!session) throw new CloudSyncError(401, "请先登录云端协同账号。");
-    const work = (async () => {
+    const jobKey = JSON.stringify([session.address, session.account.id, session.loginId, session.refreshToken]);
+    const existing = refreshJobs.get(jobKey);
+    if (existing) return existing;
+    // 不让单个已取消的请求中断其他标签页共同进行的令牌轮换。
+    signal?.throwIfAborted();
+    const work = withCloudSessionLock(async () => {
+        const saved = await bridge.readSession();
+        if (!saved || !sameLogin(saved, session) || !sameLogin(bridge.getSession(), session)) {
+            throw new CloudSyncError(401, "账号会话已变更，请重新登录。");
+        }
+        bridge.adoptSession(saved);
+        if (saved.accessToken !== rejected && Date.parse(saved.accessExpiresAt) > Date.now()) return;
         const result = await callPublic<{
             account: CloudAccountInfo;
             accessToken: string;
             accessExpiresAt: string;
             refreshToken: string;
             sessionExpiresAt: string;
-        }>(session.address, "/auth/refresh", "POST", { refreshToken: session.refreshToken }, signal);
+        }>(saved.address, "/auth/refresh", "POST", { refreshToken: saved.refreshToken });
         const latest = bridge.getSession();
-        if (!latest || latest.account.id !== session.account.id) return;
+        if (!latest || !sameLogin(latest, saved) || latest.refreshToken !== saved.refreshToken) return;
         await bridge.updateSession({
             ...latest,
             account: result.account,
@@ -285,9 +315,9 @@ export async function refreshBrowserSession(bridge: CloudAuthBridge, signal?: Ab
             refreshToken: result.refreshToken,
             sessionExpiresAt: result.sessionExpiresAt,
         });
-    })();
-    refreshingPromise = work.finally(() => { refreshingPromise = undefined; });
-    return refreshingPromise;
+    }).finally(() => { refreshJobs.delete(jobKey); });
+    refreshJobs.set(jobKey, work);
+    return work;
 }
 
 export async function callCloudAuth<T>(
@@ -297,28 +327,42 @@ export async function callCloudAuth<T>(
     input?: unknown,
     signal?: AbortSignal,
     epoch?: number,
+    generation?: number,
 ): Promise<T> {
     let session = await ensureFreshBrowserSession(bridge, signal);
     const run = (active: CloudAccountSession) => {
         const headers: Record<string, string> = { Authorization: `Bearer ${active.accessToken}` };
         if (epoch !== undefined) headers["X-Canvas-Epoch"] = String(epoch);
+        if (generation !== undefined) headers["X-Canvas-Reset-Generation"] = String(generation);
         return rawRequest(active.address, path, method, input, signal, headers);
     };
-    let response = await run(session);
-    if (response.status === 401 && bridge.getSession()?.account.id === session.account.id) {
-        try {
-            await refreshBrowserSession(bridge, signal);
-            session = bridge.getSession()!;
+    for (;;) {
+        let response = await run(session);
+        if (response.status === 401 && sameLogin(bridge.getSession(), session)) {
+            await response.body?.cancel().catch(() => {});
+            await refreshBrowserSession(bridge, signal, session.accessToken);
+            signal?.throwIfAborted();
+            const latest = bridge.getSession();
+            if (!latest || !sameLogin(latest, session)) throw new CloudSyncError(401, "账号会话已变更，请重新登录。");
+            session = latest;
             response = await run(session);
-        } catch {
-            // 刷新失败由下方抛出 401 错误。
         }
+        if (response.ok) return response.json();
+        const error = await cloudResponseError(response);
+        if (error.status !== 429 || generation === undefined || !signal) throw error;
+        // 保留同一请求、游标和已完成记录；大工作区跨越多个配额窗口时不能从第一页重新开始。
+        signal.throwIfAborted();
+        bridge.onDataBackoff?.(error);
+        await new Promise<void>((resolve) => {
+            const timer = setTimeout(done, error.retryAfterMs ?? cloudFallbackPollMs);
+            function done() { clearTimeout(timer); signal!.removeEventListener("abort", done); resolve(); }
+            signal.addEventListener("abort", done, { once: true });
+        });
+        signal.throwIfAborted();
+        const fresh = await ensureFreshBrowserSession(bridge, signal);
+        if (!sameLogin(fresh, session)) throw new CloudSyncError(401, "账号会话已变更，请重新登录。");
+        session = fresh;
     }
-    if (!response.ok) {
-        const detail = await response.json().catch(() => null) as { error?: string } | null;
-        throw new CloudSyncError(response.status, detail?.error || `云端协同请求失败（${response.status}）。`);
-    }
-    return response.json();
 }
 
 export function listCloudWorkspacesDirect(bridge: CloudAuthBridge, signal?: AbortSignal) {
@@ -416,7 +460,12 @@ export async function leaveCloudWorkspaceDirect(bridge: CloudAuthBridge, workspa
 }
 
 /** 创建指定工作区的端到端加密同步客户端（自动按记录/素材 keyEpoch 选择历史或最新代际密钥）。 */
-export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, workspace: CloudWorkspaceStatus) {
+export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, workspace: CloudWorkspaceStatus, generation: number) {
+    function checkGeneration(value: unknown) {
+        if (value === undefined) throw new Error("云服务尚未支持安全的多设备同步，请更新云服务后重试。");
+        if (cloudResetGeneration(value) !== generation) throw new CloudSyncError(409, cloudResetMessage, "WORKSPACE_RESET", undefined, cloudResetGeneration(value));
+    }
+    checkGeneration(workspace.resetGeneration);
     const session = bridge.getSession();
     if (!session) throw new Error("请先登录云端协同账号。");
     const privateKey = await importAccountPrivateKey(session.privateKeyPkcs8B64);
@@ -449,11 +498,15 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
             bridge,
             `/workspaces/${workspaceId}/records/${slot}`,
             "GET",
-            undefined,
-            signal,
+            undefined, signal, undefined, generation,
         );
+        return decryptRecord(slot, result);
+    }
+
+    type CipherRow = { slot: string; revision: string; keyEpoch: number; cipher: string };
+    async function decryptRecord(slot: string, result: Omit<CipherRow, "slot">): Promise<LanSyncRow> {
         const keys = dataKeys.get(result.keyEpoch);
-        if (!keys) throw new Error("缺少该记录对应代际的解密密钥。");
+        if (!keys) throw new CloudSyncError(409, "工作区密钥已更新，正在重新获取。", "KEY_EPOCH_CHANGED");
         const cipher = fromBase64Url(result.cipher);
         const plaintext = await crypto.subtle.decrypt(
             { name: "AES-GCM", iv: cipher.slice(0, 12), additionalData: encode(slot) },
@@ -492,7 +545,7 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
             "PUT",
             { revision, cipher: toBase64Url(payload) },
             signal,
-            currentEpoch,
+            currentEpoch, generation,
         );
         return { ...entry, revision: next.revision };
     }
@@ -505,9 +558,9 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
         const local = native ? null : await storage.getItem<Blob>(target.key);
         if (direction === "pull") {
             if (existing || local) return;
-            const remote = await callCloudAuth<{ url: string; bytes: number; mime: string; keyEpoch: number }>(bridge, path, "GET", undefined, signal);
+            const remote = await callCloudAuth<{ url: string; bytes: number; mime: string; keyEpoch: number }>(bridge, path, "GET", undefined, signal, undefined, generation);
             const keys = dataKeys.get(remote.keyEpoch);
-            if (!keys) throw new Error("缺少该素材对应代际的解密密钥。");
+            if (!keys) throw new CloudSyncError(409, "素材密钥已更新，正在重新获取。", "KEY_EPOCH_CHANGED");
             if (native && network.request) {
                 const response = await network.request(remote.url, { signal }, "cloud-asset", {
                     destination: target,
@@ -522,7 +575,7 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
             return;
         }
         if (!existing && !local) {
-            await callCloudAuth(bridge, path, "GET", undefined, signal);
+            await callCloudAuth(bridge, path, "GET", undefined, signal, undefined, generation);
             return;
         }
         const currentKeys = dataKeys.get(currentEpoch);
@@ -535,7 +588,7 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
             "POST",
             { bytes: cloudCipherBytes(size), plaintextBytes: size, mime },
             signal,
-            currentEpoch,
+            currentEpoch, generation,
         );
         if (lease.ready) return;
         if (native && network.request) {
@@ -550,14 +603,22 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
         } else {
             throw new Error("本机找不到云端协同所需的原始素材。");
         }
-        await callCloudAuth(bridge, `/workspaces/${workspaceId}/uploads/${lease.id}/commit`, "POST", undefined, signal, currentEpoch);
+        await callCloudAuth(bridge, `/workspaces/${workspaceId}/uploads/${lease.id}/commit`, "POST", undefined, signal, currentEpoch, generation);
     }
 
     async function openEvents(signal: AbortSignal) {
         const active = await ensureFreshBrowserSession(bridge, signal);
-        return rawRequest(active.address, `/workspaces/${workspaceId}/events`, "GET", undefined, signal, {
-            Authorization: `Bearer ${active.accessToken}`,
+        const open = (session: CloudAccountSession) => rawRequest(session.address, `/workspaces/${workspaceId}/events`, "GET", undefined, signal, {
+            Authorization: `Bearer ${session.accessToken}`,
+            "X-Canvas-Reset-Generation": String(generation),
         });
+        const response = await open(active);
+        if (response.status !== 401 || !sameLogin(bridge.getSession(), active)) return response;
+        await response.body?.cancel().catch(() => {});
+        await refreshBrowserSession(bridge, signal, active.accessToken);
+        const refreshed = bridge.getSession();
+        if (!refreshed || !sameLogin(refreshed, active)) throw new CloudSyncError(401, "登录会话已变更，请重新登录。");
+        return open(refreshed);
     }
 
     return {
@@ -568,7 +629,28 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
         putRecord,
         asset,
         openEvents,
-        manifest: (signal: AbortSignal) => callCloudAuth<Manifest>(bridge, `/workspaces/${workspaceId}/records`, "GET", undefined, signal),
+        async *pages(signal: AbortSignal) {
+            let after = "";
+            do {
+                const path = `/workspaces/${workspaceId}/records/page` + (after ? `?after=${encodeURIComponent(after)}` : "");
+                const page = await callCloudAuth<{ records: Manifest; nextCursor: string | null; resetGeneration: number }>(bridge, path, "GET", undefined, signal, undefined, generation);
+                checkGeneration(page.resetGeneration);
+                if (page.nextCursor !== null && (!page.nextCursor || page.nextCursor <= after)) throw new Error("云端记录分页游标无效。");
+                yield page.records;
+                after = page.nextCursor ?? "";
+            } while (after);
+        },
+        async *batch(slots: string[], signal: AbortSignal) {
+            let after = "";
+            do {
+                const page = await callCloudAuth<{ records: CipherRow[]; nextCursor: string | null; resetGeneration: number }>(
+                    bridge, `/workspaces/${workspaceId}/records/batch`, "POST", { slots, ...(after && { after }) }, signal, undefined, generation);
+                checkGeneration(page.resetGeneration);
+                if (page.nextCursor !== null && (!page.nextCursor || page.nextCursor <= after)) throw new Error("云端记录分页游标无效。");
+                for (const row of page.records) yield { slot: row.slot, row: await decryptRecord(row.slot, row) };
+                after = page.nextCursor ?? "";
+            } while (after);
+        },
         detail: (signal?: AbortSignal) => getCloudWorkspaceDetailDirect(bridge, workspaceId, signal),
     };
 }

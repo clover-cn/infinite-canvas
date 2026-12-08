@@ -60,7 +60,16 @@ export type CloudWorkspaceKeyEnvelope = {
     wrappedKey: string;
 };
 
+export const cloudResetMessage = "云端副本已被清理，自动同步已暂停。本机内容仍保留；只有确认重新连接后，才会重新上传。";
+
+export function cloudResetGeneration(value: unknown): number {
+    if (value === undefined) return 0; // 兼容尚无清理代际字段的工作区。
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new Error("工作区清理代际无效。");
+    return value;
+}
+
 export type CloudWorkspaceSummary = {
+    resetGeneration: number;
     id: string;
     kind: CloudWorkspaceKind;
     name: string;

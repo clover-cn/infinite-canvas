@@ -25,7 +25,11 @@ export function readIDBRequest<T>(request: IDBRequest<T>): Promise<T> {
 
 /** action 只等待本事务内的 IndexedDB 请求；以真实完成或回滚事件为回执。 */
 export async function browserStorageTransaction<T>(stores: string[], mode: IDBTransactionMode, action: (tx: IDBTransaction) => Promise<T>, options?: IDBTransactionOptions): Promise<T> {
-    const db = await openDatabase(appDatabase).catch(() => null);
+    return namedStorageTransaction(appDatabase, stores, mode, action, options);
+}
+
+export async function namedStorageTransaction<T>(database: string, stores: string[], mode: IDBTransactionMode, action: (tx: IDBTransaction) => Promise<T>, options?: IDBTransactionOptions): Promise<T> {
+    const db = await openDatabase(database).catch(() => null);
     if (!db) throw new StorageError("STORAGE_UNAVAILABLE");
     try {
         return await new Promise<T>((resolve, reject) => {

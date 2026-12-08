@@ -251,6 +251,7 @@ export async function initializeSync(pool, { secret, configuredSetup }) {
             created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
             updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
         );
+        ALTER TABLE cloud_workspaces ADD COLUMN IF NOT EXISTS reset_generation integer NOT NULL DEFAULT 0 CHECK (reset_generation >= 0);
         CREATE UNIQUE INDEX IF NOT EXISTS cloud_workspaces_personal_owner
             ON cloud_workspaces (owner_id) WHERE kind = 'personal';
         CREATE TABLE IF NOT EXISTS cloud_workspace_members (
@@ -356,7 +357,7 @@ async function authorizeMember(db, req, workspaceId, mode, defaultWorkspaceBytes
     const session = await authenticateSession(db, req);
     const lock = mode === "write" || mode === "owner" ? "FOR UPDATE OF w" : "FOR SHARE OF w";
     const { rows } = await db.query(
-        `SELECT w.id, w.kind, w.name, w.owner_id, w.epoch, w.bytes, w.updated_at, m.role,
+        `SELECT w.id, w.kind, w.name, w.owner_id, w.epoch, w.reset_generation, w.bytes, w.updated_at, m.role,
                 COALESCE(owner.workspace_bytes_override, $3::bigint) AS quota_bytes
          FROM cloud_workspaces w
          JOIN cloud_accounts owner ON owner.id = w.owner_id
@@ -368,6 +369,12 @@ async function authorizeMember(db, req, workspaceId, mode, defaultWorkspaceBytes
     if (!workspace) throw new SyncError(403, "您不是该工作区的有效成员或工作区已移除。");
     if (mode === "owner" && workspace.role !== "owner") {
         throw new SyncError(403, "仅工作区所有者可以执行此操作。");
+    }
+    const generation = req.get("x-canvas-reset-generation");
+    if ((mode === "write" || generation !== undefined) && (generation ?? "0") !== String(workspace.reset_generation)) {
+        const error = new SyncError(409, "云副本已清空，自动同步已暂停。请确认后重新连接。", "WORKSPACE_RESET");
+        error.resetGeneration = workspace.reset_generation;
+        throw error;
     }
     if (mode === "write") {
         if (req.get("x-canvas-epoch") !== String(workspace.epoch)) {
@@ -414,6 +421,7 @@ async function readWorkspaceDetail(db, workspace, accountId) {
         name: workspace.name,
         role: workspace.role,
         epoch: workspace.epoch,
+        resetGeneration: workspace.reset_generation,
         bytes: Number(workspace.bytes),
         quotaBytes: workspace.quota_bytes !== undefined ? Number(workspace.quota_bytes) : undefined,
         memberCount: membersResult.rows.length,
@@ -487,24 +495,40 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
     });
 
     router.use(async (req, res, next) => {
-        const source = createHmac("sha256", secret).update(`sync:${req.ip}`).digest("hex");
+        // 已认证的工作区请求按稳定会话分桶，登录/无效凭据继续共享来源 IP 防护。
+        // 不能信任客户端声明的设备或令牌：只有数据库中当前有效的会话才有独立额度。
+        const ipBucket = createHmac("sha256", secret).update(`sync:${req.ip}`).digest("hex");
+        const bearer = req.path.startsWith("/workspaces") && /^Bearer ([0-9a-f]{64})$/.exec(req.get("authorization") ?? "")?.[1];
         const limit = settings.get().requestsPerMinute;
-        const { rowCount } = await pool.query(`
-            INSERT INTO cloud_sync_sources VALUES ($1, floor(extract(epoch from clock_timestamp())/60), 1)
-            ON CONFLICT (source) DO UPDATE SET minute = EXCLUDED.minute,
-                count = CASE WHEN cloud_sync_sources.minute < EXCLUDED.minute THEN 1 ELSE cloud_sync_sources.count + 1 END
-            WHERE cloud_sync_sources.minute < EXCLUDED.minute OR cloud_sync_sources.count < $2
-        `, [source, limit]);
-        if (!rowCount) {
+        const { rows } = await pool.query(`
+            WITH now_at AS (SELECT extract(epoch FROM statement_timestamp())::numeric AS ts),
+            hit AS (
+                INSERT INTO cloud_sync_sources (source, minute, count)
+                SELECT COALESCE((
+                    SELECT 'session:' || s.id::text FROM cloud_account_sessions s
+                    JOIN cloud_accounts a ON a.id = s.account_id
+                    WHERE s.access_token_hash = $3 AND NOT a.disabled
+                      AND s.access_expires_at > statement_timestamp() AND s.absolute_expires_at > statement_timestamp()
+                ), $1), floor(ts/60), 1 FROM now_at WHERE true
+                ON CONFLICT (source) DO UPDATE SET minute = EXCLUDED.minute,
+                    count = CASE WHEN cloud_sync_sources.minute < EXCLUDED.minute THEN 1 ELSE cloud_sync_sources.count + 1 END
+                WHERE cloud_sync_sources.minute < EXCLUDED.minute OR cloud_sync_sources.count < $2
+                RETURNING 1
+            )
+            SELECT EXISTS(SELECT 1 FROM hit) AS allowed, ceil(60 - mod(ts, 60))::int AS retry_after FROM now_at
+        `, [ipBucket, limit, bearer ? digest(bearer) : null]);
+        if (!rows[0].allowed) {
             res.locals.cloudRequestDetails = { reason: "超过单来源请求上限", limitPerMinute: limit };
-            return void res.status(429).json({ error: "请求过于频繁，请稍后重试。" });
+            res.set("Retry-After", String(rows[0].retry_after));
+            return void res.status(429).json({ code: "RATE_LIMITED", error: "请求过于频繁，请稍后重试。" });
         }
         next();
     });
 
     mountAuthRoutes(router, { pool, settings, hub, secret, serverSetup, transact });
 
-    const json = express.json({ limit: "256kb" });
+    const jsonBytes = 256 * 1024;
+    const json = express.json({ limit: jsonBytes });
 
     // 旧版无账号配对接口明确返回 410，引导客户端升级并通过账号从本机重建。
     router.post(["/devices", "/restore", "/devices/:id/revoke"], (_req, res) => {
@@ -515,7 +539,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         const session = await authenticateSession(pool, req);
         const defaultQuota = settings.get().workspaceBytes;
         const { rows } = await pool.query(
-            `SELECT w.id, w.kind, w.name, m.role, w.epoch, w.bytes, w.updated_at,
+            `SELECT w.id, w.kind, w.name, m.role, w.epoch, w.reset_generation, w.bytes, w.updated_at,
                     COALESCE(owner.workspace_bytes_override, $2::bigint) AS quota_bytes,
                     (SELECT count(*)::int FROM cloud_workspace_members mm WHERE mm.workspace_id = w.id) AS member_count
              FROM cloud_workspaces w
@@ -530,6 +554,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             name: row.name,
             role: row.role,
             epoch: row.epoch,
+            resetGeneration: row.reset_generation,
             bytes: Number(row.bytes),
             quotaBytes: Number(row.quota_bytes),
             memberCount: row.member_count,
@@ -566,7 +591,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             const { rows } = await db.query(
                 `INSERT INTO cloud_workspaces (id, kind, name, owner_id, epoch, bytes)
                  VALUES ($1, $2, $3, $4, 1, 0)
-                 RETURNING id, kind, name, owner_id, epoch, bytes, updated_at`,
+                 RETURNING id, kind, name, owner_id, epoch, reset_generation, bytes, updated_at`,
                 [workspaceId, kind, nameParsed.data, session.account_id],
             );
             await db.query(
@@ -615,12 +640,12 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
                 [workspace.id],
             );
             const { rows } = await db.query(
-                "UPDATE cloud_workspaces SET bytes = 0, updated_at = clock_timestamp() WHERE id = $1 RETURNING *",
+                "UPDATE cloud_workspaces SET reset_generation = reset_generation + 1, bytes = 0, updated_at = clock_timestamp() WHERE id = $1 RETURNING *",
                 [workspace.id],
             );
             return readWorkspaceDetail(db, { ...rows[0], role: workspace.role, quota_bytes: workspace.quota_bytes }, session.account_id);
         });
-        hub.publish({ type: "cleared", workspace: req.params.workspaceId });
+        hub.publish({ type: "cleared", workspace: req.params.workspaceId, resetGeneration: detail.resetGeneration });
         res.json(detail);
     });
 
@@ -764,7 +789,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         const detail = await transact(pool, async (db) => {
             const session = await authenticateSession(db, req);
             const { rows } = await db.query(
-                `SELECT i.*, w.id AS w_id, w.kind, w.name, w.owner_id, w.epoch, w.bytes, w.updated_at,
+                `SELECT i.*, w.id AS w_id, w.kind, w.name, w.owner_id, w.epoch, w.reset_generation, w.bytes, w.updated_at,
                         COALESCE(owner.workspace_bytes_override, $3::bigint) AS quota_bytes
                  FROM cloud_workspace_invites i
                  JOIN cloud_workspaces w ON w.id = i.workspace_id
@@ -807,6 +832,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
                 name: row.name,
                 owner_id: row.owner_id,
                 epoch: row.epoch,
+                reset_generation: row.reset_generation,
                 bytes: row.bytes,
                 quota_bytes: row.quota_bytes,
                 updated_at: row.updated_at,
@@ -963,6 +989,53 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         res.json(rows);
     });
 
+    // 清单的每页也是批读的合法输入。复用请求体和每分钟操作预算，无需新增管理员阈值。
+    const manifestPageSize = () => Math.min(settings.get().requestsPerMinute, Math.floor((jsonBytes - 128) / 67));
+    router.get("/workspaces/:workspaceId/records/page", async (req, res) => {
+        const after = req.query.after;
+        requireInput(after === undefined || typeof after === "string" && credential.test(after));
+        const size = manifestPageSize();
+        const page = await transact(pool, async (db) => {
+            const { workspace } = await memberAccess(db, req, req.params.workspaceId, "read");
+            const { rows } = await db.query(
+                "SELECT slot, revision, key_epoch FROM cloud_workspace_records WHERE workspace_id = $1 AND slot > $2 ORDER BY slot LIMIT $3",
+                [workspace.id, after ?? "", size + 1],
+            );
+            const records = rows.slice(0, size).map((row) => ({ slot: row.slot, revision: row.revision, keyEpoch: row.key_epoch }));
+            return { records, nextCursor: rows.length > size ? records.at(-1).slot : null, resetGeneration: workspace.reset_generation };
+        });
+        res.json(page);
+    });
+
+    router.post("/workspaces/:workspaceId/records/batch", json, async (req, res) => {
+        const { slots, after } = req.body ?? {};
+        requireInput(Array.isArray(slots) && slots.length > 0 && slots.every((slot) => typeof slot === "string" && credential.test(slot))
+            && (after === undefined || typeof after === "string" && credential.test(after)));
+        const byteBudget = settings.get().recordBytes;
+        const page = await transact(pool, async (db) => {
+            const { workspace } = await memberAccess(db, req, req.params.workspaceId, "read");
+            // 先用轻量元数据估算页，超预算的下一条留到游标之后，不把整批密文送入进程内存。
+            const sizes = await db.query(
+                "SELECT slot, octet_length(cipher) AS bytes FROM cloud_workspace_records WHERE workspace_id = $1 AND slot = ANY($2::text[]) AND slot > $3 ORDER BY slot",
+                [workspace.id, slots, after ?? ""],
+            );
+            const selected = [];
+            let bytes = 0;
+            for (const row of sizes.rows) {
+                if (selected.length && bytes + row.bytes > byteBudget) break;
+                selected.push(row.slot);
+                bytes += row.bytes;
+            }
+            const { rows } = selected.length ? await db.query(
+                "SELECT slot, revision, key_epoch, cipher FROM cloud_workspace_records WHERE workspace_id = $1 AND slot = ANY($2::text[]) ORDER BY slot",
+                [workspace.id, selected],
+            ) : { rows: [] };
+            const records = rows.map((row) => ({ slot: row.slot, revision: row.revision, keyEpoch: row.key_epoch, cipher: row.cipher.toString("base64url") }));
+            return { records, nextCursor: selected.length < sizes.rows.length ? selected.at(-1) : null, resetGeneration: workspace.reset_generation };
+        });
+        res.json(page);
+    });
+
     router.get("/workspaces/:workspaceId/records/:slot", async (req, res) => {
         requireInput(credential.test(req.params.slot));
         const record = await transact(pool, async (db) => {
@@ -1074,7 +1147,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             );
             if (existingReady.rows.length) {
                 if (existingReady.rows[0].bytes !== String(bytes) || existingReady.rows[0].mime !== mime) {
-                    throw new SyncError(409, "云端已使用此素材标识保存了不同文件。");
+                    throw new SyncError(409, "云端已使用此素材标识保存了不同文件。", "ASSET_ID_CONFLICT");
                 }
                 return { ready: true };
             }
@@ -1086,11 +1159,15 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             const asset = rows[0];
             if (asset) {
                 if (asset.bytes !== String(bytes) || asset.mime !== mime) {
-                    throw new SyncError(409, "云端已使用此素材标识保存了不同文件。");
+                    throw new SyncError(409, "云端已使用此素材标识保存了不同文件。", "ASSET_ID_CONFLICT");
                 }
                 if (asset.ready) return { ready: true };
-                const remaining = Math.floor((new Date(asset.lease_until).getTime() - Date.now()) / 1000);
-                if (remaining < 1) throw new SyncError(409, "上次上传凭证已过期，清理后可重试。");
+                let remaining = Math.floor((new Date(asset.lease_until).getTime() - Date.now()) / 1000);
+                if (remaining < 1) {
+                    // 此处持工作区写锁，重新申请时续当前未完成租约，不重复扣除配额。
+                    await db.query("UPDATE cloud_workspace_assets SET lease_until = clock_timestamp() + ($2 * interval '1 second') WHERE id = $1", [asset.id, limits.linkSeconds]);
+                    remaining = limits.linkSeconds;
+                }
                 return { id: asset.id, url: await storage.link(objectKey(asset), "PUT", Math.min(remaining, limits.linkSeconds), bytes, req) };
             }
             await adjust(db, limits, workspace.id, bytes);
@@ -1120,10 +1197,13 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
                  WHERE workspace_id = $1 AND epoch = $2 AND id = $3 AND NOT obsolete`,
                 [workspace.id, workspace.epoch, req.params.id],
             );
-            if (!rows.length) throw new SyncError(404, "上传凭证已失效。");
+            if (!rows.length) throw new SyncError(409, "上传凭证已失效，请重新申请。", "ASSET_LEASE_EXPIRED");
             if (rows[0].ready) return { ready: true };
+            if (new Date(rows[0].lease_until).getTime() <= Date.now()) {
+                throw new SyncError(409, "上传凭证已过期，请重新申请。", "ASSET_LEASE_EXPIRED");
+            }
             if (await storage.size(objectKey(rows[0])) !== String(rows[0].bytes)) {
-                throw new SyncError(409, "对象尚未上传完成或大小不符。");
+                throw new SyncError(409, "对象尚未上传完成或大小不符。", "ASSET_UPLOAD_INCOMPLETE");
             }
             await db.query("UPDATE cloud_workspace_assets SET ready = true WHERE id = $1", [req.params.id]);
             await db.query("UPDATE cloud_workspaces SET updated_at = clock_timestamp() WHERE id = $1", [workspace.id]);
@@ -1138,7 +1218,8 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
     router.use((error, _req, res, next) => {
         if (error instanceof SyncError || error instanceof AuthError) {
             res.locals.cloudRequestDetails = cloudErrorFields(error);
-            return void res.status(error.status).json({ error: error.message });
+            if (error.retryAfter) res.set("Retry-After", String(error.retryAfter));
+            return void res.status(error.status).json({ error: error.message, code: error.code, resetGeneration: error.resetGeneration });
         }
         next(error);
     });
@@ -1315,14 +1396,14 @@ export async function clearAdminUserCloudData(pool, settings, hub, accountId) {
              WHERE workspace_id = ANY($1::uuid[]) AND (NOT obsolete OR counted_in_workspace)`,
             [ids],
         );
-        await db.query(
-            "UPDATE cloud_workspaces SET bytes = 0, updated_at = clock_timestamp() WHERE id = ANY($1::uuid[])",
+        const cleared = await db.query(
+            "UPDATE cloud_workspaces SET reset_generation = reset_generation + 1, bytes = 0, updated_at = clock_timestamp() WHERE id = ANY($1::uuid[]) RETURNING id, reset_generation",
             [ids],
         );
-        return ids;
+        return cleared.rows;
     });
-    for (const workspaceId of clearedWorkspaces) {
-        hub.publish({ type: "cleared", workspace: workspaceId });
+    for (const row of clearedWorkspaces) {
+        hub.publish({ type: "cleared", workspace: row.id, resetGeneration: row.reset_generation });
     }
 }
 

@@ -181,7 +181,10 @@ async function ensureNotLocked(db, bucket) {
     const row = rows[0];
     if (row?.locked_until && row.remaining > 0) {
         const minutes = Math.max(1, Math.ceil(row.remaining / 60));
-        throw new AuthError(429, `尝试失败次数过多，请 ${minutes} 分钟后重试。`);
+        const error = new AuthError(429, `尝试失败次数过多，请 ${minutes} 分钟后重试。`);
+        error.code = "RATE_LIMITED";
+        error.retryAfter = row.remaining;
+        throw error;
     }
 }
 
