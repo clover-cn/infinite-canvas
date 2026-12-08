@@ -36,6 +36,7 @@ export function setupUsersAdmin(request, getSession) {
     let latestQuery = "";
     let loadToken;
     let editingUser = null;
+    let editorToken;
     let latestData = null;
 
     function setMessage(id, text, error = false) {
@@ -45,12 +46,14 @@ export function setupUsersAdmin(request, getSession) {
     }
 
     function closeQuotaEditor() {
+        editorToken = undefined;
         editingUser = null;
         quotaPanel.hidden = true;
         quotaForm.reset();
     }
 
     function openQuotaEditor(user) {
+        editorToken = Symbol();
         editingUser = user;
         $("user-quota-title").textContent = `调整「${user.username}」的云空间上限`;
         $("user-quota-hint").textContent = `当前已用 ${formatBytes(user.usedBytes)}，全局默认上限 ${formatBytes(latestData.defaultWorkspaceBytes)}（可设范围 1 MB ～ ${formatBytes(latestData.totalBytes)}）。`;
@@ -205,19 +208,23 @@ export function setupUsersAdmin(request, getSession) {
             const data = await request(`users${suffix}`, {}, active);
             if (getSession() === active && loadToken === token) render(data);
         } catch (error) {
-            if (getSession() === active && loadToken === token) setMessage("users-message", error.message, true);
+            if (getSession() === active && loadToken === token) setMessage("users-list-message", error.message, true);
         }
     }
 
     async function mutate(action, messageId, successText) {
         const active = getSession();
         if (!active) return;
+        const listAtStart = loadToken;
         setMessage(messageId, "处理中…");
         try {
             const data = await action();
             if (getSession() !== active) return;
-            if (data?.users) render(data);
-            else await load();
+            if (data?.users && !latestQuery && listAtStart === loadToken) {
+                loadToken = Symbol(); // 不让修改前已发出的读取回执覆盖新数据。
+                render(data);
+            } else await load(); // 修改回执是全量列表；筛选中必须按当前关键字刷新。
+            if (getSession() !== active) return;
             setMessage(messageId, successText);
             return data;
         } catch (error) {
@@ -276,7 +283,8 @@ export function setupUsersAdmin(request, getSession) {
             return;
         }
         const target = editingUser;
-        await mutate(
+        const token = editorToken;
+        const result = await mutate(
             () => request(`users/${target.id}/quota`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
@@ -285,13 +293,14 @@ export function setupUsersAdmin(request, getSession) {
             "users-message",
             `已将 ${target.username} 的单工作区云空间上限调整为 ${mib} MB。`,
         );
-        closeQuotaEditor();
+        if (result && token === editorToken) closeQuotaEditor();
     });
 
     $("user-quota-reset").addEventListener("click", async () => {
         if (!editingUser) return;
         const target = editingUser;
-        await mutate(
+        const token = editorToken;
+        const result = await mutate(
             () => request(`users/${target.id}/quota`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
@@ -300,7 +309,7 @@ export function setupUsersAdmin(request, getSession) {
             "users-message",
             `已将 ${target.username} 恢复为全局默认云空间上限。`,
         );
-        closeQuotaEditor();
+        if (result && token === editorToken) closeQuotaEditor();
     });
 
     $("user-quota-cancel").addEventListener("click", () => closeQuotaEditor());

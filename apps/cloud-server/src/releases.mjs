@@ -38,6 +38,11 @@ export async function publishRelease(pool, file, release) {
     const { platform, channel, versionCode } = release;
     const fallback = (await readManifest(file)).get(releaseKey(release));
     if (fallback?.versionCode > versionCode) return false;
+    if (platform === "android" && fallback?.versionCode === versionCode && fallback.sha256 !== release.sha256) {
+        // 首次发布也要保护清单中已分发的 APK；若已有数据库发布，下面的原子更新以它为准。
+        const stored = await pool.query("SELECT 1 FROM cloud_releases WHERE platform = $1 AND channel = $2", [platform, channel]);
+        if (!stored.rowCount) return false;
+    }
     const { rowCount } = await pool.query(`
         INSERT INTO cloud_releases (platform, channel, release) VALUES ($1, $2, $3)
         ON CONFLICT (platform, channel) DO UPDATE SET release = EXCLUDED.release
