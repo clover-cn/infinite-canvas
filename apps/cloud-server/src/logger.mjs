@@ -46,6 +46,7 @@ export function logCloudSyncRequest(req, res, next) {
             route: route.startsWith("/v1/sync") ? route : `/v1/sync${route}`,
             status,
             completed,
+            ...(!completed && { requestComplete: req.complete, responseEnded: res.writableEnded }),
             durationMs: Math.round(performance.now() - started),
             ...res.locals.cloudRequestDetails,
         });

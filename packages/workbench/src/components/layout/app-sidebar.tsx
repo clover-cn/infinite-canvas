@@ -14,7 +14,7 @@ import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
 import { canUseCanvas } from "@workbench/services/workbench-device";
 import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
-import { getInitialSyncPhase, getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { getLanSyncStatus, isWorkspaceSyncInProgress, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
 
 const RECENT_LIMIT = 5;
 const SIDEBAR_MOTION_MS = 260;
@@ -27,7 +27,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const canUseAgent = useCreateAgentEnabled();
     const showCanvases = canUseCanvas();
     const syncStatus = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
-    const syncPhase = getInitialSyncPhase(syncStatus);
+    const syncing = isWorkspaceSyncInProgress(syncStatus);
     const workspaceId = syncStatus.cloudActiveWorkspaceId;
     const workspaceKind = syncStatus.cloudWorkspace?.kind ?? syncStatus.cloudWorkspaces?.find(({ id }) => id === workspaceId)?.kind;
     const syncTarget = syncStatus.kind === "lan" ? syncStatus.address : workspaceId;
@@ -57,7 +57,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     useEffect(() => { void useCreateSessionStore.getState().load(); }, []);
     useLayoutEffect(() => {
         const completed = syncOnline && syncTarget !== undefined && initialSyncTarget.current === syncTarget;
-        initialSyncTarget.current = syncPhase ? syncTarget : undefined;
+        initialSyncTarget.current = syncing ? syncTarget : undefined;
         if (!completed) {
             setReadingHistory((current) => current.length ? [] : current);
             return;
@@ -79,7 +79,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
             });
         }
         return () => { active = false; };
-    }, [canUseAgent, showCanvases, syncOnline, syncPhase, syncTarget, syncsConversations]);
+    }, [canUseAgent, showCanvases, syncOnline, syncing, syncTarget, syncsConversations]);
     useEffect(() => {
         if (!collapsed) {
             setFolded(false);
@@ -89,8 +89,8 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         return () => window.clearTimeout(timer);
     }, [collapsed]);
 
-    const syncingConversations = Boolean(syncPhase && syncsConversations);
-    const syncingCanvases = Boolean(syncPhase);
+    const syncingConversations = syncing && syncsConversations;
+    const syncingCanvases = syncing;
     const readingConversations = readingHistory.includes("conversations");
     const readingCanvases = readingHistory.includes("canvases");
 

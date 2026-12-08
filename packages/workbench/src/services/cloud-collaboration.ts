@@ -1,4 +1,4 @@
-import type { LanSyncMedia, LanSyncRow } from "@infinite-canvas/shared/lan-sync";
+import type { LanSyncCollection, LanSyncMedia, LanSyncRow } from "@infinite-canvas/shared/lan-sync";
 import { lanSyncCollectionSchema } from "@infinite-canvas/shared/lan-sync";
 import {
     cloudCipherBytes,
@@ -497,7 +497,7 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
         return { ...entry, revision: next.revision };
     }
 
-    async function asset(storage: StorageCollection, target: LanSyncMedia, direction: "push" | "pull", signal: AbortSignal) {
+    async function asset(storage: StorageCollection, target: LanSyncMedia, direction: "push" | "pull", sourceCollection: LanSyncCollection, signal: AbortSignal) {
         const native = isNativeWorkbench();
         const context = await slotFor("asset", target.collection, target.key);
         const path = `/workspaces/${workspaceId}/assets/${context}`;
@@ -516,7 +516,8 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
                 await response.body?.cancel();
                 if (!response.ok || response.headers.get("x-canvas-native-stored") !== "1") throw new Error("云素材未通过校验或未写入本机。");
             } else {
-                await downloadCloudFile(remote.url, remote.bytes, remote.mime, keys.mediaKey, context, signal, (blob) => storage.setItem(target.key, blob));
+                await downloadCloudFile(remote.url, remote.bytes, remote.mime, keys.mediaKey, context,
+                    sourceCollection, signal, (blob) => storage.setItem(target.key, blob));
             }
             return;
         }

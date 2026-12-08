@@ -49,10 +49,11 @@ export function AssetEditor({ asset, trigger, onClosed }: { asset: Asset; trigge
         } finally { setSaving(false); }
     };
 
-    return <AssetDialog open={open} title="编辑资产" width={760} trigger={trigger} onClosed={onClosed}
+    const isAudio = asset.kind === "audio";
+    return <AssetDialog open={open} title="编辑资产" width={isAudio ? 480 : 760} trigger={trigger} onClosed={onClosed}
         onDismiss={() => { if (!saving) setOpen(false); }}
         action={<Button type="button" aria-label="保存" aria-busy={saving} disabled={saving} onClick={() => void save()}>{saving && <LoaderCircle aria-hidden className="size-4 animate-spin" />}保 存</Button>}>
-        <div className="asset-editor-body flex h-[min(520px,68vh)] flex-col gap-5 pt-1">
+        <div className={`asset-editor-body flex flex-col gap-5 pt-1 ${isAudio ? "" : "h-[min(520px,68vh)]"}`}>
             <div className="asset-field shrink-0">
                 <label htmlFor={`${id}-title`} className="block pb-2">标题</label>
                 <Input id={`${id}-title`} value={title} autoFocus aria-required aria-invalid={Boolean(error)} aria-describedby={error ? `${id}-title-error` : undefined} className="asset-input-large"
@@ -62,16 +63,14 @@ export function AssetEditor({ asset, trigger, onClosed }: { asset: Asset; trigge
             {asset.kind === "text" ? <div className="asset-field flex min-h-0 flex-1 flex-col">
                 <label htmlFor={`${id}-content`} className="block shrink-0 pb-2">文本内容</label>
                 <Textarea id={`${id}-content`} value={content} aria-required className="asset-editor-textarea" onChange={(event) => setContent(event.target.value)} />
+            </div> : asset.kind === "audio" ? <div className="rounded-lg border border-border bg-muted/50 p-2 text-foreground">
+                <MediaPlayer key={asset.id} source={{ kind: "audio", storageKey: asset.data.storageKey, url: asset.data.url }} className="block w-full rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" />
             </div> : <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-stone-200 bg-stone-950 dark:border-stone-800">
                 {asset.kind === "image" ? (
                     preview && preview !== failedPreview
                         ? <img src={preview} alt="" onError={() => setFailedPreview(preview)} className="mx-auto block max-h-full max-w-full object-contain" />
                         : <div className="grid min-h-40 place-items-center text-sm text-stone-400">暂无预览</div>
-                ) : asset.kind === "video" ? (
-                    <MediaPlayer key={asset.id} source={{ kind: "video", storageKey: asset.data.storageKey, url: asset.data.url }} className="max-h-full w-full" />
-                ) : (
-                    <MediaPlayer key={asset.id} source={{ kind: "audio", storageKey: asset.data.storageKey, url: asset.data.url }} className="w-full p-3" />
-                )}
+                ) : <MediaPlayer key={asset.id} source={{ kind: "video", storageKey: asset.data.storageKey, url: asset.data.url }} className="max-h-full w-full" />}
             </div>}
         </div>
     </AssetDialog>;

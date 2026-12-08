@@ -143,11 +143,6 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                         return;
                     }
                     await syncLog(log);
-                    if ("image" in outcome) await registerMediaAsset({
-                        kind: "image", storageKey: outcome.image.storageKey, url: outcome.image.dataUrl,
-                        width: outcome.image.width, height: outcome.image.height, bytes: outcome.image.bytes, mimeType: outcome.image.mimeType,
-                        title: log.title || "生成图片", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
-                    }).catch((error) => console.error("[assets] register generated image", error));
                 } catch (error) {
                     console.error("[create] save image result", error);
                     records.update(log.id, (current) => current.kind === "image" ? applyImageOutcome(current, slot.id, { error: "生成结果尚未保存，请重新生成。" }, durationMs) : current);

@@ -20,7 +20,7 @@ export function registerBuiltinMediaTools() {
         }]);
         tools.push(["retry", (ctx) => ctx.node.metadata?.status === "error" && !ctx.node.metadata.webVideoTask
             ? { title: "重新生成", label: "重试", icon: <RefreshCw className="size-4" />, run: runNodeCommand(ctx, nodeRetry, { nodeId: ctx.node.id }) } : null]);
-        if (kind === CanvasNodeType.Video) tools.push(["save-asset", (ctx) => hasNodeMedia(ctx.node)
+        tools.push(["save-asset", (ctx) => hasNodeMedia(ctx.node)
             ? { title: "加入我的资产", label: "存资产", icon: <FolderPlus className="size-4" />, run: () => hostActions.nodeSaveAsset({ nodeId: ctx.node.id }) } : null]);
         tools.push(["download", (ctx) => hasNodeMedia(ctx.node)
             ? { title: kind === CanvasNodeType.Audio ? "下载音频" : "下载视频", label: "下载", icon: <Download className="size-4" />, run: () => hostActions.nodeDownloadResource({ nodeId: ctx.node.id }) } : null]);

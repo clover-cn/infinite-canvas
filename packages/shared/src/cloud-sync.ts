@@ -1,6 +1,8 @@
 import { z } from "zod";
+import type { LanSyncCollection } from "./lan-sync.js";
 
 export type CloudPhase = "idle" | "connecting" | "syncing" | "online" | "offline" | "unauthorized" | "revoked";
+export type CloudSyncStage = "reading-records" | "applying-records" | LanSyncCollection;
 
 export type CloudWorkspaceKind = "personal" | "shared";
 export type CloudWorkspaceRole = "owner" | "editor";

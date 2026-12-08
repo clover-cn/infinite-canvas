@@ -7,6 +7,7 @@ import {
     type CloudAccountInfo,
     type CloudAvailability,
     type CloudPhase,
+    type CloudSyncStage,
     type CloudWorkspaceKind,
     type CloudWorkspaceStatus,
     type CloudWorkspaceSummary,
@@ -62,6 +63,7 @@ type Connection = LanConnection | CloudWorkspaceConnection;
 
 export type LocalCloudState = {
     phase: CloudPhase;
+    syncStage?: CloudSyncStage;
     address?: string;
     serviceUrl: string;
     error?: string;
@@ -86,6 +88,7 @@ type Status = {
     kind?: "lan" | "cloud";
     address?: string;
     phase: CloudPhase;
+    cloudSyncStage?: CloudSyncStage;
     error?: string;
     hostSharing?: boolean;
     hostAddress?: string;
@@ -119,6 +122,7 @@ let current: Connection | undefined;
 let controller: AbortController | undefined;
 let useStorage: StorageAdapter | undefined;
 let change: () => void = () => {};
+let syncQueue = Promise.resolve();
 let reconnect: (() => void) | undefined;
 let syncConversation: ((connection: LanConnection, signal: AbortSignal, id: string) => Promise<void>) | undefined;
 let copyLocalProjectImpl: ((projectId: string, workspaceId: string) => Promise<string>) | undefined;
@@ -160,13 +164,13 @@ function addSharedProject(accountId: string, workspaceId: string, projectId: str
 }
 
 export function getLanSyncStatus() { return status; }
-export function getInitialSyncPhase(snapshot: Status) {
-    return snapshot.kind && (snapshot.phase === "connecting" || snapshot.phase === "syncing") ? snapshot.phase : undefined;
-}
-
 export function subscribeLanSyncStatus(listener: () => void) {
     observers.add(listener);
     return () => { observers.delete(listener); };
+}
+
+export function isWorkspaceSyncInProgress(state: Status) {
+    return Boolean(state.kind) && (state.phase === "connecting" || state.phase === "syncing");
 }
 
 /** 启用本地服务代理模式，由本机服务端执行局域网客户端同步并与主机共享互斥。 */
@@ -183,6 +187,7 @@ export function receiveLocalLanState(state: LocalLanState) {
         kind: cloudActive ? "cloud" : lanActive ? "lan" : undefined,
         address: cloudActive ? state.cloud!.address : lanActive ? state.client.address : undefined,
         phase: cloudActive ? state.cloud!.phase : lanActive ? state.client.phase : "idle",
+        cloudSyncStage: cloudActive ? state.cloud!.syncStage : undefined,
         error: cloudActive ? state.cloud!.error : lanActive ? state.client.error : undefined,
         hostSharing: state.sharing,
         hostAddress: state.hostAddress,
@@ -230,12 +235,13 @@ export function readLocalCloudAvailability(signal?: AbortSignal) {
     return requestLocalApi<CloudAvailability & { serviceUrl: string }>("/api/lan/cloud/availability", { cache: "no-store", signal });
 }
 
-function publish(phase: Status["phase"], error?: string) {
+function publish(phase: Status["phase"], error?: string, syncStage?: CloudSyncStage) {
     status = {
         kind: current ? current.kind ?? "lan" : undefined,
         address: current?.address,
         phase,
         error,
+        cloudSyncStage: phase === "syncing" ? syncStage ?? status.cloudSyncStage : undefined,
         cloudAccount: cloudAccountSession?.account ?? null,
         cloudWorkspaces,
         cloudActiveWorkspaceId: current?.kind === "cloud" ? current.workspaceId : undefined,
@@ -529,18 +535,27 @@ export async function clearCloudWorkspace(workspaceId: string) {
         return;
     }
     if (!cloudAccountSession) throw new Error("请先登录云端协同账号。");
-    const detail = await clearCloudWorkspaceDirect(authBridge, workspaceId);
-    const prefix = `cloud-v2:${cloudAccountSession.account.id}:${workspaceId}:`;
+    const accountId = cloudAccountSession.account.id;
+    await pauseClearedCloudWorkspace(workspaceId);
+    await clearCloudWorkspaceDirect(authBridge, workspaceId);
+    await clearCloudSyncBaseline(accountId, workspaceId);
+    await refreshCloudWorkspaces();
+}
+
+async function pauseClearedCloudWorkspace(workspaceId: string) {
+    const connection = current;
+    if (connection?.kind !== "cloud" || connection.workspaceId !== workspaceId) return;
+    controller?.abort();
+    await syncQueue;
+    if (current === connection) await disconnectLanSync();
+}
+
+async function clearCloudSyncBaseline(accountId: string, workspaceId: string) {
+    const prefix = `cloud-v2:${accountId}:${workspaceId}:`;
     const keys = await directory.keys();
     for (const key of keys) {
         if (key.startsWith(prefix)) await directory.removeItem(key);
     }
-    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
-    if (current?.kind === "cloud" && current.workspaceId === workspaceId) {
-        cloudWorkspaceDetail = detail;
-        change();
-    }
-    publish(status.phase, status.error);
 }
 
 export async function deleteCloudWorkspace(workspaceId: string) {
@@ -893,7 +908,16 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
                                 change();
                                 return;
                             }
-                            if (event.type === "status" || event.type === "key_rotated" || event.type === "cleared") {
+                            if (event.type === "cleared") {
+                                if (signal.aborted || current !== connection) return;
+                                stopped = true;
+                                void pauseClearedCloudWorkspace(connection.workspaceId).then(async () => {
+                                    await clearCloudSyncBaseline(connection.accountId, connection.workspaceId);
+                                    await refreshCloudWorkspaces();
+                                }).catch((error) => console.error("[云端协同] 清理后暂停同步失败", error));
+                                return;
+                            }
+                            if (event.type === "status" || event.type === "key_rotated") {
                                 void getCloudWorkspaceDetailDirect(authBridge, connection.workspaceId, requestSignal).then((detail) => {
                                     if (!requestSignal.aborted) void applyDetail(detail, true);
                                 }).catch(() => {});
@@ -933,7 +957,7 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
                     if (disabled) {
                         nextDelay = cloudFallbackPollMs;
                     } else {
-                        publish("offline");
+                        publish("offline", status.phase === "offline" ? status.error : undefined);
                         nextDelay = 3000;
                     }
                 }
@@ -1019,7 +1043,6 @@ async function uploadMedia(storage: StorageCollection, connection: LanConnection
 export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) {
     if (useStorage) throw new Error("LAN_SYNC_ALREADY_INITIALIZED");
     let writes = Promise.resolve<unknown>(undefined);
-    let syncQueue = Promise.resolve();
     let syncing = false;
     let pending = false;
     const incoming = new Map<LanSyncCollection, Set<(key: string | null) => void>>();
@@ -1173,7 +1196,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         const workspace = cloudWorkspaceDetail;
         signal.throwIfAborted();
         if (!workspace || workspace.id !== connection.workspaceId) return;
-        if (status.phase === "connecting") publish("syncing");
+        if (status.phase === "connecting" || status.phase === "syncing") publish("syncing", undefined, "reading-records");
         const isShared = workspace.kind === "shared";
         const allowedCollections: readonly LanSyncCollection[] = isShared ? cloudSharedSyncCollections : lanSyncCollections;
         const prefix = `cloud-v2:${connection.accountId}:${connection.workspaceId}:`;
@@ -1194,21 +1217,32 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         }
         for (const entry of local.values()) entries.set(await api.recordSlot(entry.collection, entry.key), entry);
         for (const [slot, baseline] of baselines) if (!entries.has(slot)) entries.set(slot, { collection: baseline.collection, key: baseline.key, value: null });
-        for (const slot of indexed.keys()) {
-            if (entries.has(slot)) continue;
-            const remote = await api.getRecord(slot, signal);
-            entries.set(slot, { ...remote, value: null });
-        }
+        if (!signal.aborted && status.phase === "syncing") publish("syncing", undefined, "applying-records");
         const transferred = new Set<string>();
         let sharedListDirty = false;
+        let remoteEntriesLoaded = false;
         try {
             for (const collection of allowedCollections) {
+                const key = lanSingletonKeys[collection];
+                if (key) {
+                    const slot = await api.recordSlot(collection, key);
+                    if (indexed.has(slot) && !entries.has(slot)) entries.set(slot, { collection, key, value: null });
+                } else if (!remoteEntriesLoaded) {
+                    // 先按确定的槽位同步配置和素材库，再逐条读取其他远端记录的分类。
+                    for (const slot of indexed.keys()) {
+                        if (entries.has(slot)) continue;
+                        const remote = await api.getRecord(slot, signal);
+                        entries.set(slot, { ...remote, value: null });
+                    }
+                    remoteEntriesLoaded = true;
+                }
                 for (const [slot, entry] of entries) {
                     if (entry.collection !== collection) continue;
                     signal.throwIfAborted();
                     const baseline = baselines.get(slot);
                     const revision = indexed.get(slot);
                     if (revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) continue;
+                    if (status.phase === "syncing" && status.cloudSyncStage !== collection) publish("syncing", undefined, collection);
                     const remote = revision ? revision === baseline?.revision ? baseline : await api.getRecord(slot, signal) : undefined;
                     const merged = mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
                     let received = remote;
@@ -1240,7 +1274,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                         for (const target of lanMediaReferences(collection, value)) {
                             const key = JSON.stringify([direction, target.collection, target.key]);
                             if (transferred.has(key)) continue;
-                            await api.asset(base[target.collection], target, direction, signal);
+                            await api.asset(base[target.collection], target, direction, collection, signal);
                             transferred.add(key);
                         }
                     }

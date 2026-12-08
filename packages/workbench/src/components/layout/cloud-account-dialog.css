@@ -1,0 +1,10 @@
+.cloud-account-sync-flow {
+    left: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cloud-account-sync-flow {
+        left: 33.333%;
+        animation: none;
+    }
+}

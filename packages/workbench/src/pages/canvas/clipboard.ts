@@ -4,7 +4,6 @@ import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { executeCommand } from "@workbench/lib/plugins/commands";
-import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
 
 export async function pasteSystemClipboard(session: CanvasSession, scope: ScopeBinding, position: Position): Promise<"image" | "text" | null> {
     const signal = AbortSignal.any([session.signal, scope.signal]);
@@ -21,12 +20,9 @@ export async function pasteSystemClipboard(session: CanvasSession, scope: ScopeB
         const blob = await imageItem.getType(type);
         signal.throwIfAborted();
         const file = new File([blob], "clipboard-image.png", { type });
-        const before = session.getSnapshot().nodes;
-        const snapshot = await executeCommand(canvasImportMedia, { files: [file], position: targetPosition }, options);
+        await executeCommand(canvasImportMedia, { files: [file], position: targetPosition }, options);
         signal.throwIfAborted();
         await session.flush();
-        signal.throwIfAborted();
-        registerChangedCanvasAssets(before, snapshot.nodes);
         signal.throwIfAborted();
         return "image";
     }

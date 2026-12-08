@@ -8,11 +8,10 @@ import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
 import { registerVideoFrameCommand, requireVideoFrameSource } from "@workbench/lib/canvas/video-frame-command";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
-import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
 
 type ReadPlayhead = (nodeId: string, resource: { storageKey?: string; url?: string; contributionId: string }) => number;
 
-export function registerVideoFrameCapture(session: CanvasSession, getCurrentTime: ReadPlayhead, reportSuccess: () => void, registerAssets = false) {
+export function registerVideoFrameCapture(session: CanvasSession, getCurrentTime: ReadPlayhead, reportSuccess: () => void) {
     const disposeCommand = registerVideoFrameCommand(session);
     const disposeMenu = builtinPlugin.extensions.contribute(menus, {
         id: "builtin:video-capture",
@@ -37,10 +36,8 @@ export function registerVideoFrameCapture(session: CanvasSession, getCurrentTime
                             const input = position === "current"
                                 ? { nodeId: target.nodeId, position, currentTime: getCurrentTime(target.nodeId, video) }
                                 : { nodeId: target.nodeId, position };
-                            const before = registerAssets ? canvas.getNodes() : undefined;
-                            const snapshot = await hostActions.nodeCaptureVideoFrame(input, resource.signal);
+                            await hostActions.nodeCaptureVideoFrame(input, resource.signal);
                             requireVideoFrameSource(resource);
-                            if (before) registerChangedCanvasAssets(before, snapshot.nodes);
                             reportSuccess();
                         },
                     })),

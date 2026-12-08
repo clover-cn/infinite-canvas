@@ -50,7 +50,7 @@ function MarketPluginIcon({ url }: { url?: string }) {
     }} />;
 }
 
-/** 当前下载源发布的插件列表；更换下载源后由调用方换 key 重新加载。 */
+/** 当前下载源发布的插件列表。 */
 export function PluginMarket() {
     const installed = usePluginStore((state) => state.plugins);
     const [index, setIndex] = useState<PluginIndex>();
@@ -82,7 +82,7 @@ export function PluginMarket() {
                         </span>
                         <span className="flex min-w-0 flex-1 flex-col">
                             <span className="truncate font-medium">{entry.title}</span>
-                            <span className="truncate text-xs opacity-50">{[latest, entry.author].filter(Boolean).join(" · ")}</span>
+                            {latest ? <span className="truncate text-xs opacity-50">{latest}</span> : null}
                         </span>
                     </div>
                     <p className="m-0 line-clamp-2 min-h-10 text-sm leading-5 opacity-60">{entry.description}</p>
