@@ -4,6 +4,7 @@ import { canvasBinding } from "@workbench/lib/plugins/runtime";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
+import { generatedExportMessage } from "@workbench/services/save-download";
 import { toast } from "sonner";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { FileText, GripHorizontal, Plus, Puzzle, Video } from "lucide-react";
@@ -211,7 +212,7 @@ export const CanvasNode = React.memo(function CanvasNode({
         try {
             keepRatio = Boolean(definition?.keepAspectRatio?.(data));
         } catch (error) {
-            toast.error(getPluginErrorMessage(error));
+            toast.error(generatedExportMessage(error, getPluginErrorMessage(error)));
             return;
         }
         onResizeStart(data.id);
@@ -338,7 +339,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                         try { if (definition.onDoubleClick(pluginContext)) event.stopPropagation(); }
                         catch (error) {
                             event.stopPropagation();
-                            toast.error(getPluginErrorMessage(error));
+                            toast.error(generatedExportMessage(error, getPluginErrorMessage(error)));
                         }
                         return;
                     }

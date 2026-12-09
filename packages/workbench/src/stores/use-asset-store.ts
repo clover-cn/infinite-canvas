@@ -1,3 +1,4 @@
+import { aiMediaMetadata, assetAiContentId } from "@workbench/services/ai-media-provenance";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -57,7 +58,11 @@ export async function saveGeneratedAsset(asset: GeneratedAsset): Promise<boolean
     const existing = asset.data.storageKey
         ? useAssetStore.getState().assets.find((item) => item.kind !== "text" && item.data.storageKey === asset.data.storageKey)
         : undefined;
-    if (existing) return existing.kind === asset.kind;
+    if (existing) {
+        if (existing.kind !== asset.kind) return false;
+        await retainMediaProof(existing, asset);
+        return true;
+    }
     const id = useAssetStore.getState().addAsset(asset);
     await flushAssetWrites();
     const stored = useAssetStore.getState().assets.find((item) => item.id === id);
@@ -85,12 +90,22 @@ function sameMediaAsset(asset: Asset, input: MediaAssetInput) {
     return asset.kind === "image" ? asset.data.dataUrl === input.url : asset.data.url === input.url;
 }
 
+/** 同一原件先以普通媒体登记时，只补来源，不覆盖用户的标题、目录和备注。 */
+async function retainMediaProof(existing: Asset, input: Parameters<typeof assetAiContentId>[0]) {
+    if (existing.kind === "text" || assetAiContentId(existing)) return;
+    const resource = { kind: existing.kind, storageKey: existing.data.storageKey, url: existing.kind === "image" ? existing.data.dataUrl : existing.data.url };
+    const id = assetAiContentId(input, resource);
+    if (!id) return;
+    useAssetStore.getState().updateAsset(existing.id, { metadata: { ...existing.metadata, ...aiMediaMetadata(resource, id) } });
+    await flushAssetWrites();
+}
+
 /** 登记媒体到资产库，同一原件只登记一次。 */
 export function registerMediaAsset(input: MediaAssetInput): Promise<string | null> {
     if (!input.storageKey && !input.url) return Promise.resolve(null);
     const key = `${input.kind}:${input.storageKey ?? input.url}`;
     const pending = registeringMedia.get(key);
-    if (pending) return pending;
+    if (pending) return input.metadata?.aiGenerated ? pending.then(() => registerMediaAssetOnce(input)) : pending;
     const task = registerMediaAssetOnce(input).finally(() => { if (registeringMedia.get(key) === task) registeringMedia.delete(key); });
     registeringMedia.set(key, task);
     return task;
@@ -110,7 +125,10 @@ async function registerMediaAssetOnce(input: MediaAssetInput): Promise<string | 
     }
     if (!useAssetStore.getState().hydrated) return null;
     const existing = useAssetStore.getState().assets.find((asset) => sameMediaAsset(asset, input));
-    if (existing) return existing.id;
+    if (existing) {
+        await retainMediaProof(existing, { kind: input.kind, data: { storageKey: input.storageKey, dataUrl: input.url, url: input.url }, metadata: input.metadata });
+        return existing.id;
+    }
     const common = {
         title: input.title?.trim() || (input.kind === "image" ? "画布图片" : input.kind === "video" ? "画布视频" : "画布音频"),
         coverUrl: "", source: input.source ?? "上传",

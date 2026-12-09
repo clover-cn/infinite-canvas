@@ -5,6 +5,8 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { useHarmonyAiMedia } from "@workbench/hooks/use-harmony-ai-media";
+import { canvasAiContentId } from "@workbench/services/ai-media-provenance";
 import { MediaPlayer } from "@workbench/components/media-player";
 import { readNodeResource, useNodeRegistryVersion } from "@workbench/lib/canvas/node-registry";
 import { getGroupResourceNodes } from "@workbench/lib/canvas/canvas-resource-references";
@@ -71,14 +73,15 @@ function ReferencePreview({ node, resource, scope, signal }: { node: ReadonlyCan
     const resourceSignal = resource?.signal;
     const playbackSignal = useMemo(() => resourceSignal ? AbortSignal.any([resourceSignal, scope.signal, signal]) : signal, [resourceSignal, scope.signal, signal]);
     const preview = resource?.kind === "image" ? previewUrlFor(resource.storageKey) : undefined;
+    const marked = useHarmonyAiMedia(resource ?? undefined, resource ? canvasAiContentId(node, resource) : undefined);
     if (resource?.kind === "image") return <div className="w-72 space-y-2">
         {preview && preview !== failed ? <img src={preview} alt={node.title} onError={() => setFailed(preview)} className="max-h-52 w-full rounded-lg object-contain" /> : <div className="grid h-32 place-items-center"><ImageIcon className="size-6 opacity-50" /></div>}
         <button type="button" className="rounded-md px-2 py-1 text-xs hover:bg-black/5 dark:hover:bg-white/10" onClick={() => {
             void executeCommand(nodePreviewImage, { nodeId: node.id }, { scope, signal: resource.signal }).catch((error) => {
                 if (!scope.signal.aborted && !resource.signal.aborted && !(error instanceof PluginError && ["PLUGIN_INACTIVE", "PLUGIN_SCOPE_CLOSED", "PLUGIN_PROJECT_CHANGED"].includes(error.code))) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
             });
-        }}>查看原图</button>
+        }}>查看原图</button>{marked && <span className="text-xs">AI生成</span>}
     </div>;
-    if ((resource?.kind === "video" || resource?.kind === "audio") && (resource.storageKey || resource.url)) return <MediaPlayer source={{ kind: resource.kind, storageKey: resource.storageKey, url: resource.url, signal: playbackSignal }} className={resource.kind === "video" ? "max-h-52 w-72 rounded-lg" : "w-72"} />;
+    if ((resource?.kind === "video" || resource?.kind === "audio") && (resource.storageKey || resource.url)) return <><MediaPlayer source={{ aiGenerated: marked, kind: resource.kind, storageKey: resource.storageKey, url: resource.url, signal: playbackSignal }} className={resource.kind === "video" ? "max-h-52 w-72 rounded-lg" : "w-72"} />{marked && <span className="block text-xs">AI生成</span>}</>;
     return <div className="max-h-52 w-72 overflow-auto whitespace-pre-wrap text-sm">{resource?.text || node.title || "暂无内容"}</div>;
 }

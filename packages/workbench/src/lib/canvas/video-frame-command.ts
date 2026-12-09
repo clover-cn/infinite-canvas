@@ -1,3 +1,4 @@
+import { canvasAiContentId } from "@workbench/services/ai-media-provenance";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { nanoid } from "nanoid";
 import type { CommandContext } from "@infinite-canvas/plugin-sdk";
@@ -64,7 +65,7 @@ export function registerVideoFrameCommand(session: CanvasSession) {
                     title: `${node.title || "视频"} ${{ first: "首帧", last: "尾帧", current: "当前帧" }[input.position]}`,
                     position: { x, y },
                     ...size,
-                    metadata: imageMetadata(image),
+                    metadata: imageMetadata(image, canvasAiContentId(node, resource) ? id : undefined),
                 };
                 commitHostTransaction(canvas, [
                     { type: "add_node", node: child },

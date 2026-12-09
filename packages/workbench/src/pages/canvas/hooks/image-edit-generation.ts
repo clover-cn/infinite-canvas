@@ -128,7 +128,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                     checkNodes();
                     signal.throwIfAborted();
                     const imageSize = fitNodeSize(uploaded.width, uploaded.height, size.width, size.height);
-                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata } } : item);
+                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: { ...item.metadata, ...imageMetadata(uploaded, options.taskId ?? childId), prompt, ...generationMetadata } } : item);
                 }, () => { resultAccepted = true; });
                 if (!applied) throw new PluginError("PLUGIN_NOT_FOUND");
                 signal.throwIfAborted();

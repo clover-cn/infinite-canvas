@@ -1,3 +1,4 @@
+import { requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { Check } from "lucide-react";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -46,6 +47,10 @@ export function ConfigPreferences() {
         } else updateOptions(category, [...current, { value: text, label: label.trim() || (category === "imageCount" ? `${text} 张` : text), enabled: true }]);
     };
     return <>
+        {requiresGeneratedExport() && <section className="mb-4">
+            <h3 className="mb-1 text-sm font-semibold">生成内容保存</h3>
+            <p className="text-sm text-muted-foreground">仅保存带「AI生成」标识的副本，预览和原件保持不变。不支持的格式不会导出。</p>
+        </section>}
         <section aria-labelledby={sectionId} className="mb-4">
             <h3 id={sectionId} className="mb-2 text-sm font-semibold">默认模型</h3>
             <div className="grid gap-4 md:grid-cols-2">

@@ -1,6 +1,7 @@
 import { History, Plus } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { saveMediaDownload } from "@workbench/services/save-download";
+import { aiMediaMetadata } from "@workbench/services/ai-media-provenance";
+import { saveMediaDownload, generatedExportMessage } from "@workbench/services/save-download";
 import mime from "mime";
 import { toast } from "sonner";
 import { useSearchParams } from "react-router-dom";
@@ -349,7 +350,7 @@ export default function CreatePage() {
             const saved = await saveGeneratedAsset({
                 kind: "image", title: log.title || "生成结果", coverUrl: "", source: "创作",
                 data: { dataUrl: image.dataUrl, storageKey: image.storageKey, width: image.width, height: image.height, bytes: image.bytes, mimeType: image.mimeType },
-                metadata: { source: "create-page", prompt: log.prompt },
+                metadata: { source: "create-page", prompt: log.prompt, ...aiMediaMetadata({ kind: "image", storageKey: image.storageKey, url: image.dataUrl }, image.id) },
             });
             if (saved) toast.success("已加入我的资产", workbenchMessageOptions.success);
             else toast.error("资产已发生变化，请重新确认。", workbenchMessageOptions.error);
@@ -363,7 +364,7 @@ export default function CreatePage() {
             const saved = await saveGeneratedAsset({
                 kind: "video", title: log.title || "生成视频", coverUrl: "", source: "创作",
                 data: { url: video.url, storageKey: video.storageKey, width: video.width, height: video.height, bytes: video.bytes, mimeType: video.mimeType },
-                metadata: { source: "create-page", prompt: log.prompt },
+                metadata: { source: "create-page", prompt: log.prompt, ...aiMediaMetadata({ kind: "video", storageKey: video.storageKey, url: video.url }, video.id) },
             });
             if (saved) toast.success("已加入我的资产", workbenchMessageOptions.success);
             else toast.error("资产已发生变化，请重新确认。", workbenchMessageOptions.error);
@@ -377,9 +378,9 @@ export default function CreatePage() {
         try {
             const extension = mime.getExtension(image.mimeType) || "png";
             await saveMediaDownload("images", image.storageKey, () => readImageBlob(image.storageKey, image.dataUrl, { signal }),
-                `image-${image.id.slice(0, 8)}.${extension}`, signal);
-        } catch {
-            if (!signal.aborted) toast.error("图片暂时无法下载，请重试。", workbenchMessageOptions.error);
+                `image-${image.id.slice(0, 8)}.${extension}`, signal, { kind: "image", contentId: image.id });
+        } catch (error) {
+            if (!signal.aborted) toast.error(generatedExportMessage(error, "图片暂时无法下载，请重试。"), workbenchMessageOptions.error);
         }
     };
 
@@ -399,9 +400,9 @@ export default function CreatePage() {
         try {
             const extension = mime.getExtension(video.mimeType) || "mp4";
             await saveMediaDownload("media", video.storageKey, () => readMediaBlob(video.storageKey, video.url, { signal }),
-                `video-${video.id.slice(0, 8)}.${extension}`, signal);
-        } catch {
-            if (!signal.aborted) toast.error("视频暂时无法下载，请重试。", workbenchMessageOptions.error);
+                `video-${video.id.slice(0, 8)}.${extension}`, signal, { kind: "video", contentId: video.id });
+        } catch (error) {
+            if (!signal.aborted) toast.error(generatedExportMessage(error, "视频暂时无法下载，请重试。"), workbenchMessageOptions.error);
         }
     };
 
@@ -474,7 +475,7 @@ export default function CreatePage() {
             const sessionImages = sessionLogs(logs, activeSessionId).flatMap((log) => log.kind === "image" ? log.images : []);
             const list = sessionImages.length ? sessionImages : images.length ? images : [image];
             const index = Math.max(0, list.findIndex((item) => item.id === image.id));
-            void openPreview(list.map((item, order) => ({ id: `result:${item.id}`, alt: `生成结果 ${order + 1}`, storageKey: item.storageKey, url: item.dataUrl, signal: pageAbort() })), index);
+            void openPreview(list.map((item, order) => ({ id: `result:${item.id}`, aiContentId: item.id, alt: `生成结果 ${order + 1}`, storageKey: item.storageKey, url: item.dataUrl, signal: pageAbort() })), index);
         },
         onPreviewReference: (reference, references = [reference]) => {
             const list = references.length ? references : [reference];

@@ -38,6 +38,9 @@ import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin, pluginRegistry, workspaceBinding } from "@workbench/lib/plugins/registry";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
+import { canvasAiContentId, resolveStoredAiContentId } from "@workbench/services/ai-media-provenance";
+import { requiresGeneratedExport } from "@workbench/services/workbench-device";
+import { GeneratedExportError } from "@workbench/services/harmony-generated-download";
 import { saveMediaDownload } from "@workbench/services/save-download";
 import { nativeMediaInfo } from "@workbench/services/storage/mobile-media";
 import { readVideoPlayhead } from "@workbench/components/media-player";
@@ -98,7 +101,7 @@ type ConnectionGesture = {
     dragging: boolean;
 };
 
-type ImagePreviewRecord = { nodeId: string; title: string; url?: string; close: () => void };
+type ImagePreviewRecord = { aiGenerated: boolean; nodeId: string; title: string; url?: string; close: () => void };
 
 const CONNECTION_HANDLE_HIT_RADIUS = 40;
 const CONNECTION_NODE_HIT_PADDING = 32;
@@ -302,7 +305,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 const access = capture(input, context);
                 if (access.media.kind !== "image") { access.close(); throw new PluginError("PLUGIN_NOT_FOUND"); }
                 let closed = false;
-                const record: ImagePreviewRecord = { nodeId: input.nodeId, title: access.node.title || "图片", close: () => {
+                const record: ImagePreviewRecord = { aiGenerated: requiresGeneratedExport() && Boolean(canvasAiContentId(access.node, access.media, input.slotId)), nodeId: input.nodeId, title: access.node.title || "图片", close: () => {
                     if (closed) return;
                     closed = true;
                     access.signal.removeEventListener("abort", record.close);
@@ -316,6 +319,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 access.signal.addEventListener("abort", record.close, { once: true });
                 setImagePreview(record);
                 try {
+                    if (requiresGeneratedExport() && !record.aiGenerated) record.aiGenerated = Boolean(await resolveStoredAiContentId(access.media, access.signal));
                     const blob = await readImageBlob(access.media.storageKey, access.media.url, { signal: access.signal });
                     access.signal.throwIfAborted();
                     record.url = URL.createObjectURL(blob);
@@ -335,7 +339,12 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 const mimeType = native?.mimeType || blob?.type || node.metadata?.mimeType;
                 const extension = mime.getExtension(mimeType || "") || (media.kind === "video" ? "mp4" : media.kind === "audio" ? audioExtension(mimeType) : imageExtension(mimeType || ""));
                 const name = `canvas-${media.kind}-${node.id}${input.slotId !== undefined ? `-${input.slotId}` : ""}.${extension}`;
-                if (await saveMediaDownload(collection, media.storageKey, () => blob ? Promise.resolve(blob) : read(), name, signal)) toast.success("文件已保存到「下载／万象工坊」。", workbenchMessageOptions.success);
+                const contentId = canvasAiContentId(node, media, input.slotId);
+                if (await saveMediaDownload(collection, media.storageKey, () => blob ? Promise.resolve(blob) : read(), name, signal, (media.kind === "image" || media.kind === "video") ? { kind: media.kind, contentId } : undefined)) toast.success("文件已保存到「下载／万象工坊」。", workbenchMessageOptions.success);
+            } catch (error) {
+                access.signal.throwIfAborted();
+                if (!requiresGeneratedExport() || error instanceof GeneratedExportError || error instanceof PluginError) throw error;
+                throw new GeneratedExportError("未能保存文件，请确认原件仍可打开、设备空间充足后重试。", { cause: error });
             } finally { access.close(); }
         } })];
         const release = () => { for (const dispose of disposers) dispose(); for (const close of [...reads]) close(); imagePreviewRef.current?.close(); };
@@ -1372,9 +1381,9 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
                 {imageEditors}
 
-                <CanvasDialog title="图片详情" open={Boolean(imagePreview)} onClose={() => imagePreview?.close()}>
+                <CanvasDialog title={imagePreview?.aiGenerated ? "图片详情 · AI生成" : "图片详情"} open={Boolean(imagePreview)} onClose={() => imagePreview?.close()}>
                     <div className="flex max-h-[80vh] items-center justify-center">
-                        {imagePreview?.url ? <img src={imagePreview.url} alt={imagePreview.title} className="max-h-[80vh] max-w-full object-contain" /> : imagePreview && <span className="p-6">正在读取图片…</span>}
+                        {imagePreview?.url ? <img src={imagePreview.url} onContextMenu={imagePreview.aiGenerated ? (event) => event.preventDefault() : undefined} alt={imagePreview.title} className="max-h-[80vh] max-w-full object-contain" /> : imagePreview && <span className="p-6">正在读取图片…</span>}
                     </div>
                 </CanvasDialog>
 

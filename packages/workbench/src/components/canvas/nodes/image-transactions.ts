@@ -10,6 +10,7 @@ function primaryImageMetadata(image?: ImageSlot) {
     return {
         content: image?.content,
         storageKey: image?.storageKey,
+        aiGenerated: image?.aiGenerated,
         naturalWidth: image?.naturalWidth,
         naturalHeight: image?.naturalHeight,
         bytes: image?.bytes,
@@ -58,6 +59,7 @@ export function buildImageSlotCopy(node: ReadonlyCanvasNode, slotId: string, id:
         metadata: {
             content: image.content,
             storageKey: image.storageKey,
+            aiGenerated: image.aiGenerated,
             naturalWidth: image.naturalWidth,
             naturalHeight: image.naturalHeight,
             bytes: image.bytes,

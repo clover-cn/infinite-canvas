@@ -12,7 +12,9 @@ export type CanvasNodeStatus = z.infer<typeof nodeStatusSchema>;
 export const generationModeSchema = z.enum(["text", "image", "video", "audio"]);
 export type CanvasGenerationMode = z.infer<typeof generationModeSchema>;
 export type CanvasImageGenerationType = "generation" | "edit";
+const aiMediaProofSchema = z.object({ id: z.string(), resource: z.string() });
 export const nodeImageSchema = z.object({
+    aiGenerated: aiMediaProofSchema.optional(),
     id: z.string(), status: nodeStatusSchema, errorDetails: z.string().optional(), content: z.string(),
     storageKey: z.string().optional(), naturalWidth: z.number(), naturalHeight: z.number(), bytes: z.number(), mimeType: z.string(),
 });
@@ -42,6 +44,7 @@ export function isWebVideoTaskOwner(projectId: string, node: { readonly id: stri
     return node.type === CanvasNodeType.Video && binding.nodeId === node.id && binding.projectId === projectId;
 }
 export const nodeMetadataSchema = z.object({
+    aiGenerated: aiMediaProofSchema.optional(),
     content: z.string().optional(),
     composerContent: z.string().optional(),
     prompt: z.string().optional(),

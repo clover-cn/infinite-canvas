@@ -1,3 +1,4 @@
+import { canvasAiContentId } from "@workbench/services/ai-media-provenance";
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
@@ -23,6 +24,7 @@ export type CanvasResourceReference = {
     kind: CanvasResourceKind;
     label: string;
     title: string;
+    aiContentId?: string;
     previewUrl?: string;
     sourceUrl?: string;
     storageKey?: string;
@@ -81,6 +83,7 @@ function labelResourceNodes(nodes: readonly ReadonlyCanvasNode[], active: boolea
                 kind,
                 label,
                 title: node.title || label,
+                aiContentId: canvasAiContentId(node, resource),
                 previewUrl: kind === "image" ? previewUrlFor(resource.storageKey) : undefined,
                 sourceUrl: resource.url,
                 storageKey: resource.storageKey,

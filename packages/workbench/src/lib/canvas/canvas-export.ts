@@ -1,4 +1,5 @@
-import { saveDownload } from "@workbench/services/save-download";
+import { canvasAiContentId, resolveStoredAiContentId } from "@workbench/services/ai-media-provenance";
+import { saveDownload, checkGeneratedBatch } from "@workbench/services/save-download";
 import { serializeStorageData } from "@infinite-canvas/shared/storage-data";
 import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { ReadonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
@@ -19,6 +20,12 @@ export async function exportCanvasProjects(projects: readonly ReadonlySnapshot<C
 
 export async function exportCanvasNodes(targets: readonly { node: ReadonlyCanvasNode; resource: ReturnType<typeof readNodeResource> }[], signal: AbortSignal) {
     signal.throwIfAborted();
+    await checkGeneratedBatch(async () => {
+        for (const { node, resource } of targets) {
+            if (resource && (canvasAiContentId(node, resource) || await resolveStoredAiContentId(resource, signal))) return true;
+        }
+        return false;
+    });
     const used = new Set<string>();
     const uniqueName = (base: string, ext: string) => {
         const safe = safeFileName(base) || "元素";

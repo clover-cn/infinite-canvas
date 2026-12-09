@@ -47,7 +47,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
     useLayoutEffect(() => { currentReferences.current = references; }, [references]);
     const openReferenceImage = useCallback((reference: CanvasResourceReference) => {
         if (!currentReferences.current.some((item) => item.active && item.id === reference.id && item.storageKey === reference.storageKey && item.sourceUrl === reference.sourceUrl && item.signal === reference.signal)) return;
-        void openImage({ id: reference.id, storageKey: reference.storageKey, url: reference.sourceUrl, signal: reference.signal });
+        void openImage({ aiContentId: reference.aiContentId, id: reference.id, storageKey: reference.storageKey, url: reference.sourceUrl, signal: reference.signal });
     }, [openImage]);
     useEffect(() => { for (const reference of references) if (reference.kind === "image") void loadImagePreview(reference.storageKey); }, [references]);
     useLayoutEffect(() => {
@@ -205,7 +205,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
             {mention && candidates.length ? (
                 <MentionMenu container={editorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? document.body} rect={mention.rect} references={candidates} activeIndex={Math.min(activeIndex, candidates.length - 1)} theme={theme} onSelect={insertReference} />
             ) : null}
-            {imagePreview?.url ? <ImagePreview key={imagePreview.url} src={imagePreview.url} alt="引用图片预览" container={editorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? undefined} onClose={imagePreview.close} /> : null}
+            {imagePreview?.url ? <ImagePreview key={imagePreview.url} storageKey={imagePreview.source.storageKey} aiContentId={imagePreview.source.aiContentId} src={imagePreview.url} alt="引用图片预览" container={editorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? undefined} onClose={imagePreview.close} /> : null}
         </div>
     );
 }

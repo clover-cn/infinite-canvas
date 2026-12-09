@@ -1,3 +1,4 @@
+import { assetAiContentId } from "@workbench/services/ai-media-provenance";
 import { fetchPrompts } from "@workbench/services/api/prompts";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
 import { nanoid } from "nanoid";
@@ -106,8 +107,8 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
 function assetNode(asset: Asset) {
     const item = toCanvasAssetInput(asset);
     if (item.kind === "text") return { nodeType: "text" as const, title: item.title, metadata: { content: item.content, status: "success" } };
-    if (item.kind === "image") return { nodeType: "image" as const, title: item.title, ...fitNodeSize(item.width, item.height), metadata: imageMetadata(item) };
-    if (item.kind === "video") return { nodeType: "video" as const, title: item.title, ...fitNodeSize(item.width || 640, item.height || 360, 420, 420), metadata: videoMetadata(item) };
+    if (item.kind === "image") return { nodeType: "image" as const, title: item.title, ...fitNodeSize(item.width, item.height), metadata: imageMetadata(item, assetAiContentId(asset, item)) };
+    if (item.kind === "video") return { nodeType: "video" as const, title: item.title, ...fitNodeSize(item.width || 640, item.height || 360, 420, 420), metadata: videoMetadata(item, assetAiContentId(asset, item)) };
     return { nodeType: "audio" as const, title: item.title, metadata: audioMetadata(item) };
 }
 

@@ -10,6 +10,7 @@ import { MenuItemContentView } from "@workbench/components/plugins/menu-content-
 import { resolvePluginMenu } from "@workbench/lib/plugins/menus";
 import { pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { generatedExportMessage } from "@workbench/services/harmony-generated-download";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 
@@ -28,8 +29,9 @@ export function usePluginMenu(target: PluginMenuTarget, defaults: PluginMenuItem
     }, [interaction]);
     const reportFailure = (error: unknown, id: string) => {
         if (binding !== pluginProjectBinding || binding?.signal.aborted || error instanceof PluginError && ["PLUGIN_INACTIVE", "PLUGIN_SCOPE_CLOSED", "PLUGIN_PROJECT_CHANGED"].includes(error.code)) return;
-        console.error(`[plugins] menu action ${id} failed`, error);
-        toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+        const exportError = generatedExportMessage(error, "");
+        console.error(`[plugins] menu action ${id} failed`, exportError || error);
+        toast.error(exportError || getPluginErrorMessage(error), workbenchMessageOptions.error);
     };
     const execute = (item: PluginMenuItem) => {
         if (item.type !== "action" || item.hidden || item.disabled || !interaction.active || binding !== pluginProjectBinding) return;

@@ -1,3 +1,4 @@
+import { canvasAiContentId } from "@workbench/services/ai-media-provenance";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { useCallback, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
@@ -73,7 +74,7 @@ async function editImage(session: CanvasSession, nodeId: string, edit: ImageEdit
                     id: nanoid(), type: CanvasNodeType.Image,
                     title: edit.tool === "split" ? `${node.title || "图片"} ${piece.row + 1}-${piece.column + 1}` : edit.tool === "crop" ? "裁剪图片" : "放大图片",
                     position: { x: node.position.x + node.width + 96 + piece.column * (size.width + 16), y: node.position.y + piece.row * (size.height + 16) },
-                    ...size, metadata: { ...imageMetadata(image), prompt: node.metadata?.prompt },
+                    ...size, metadata: { ...imageMetadata(image, canvasAiContentId(node, resource) ? nanoid() : undefined), prompt: node.metadata?.prompt },
                 } satisfies CanvasNodeData;
             } catch (error) { controller.abort(error); throw error; }
         }));

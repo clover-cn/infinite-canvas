@@ -6,13 +6,14 @@ import { readImageBlob } from "@workbench/services/image-storage";
 export type GroupedPreviewSource = {
     id: string;
     alt?: string;
+    aiContentId?: string;
     storageKey?: string;
     url?: string;
     signal?: AbortSignal;
     read?: (signal: AbortSignal) => Promise<Blob>;
 };
 
-type GroupedPreviewItem = { id: string; alt: string; src?: string };
+type GroupedPreviewItem = { storageKey?: string; id: string; aiContentId?: string; alt: string; src?: string };
 
 type GroupedPreview = {
     id: string;
@@ -96,7 +97,7 @@ export function useGroupedImagePreview() {
 
         setPreview({
             id,
-            items: sources.map((source, order) => ({ id: source.id, alt: source.alt || `图片 ${order + 1}` })),
+            items: sources.map((source, order) => ({ id: source.id, aiContentId: source.aiContentId, storageKey: source.storageKey, alt: source.alt || `图片 ${order + 1}` })),
             index: startIndex,
             close,
             select,

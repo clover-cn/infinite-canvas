@@ -1,3 +1,5 @@
+import { aiMediaMetadata, assetAiContentId } from "@workbench/services/ai-media-provenance";
+import { useAssetStore } from "@workbench/stores/use-asset-store";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { nanoid } from "nanoid";
 import type { CanvasAssetInput, CanvasSnapshot, PluginCommand } from "@infinite-canvas/plugin-sdk";
@@ -27,6 +29,8 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                     title: asset.title || asset.content.slice(0, 32) || "Assistant Text",
                 };
             } else {
+                const known = useAssetStore.getState().assets.find((entry) => assetAiContentId(entry, asset));
+                const knownId = known && assetAiContentId(known, asset);
                 const size = asset.kind === "image" ? fitNodeSize(asset.width, asset.height)
                     : asset.kind === "audio" ? { width: NODE_DEFAULT_SIZE[CanvasNodeType.Audio].width, height: NODE_DEFAULT_SIZE[CanvasNodeType.Audio].height }
                         : fitNodeSize(asset.width || NODE_DEFAULT_SIZE[CanvasNodeType.Video].width, asset.height || NODE_DEFAULT_SIZE[CanvasNodeType.Video].height, 420, 420);
@@ -36,7 +40,7 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                     title: asset.kind === "image" ? asset.title.slice(0, 32) || "Generated Image" : asset.title,
                     position: { x: position.x - size.width / 2, y: position.y - size.height / 2 },
                     ...size,
-                    metadata: { content: asset.url, storageKey: asset.storageKey, status: "success", naturalWidth: asset.width, naturalHeight: asset.height, bytes: asset.bytes, mimeType: asset.mimeType, ...(asset.kind === "image" ? { prompt: asset.title } : {}) },
+                    metadata: { ...aiMediaMetadata(asset, knownId), content: asset.url, storageKey: asset.storageKey, status: "success", naturalWidth: asset.width, naturalHeight: asset.height, bytes: asset.bytes, mimeType: asset.mimeType, ...(asset.kind === "image" ? { prompt: asset.title } : {}) },
                 };
             }
             const commit = () => commitHostTransaction(canvas, [{ type: "add_node", node }], { selection: { nodeIds: [node.id], connectionId: null } });

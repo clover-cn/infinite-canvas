@@ -1,3 +1,4 @@
+import { aiMediaMetadata } from "@workbench/services/ai-media-provenance";
 import { ModelExecutionError, modelAssetUrl, type ModelAsset } from "@infinite-canvas/shared/model-http";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -231,7 +232,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 await registerMediaAsset({
                     kind: "video", storageKey: change.video.storageKey, url: change.video.url,
                     width: change.video.width, height: change.video.height, bytes: change.video.bytes, mimeType: change.video.mimeType,
-                    title: log.title || "生成视频", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
+                    title: log.title || "生成视频", source: "创作", metadata: { ...aiMediaMetadata({ kind: "video", ...change.video }, change.video.id), source: "create-page", prompt: log.prompt, recordId: log.id },
                 }).catch((error) => console.error("[assets] register generated video", error));
                 toast.success("视频已生成", workbenchMessageOptions.success);
             }

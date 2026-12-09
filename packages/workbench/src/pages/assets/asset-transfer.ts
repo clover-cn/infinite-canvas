@@ -1,4 +1,5 @@
-import { saveDownload } from "@workbench/services/save-download";
+import { aiMediaMetadata, assetAiContentId, resolveStoredAiContentId } from "@workbench/services/ai-media-provenance";
+import { saveDownload, checkGeneratedBatch } from "@workbench/services/save-download";
 import { strFromU8, unzipSync } from "fflate";
 import { nanoid } from "nanoid";
 import { z } from "zod";
@@ -34,6 +35,13 @@ function collectAssetResources(assets: Asset[]) {
 
 export async function exportAssets(assets: Asset[], filename: string, signal?: AbortSignal, folders: AssetFolder[] = []) {
     signal?.throwIfAborted();
+    await checkGeneratedBatch(async () => {
+        for (const asset of assets) {
+            if (asset.kind !== "image" && asset.kind !== "video") continue;
+            if (assetAiContentId(asset) || await resolveStoredAiContentId({ kind: asset.kind, storageKey: asset.data.storageKey }, signal)) return true;
+        }
+        return false;
+    });
     const snapshot = structuredClone(assets.map(serializeAsset));
     const reads = await Promise.allSettled(Array.from(collectAssetResources(snapshot).values(), async (ref, index) => {
         const blob = ref.collection === "images" ? await readImageBlob(ref.key, undefined, { signal }) : await readMediaBlob(ref.key, undefined, { signal });
@@ -100,6 +108,10 @@ export async function importAssetPackage(file: File, signal?: AbortSignal): Prom
         const [ref] = assetResources(asset);
         const result = serializeAsset(asset);
         if (ref && result.kind !== "text") result.data = { ...result.data, storageKey: keys.get(archiveResourceId(ref))! };
+        if (ref && (result.kind === "image" || result.kind === "video")) {
+            const id = assetAiContentId(asset);
+            if (id) result.metadata = { ...result.metadata, ...aiMediaMetadata({ kind: result.kind, storageKey: result.data.storageKey }, id) };
+        }
         const folderId = asset.folderId === undefined ? undefined
             : asset.folderId === defaultAssetFolderId ? defaultAssetFolderId
                 : folderIds.get(asset.folderId) ?? defaultAssetFolderId;

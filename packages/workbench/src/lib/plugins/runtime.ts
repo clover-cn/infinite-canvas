@@ -1,3 +1,4 @@
+import { generatedExportMessage } from "@workbench/services/harmony-generated-download";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import React from "react";
 import * as reactDom from "react-dom";
@@ -96,7 +97,7 @@ export function runPluginCallback<T>(ctx: PluginContext, contributionId: string,
     if (!instance || context?.owner !== instance) throw new PluginError("PLUGIN_INACTIVE");
     context.scope.assertActive();
     const failed = (error: unknown): never => {
-        console.error(`[plugins] ${ctx.id} ${contributionId} ${callbackName}`, error);
+        console.error(`[plugins] ${ctx.id} ${contributionId} ${callbackName}`, ctx.id === "builtin" ? generatedExportMessage(error, "") || error : error);
         context.scope.assertActive();
         throw error instanceof PluginError ? error : new PluginError("PLUGIN_OPERATION_FAILED", { cause: error });
     };

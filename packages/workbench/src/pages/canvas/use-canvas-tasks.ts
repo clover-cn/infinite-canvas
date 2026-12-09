@@ -36,12 +36,12 @@ async function resultMetadata(session: CanvasSession, task: ModelTask, signal: A
         const asset = Array.isArray(task.result) && task.result[0];
         if (!asset || asset.collection !== "images" || !asset.key) throw new ModelExecutionError("MODEL_RESULT_MISSING");
         const image = await prepareImage(modelAssetUrl(asset), signal);
-        return { ...imageMetadata(image), content: "" };
+        return { ...imageMetadata(image, task.taskId), content: image.storageKey ? "" : image.url ?? "" };
     }
     const asset = task.result;
     if (!asset || typeof asset === "string" || Array.isArray(asset) || asset.collection !== "media" || !asset.key) throw new ModelExecutionError("MODEL_RESULT_MISSING");
     const media = await uploadMediaFile(modelAssetUrl(asset), task.action, signal);
-    return task.action === "video" ? videoMetadata(media) : audioMetadata(media);
+    return task.action === "video" ? videoMetadata(media, task.taskId) : audioMetadata(media);
 }
 
 function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNodeMetadata, keep: boolean) {
@@ -62,6 +62,7 @@ function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNo
         if (image) {
             metadata.primaryImageId = image.id;
             metadata.storageKey = image.storageKey;
+            metadata.aiGenerated = image.aiGenerated;
             metadata.naturalWidth = image.naturalWidth;
             metadata.naturalHeight = image.naturalHeight;
             metadata.bytes = image.bytes;

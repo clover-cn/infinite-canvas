@@ -6,10 +6,11 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
+import { requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { network } from "@workbench/services/network/runtime";
 import { nativeMediaInfo, nativeMediaUrl } from "@workbench/services/storage/mobile-media";
 
-type Source = { kind: "video" | "audio"; storageKey?: string; url?: string; signal?: AbortSignal };
+type Source = { aiGenerated?: boolean; kind: "video" | "audio"; storageKey?: string; url?: string; signal?: AbortSignal };
 type CanvasSource = { projectId: string; nodeId: string; contributionId: string };
 type VideoPlayback = CanvasSource & { storageKey?: string; url?: string; src: string; signal: AbortSignal };
 const videoPlaybacks = new WeakMap<HTMLVideoElement, VideoPlayback>();
@@ -25,6 +26,7 @@ export function readVideoPlayhead(element: HTMLVideoElement | null, projectId: s
 
 export function MediaPlayer({ source, read, canvas, className }: { source: Source; read?: (key: string | undefined, url: string | undefined, signal: AbortSignal) => Promise<Blob>; canvas?: CanvasSource; className?: string }) {
     const { kind, storageKey, url, signal: parentSignal } = source;
+    const marked = kind === "video" && source.aiGenerated && requiresGeneratedExport();
     const video = useRef<HTMLVideoElement>(null);
     const audio = useRef<HTMLAudioElement>(null);
     const current = useRef<((notify?: boolean) => void) | null>(null);
@@ -96,7 +98,7 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
     };
 
     return <>
-        {kind === "video" ? <video ref={video} controls playsInline preload="none" poster={poster} className={cn(className, phase !== "ready" && "hidden")} data-canvas-video={canvas?.nodeId} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom /> : <audio ref={audio} controls preload="none" className={cn(className, phase !== "ready" && "hidden")} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom />}
+        {kind === "video" ? <video ref={video} controls controlsList={marked ? "nodownload nofullscreen" : undefined} disablePictureInPicture={marked || undefined} onContextMenu={marked ? (event) => event.preventDefault() : undefined} playsInline preload="none" poster={poster} className={cn(className, phase !== "ready" && "hidden")} data-canvas-video={canvas?.nodeId} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom /> : <audio ref={audio} controls preload="none" className={cn(className, phase !== "ready" && "hidden")} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom />}
         {phase !== "ready" ? <button type="button" data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom className={cn(className, "relative flex min-h-9 items-center justify-center bg-transparent bg-contain bg-center bg-no-repeat text-sm hover:opacity-75")} style={poster ? { backgroundImage: `url("${poster}")` } : undefined} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => {
             event.stopPropagation();
             if (phase === "loading") current.current?.();

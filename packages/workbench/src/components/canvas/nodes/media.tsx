@@ -5,11 +5,15 @@ import type { CanvasNodeContentProps } from "@infinite-canvas/plugin-sdk";
 import { nodeRetry } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
+import { useHarmonyAiMedia } from "@workbench/hooks/use-harmony-ai-media";
+import { canvasAiContentId } from "@workbench/services/ai-media-provenance";
 import { MediaPlayer } from "@workbench/components/media-player";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 
 export function MediaContent({ ctx }: CanvasNodeContentProps) {
     const { node, theme } = ctx;
+    const resource = node.metadata?.status === "loading" || node.metadata?.status === "error" ? undefined : readNodeResource(node, "render", ctx.scope);
+    const marked = useHarmonyAiMedia(resource ?? undefined, resource ? canvasAiContentId(node, resource) : undefined);
     if (node.metadata?.status === "loading") return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
@@ -37,14 +41,13 @@ export function MediaContent({ ctx }: CanvasNodeContentProps) {
         </div>
     );
     const video = node.type === CanvasNodeType.Video;
-    const resource = readNodeResource(node, "render", ctx.scope);
     if (!resource || (resource.kind !== "video" && resource.kind !== "audio") || !(resource.storageKey || resource.url)) return (
         <div className={`flex h-full w-full flex-col items-center justify-center ${video ? "gap-3" : "gap-2"}`} style={{ color: theme.node.placeholder }}>
             {video ? <Video className="size-7 opacity-35" /> : <Music2 className="size-7 opacity-35" />}
             <span className="text-sm">{video ? "空视频节点" : "空音频节点"}</span>
         </div>
     );
-    const source = { kind: resource.kind, storageKey: resource.storageKey, url: resource.url, signal: resource.signal };
+    const source = { kind: resource.kind, aiGenerated: marked, storageKey: resource.storageKey, url: resource.url, signal: resource.signal };
     const canvas = { projectId: ctx.getSnapshot().projectId, nodeId: node.id, contributionId: resource.contributionId };
     if (resource.kind === "video") return <MediaPlayer source={source} read={ctx.media.read} canvas={canvas} className="h-full w-full rounded-[18px] bg-black object-contain" />;
     return (

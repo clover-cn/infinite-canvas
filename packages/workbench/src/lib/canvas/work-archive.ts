@@ -1,3 +1,5 @@
+import { aiMediaMetadata, canvasAiContentId, resolveStoredAiContentId } from "@workbench/services/ai-media-provenance";
+import { requiresGeneratedExport } from "@workbench/services/workbench-device";
 import type { PluginWorkInfo } from "@infinite-canvas/plugin-sdk";
 import type { ReadonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
 import { mapCanvasResources, mapWorkResources } from "@infinite-canvas/shared/canvas/ops/archive-resources";
@@ -90,6 +92,19 @@ async function prepare(archive: WorkArchive, operation: "import" | "copy", signa
             next = { kind: "work", work: { ...mapWorkResources(entry.work, remap), workId: id, title: title ?? entry.work.title } };
         } else {
             const document = mapCanvasResources(entry.document, remap);
+            // 新键仍指向复制的相同原件；绝不把旧节点残留的来源绑定到不同媒体。
+            for (const [i, node] of document.nodes.entries()) {
+                const original = entry.document.nodes[i];
+                const kind = original.metadata?.mediaKind ?? original.type;
+                const rebind = async (mediaKind: string, oldKey: string | undefined, target?: { storageKey?: string; aiGenerated?: { id: string; resource: string } }, slotId?: string) => {
+                    if (!oldKey || !target?.storageKey || (mediaKind !== "image" && mediaKind !== "video")) return;
+                    const source = { kind: mediaKind, storageKey: oldKey };
+                    const id = canvasAiContentId(original, source, slotId) ?? (operation === "copy" && requiresGeneratedExport() ? await resolveStoredAiContentId(source, signal) : undefined);
+                    if (id) Object.assign(target, aiMediaMetadata({ kind: mediaKind, storageKey: target.storageKey }, id));
+                };
+                await rebind(kind, original.metadata?.storageKey, node.metadata);
+                for (const [j, image] of (node.metadata?.images ?? []).entries()) await rebind("image", original.metadata?.images?.[j]?.storageKey, image, image.id);
+            }
             const now = new Date().toISOString();
             const threadIds = new Map(entry.threads.map((thread) => [thread.id, crypto.randomUUID()]));
             next = { kind: "canvas", document: { ...document, id, title: title ?? document.title, createdAt: now, updatedAt: now, nodes: document.nodes.map(cloneNodeForCopy) },

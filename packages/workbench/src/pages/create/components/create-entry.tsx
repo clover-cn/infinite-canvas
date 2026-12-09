@@ -4,6 +4,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { StoredOutputAudio, StoredOutputImage, StoredOutputVideo } from "@infinite-canvas/shared/sync-records";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
+import { requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { MediaPlayer } from "@workbench/components/media-player";
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { formatBytes, formatDuration } from "@workbench/lib/image-utils";
@@ -94,11 +95,11 @@ function ImageResult({ log, image, index, actions }: { log: ImageLog; image: Sto
     const [referencing, setReferencing] = useState(false);
     return (
         <div className="flex min-w-0 flex-col gap-1.5">
-            <button type="button" className="relative block aspect-square w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted" aria-label={`查看生成结果 ${index + 1}`} onClick={() => actions.onPreviewImage(image, log.images)}>
+            <button type="button" className="relative block aspect-square w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted" onContextMenu={requiresGeneratedExport() ? (event) => event.preventDefault() : undefined} aria-label={`查看生成结果 ${index + 1}`} onClick={() => actions.onPreviewImage(image, log.images)}>
                 {image.storageKey ? <ImageThumbnail storageKey={image.storageKey} alt={`生成结果 ${index + 1}`} className="size-full" /> : <img src={image.dataUrl} alt={`生成结果 ${index + 1}`} className="size-full object-cover" />}
             </button>
             <p className="truncate px-1 text-[11px] tabular-nums text-muted-foreground">
-                {image.width && image.height ? `${image.width} × ${image.height}` : "— × —"} · {formatBytes(image.bytes)} · {formatDuration(image.durationMs)}
+                {requiresGeneratedExport() ? "AI生成 · " : ""}{image.width && image.height ? `${image.width} × ${image.height}` : "— × —"} · {formatBytes(image.bytes)} · {formatDuration(image.durationMs)}
             </p>
             <div className="flex gap-1">
                 <ResultButton label="加入资产" busy={saving} icon={<FolderPlus className="size-3.5" />} onClick={async () => {
@@ -134,9 +135,9 @@ function VideoResult({ log, video, actions }: { log: VideoLog; video: StoredOutp
     const [saving, setSaving] = useState(false);
     return (
         <div className="max-w-[480px] overflow-hidden rounded-xl border bg-background">
-            <MediaPlayer source={{ kind: "video", storageKey: video.storageKey, url: video.url, signal: actions.signal }} className="aspect-video w-full bg-black object-contain" />
+            <MediaPlayer source={{ kind: "video", aiGenerated: true, storageKey: video.storageKey, url: video.url, signal: actions.signal }} className="aspect-video w-full bg-black object-contain" />
             <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5">
-                <p className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">{`${video.width} × ${video.height} · ${formatBytes(video.bytes)} · ${formatDuration(video.durationMs)}`}</p>
+                <p className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">{requiresGeneratedExport() ? "AI生成 · " : ""}{`${video.width} × ${video.height} · ${formatBytes(video.bytes)} · ${formatDuration(video.durationMs)}`}</p>
                 <div className="flex shrink-0 gap-1">
                     <ResultButton label="加入资产" busy={saving} icon={<FolderPlus className="size-3.5" />} onClick={async () => {
                         setSaving(true);

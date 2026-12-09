@@ -6,6 +6,13 @@ export function isNativeWorkbench() {
     return import.meta.env?.MODE === "mobile-preview" && location.origin === nativeOrigin;
 }
 
+/** 旧移动壳没有版本资料。只把已识别的 Android 交回普通下载，未知壳不冒险导出生成原件。 */
+export function requiresGeneratedExport(): boolean {
+    if (!isNativeWorkbench()) return false;
+    if (nativeAppVersion) return nativeAppVersion.platform === "harmony";
+    return "CanvasNativeFileExport" in window || !("CanvasNativeDownload" in window);
+}
+
 /** 将工作台的亮暗模式和背景色同步给原生系统栏。 */
 export function syncNativeSystemBars(theme: "light" | "dark", background?: string) {
     if (!isNativeWorkbench()) return;

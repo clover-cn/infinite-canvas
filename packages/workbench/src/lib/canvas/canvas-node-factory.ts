@@ -1,3 +1,4 @@
+import { aiMediaMetadata } from "@workbench/services/ai-media-provenance";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { getNodeSpec } from "@workbench/constant/canvas";
 import { nodeSizeFromRatio } from "@workbench/lib/canvas/canvas-node-size";
@@ -25,12 +26,12 @@ export function createCanvasNode(type: CanvasNodeTypeId, position: Position, met
     };
 }
 
-export function imageMetadata(image: Omit<UploadedImage, "url"> & { url?: string }): CanvasNodeMetadata {
-    return { content: image.url, storageKey: image.storageKey, status: "success", naturalWidth: image.width, naturalHeight: image.height, bytes: image.bytes, mimeType: image.mimeType };
+export function imageMetadata(image: Omit<UploadedImage, "url"> & { url?: string }, aiContentId?: string): CanvasNodeMetadata {
+    return { ...aiMediaMetadata({ kind: "image", ...image }, aiContentId), content: image.url, storageKey: image.storageKey, status: "success", naturalWidth: image.width, naturalHeight: image.height, bytes: image.bytes, mimeType: image.mimeType };
 }
 
-export function videoMetadata(video: UploadedFile): CanvasNodeMetadata {
-    return { content: video.url, storageKey: video.storageKey, status: "success", naturalWidth: video.width, naturalHeight: video.height, bytes: video.bytes, mimeType: video.mimeType || "video/mp4", durationMs: video.durationMs };
+export function videoMetadata(video: UploadedFile, aiContentId?: string): CanvasNodeMetadata {
+    return { ...aiMediaMetadata({ kind: "video", ...video }, aiContentId), content: video.url, storageKey: video.storageKey, status: "success", naturalWidth: video.width, naturalHeight: video.height, bytes: video.bytes, mimeType: video.mimeType || "video/mp4", durationMs: video.durationMs };
 }
 
 export function audioMetadata(audio: UploadedFile): CanvasNodeMetadata {

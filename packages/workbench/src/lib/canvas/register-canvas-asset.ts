@@ -1,3 +1,4 @@
+import { aiMediaMetadata, canvasAiContentId } from "@workbench/services/ai-media-provenance";
 import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { registerMediaAsset } from "@workbench/stores/use-asset-store";
@@ -8,6 +9,7 @@ export async function registerCanvasNodeAsset(node: ReadonlyCanvasNode, source =
     const metadata = node.metadata;
     if (!metadata?.storageKey && !metadata?.content) return;
     const kind = node.type === CanvasNodeType.Video ? "video" : "audio";
+    const resource = { kind, storageKey: metadata.storageKey, url: metadata.content };
     const title = node.title?.trim() || (kind === "video" ? "画布视频" : "画布音频");
     await registerMediaAsset({
         kind,
@@ -19,6 +21,6 @@ export async function registerCanvasNodeAsset(node: ReadonlyCanvasNode, source =
         mimeType: metadata.mimeType || (kind === "video" ? "video/mp4" : "audio/mpeg"),
         title,
         source,
-        metadata: { source: "canvas", nodeId: node.id, ...(metadata.prompt && { prompt: metadata.prompt }) },
+        metadata: { ...aiMediaMetadata(resource, canvasAiContentId(node, resource)), source: "canvas", nodeId: node.id, ...(metadata.prompt && { prompt: metadata.prompt }) },
     }).catch((error) => console.error("[assets] register canvas media", error));
 }

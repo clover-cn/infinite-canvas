@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
+import { generatedExportMessage } from "@workbench/services/save-download";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { SidePanelSearch } from "./search";
@@ -116,7 +117,7 @@ export function CanvasNodesTab({ ctx, view }: ComponentProps<PluginCanvasSideTab
         } catch (error) {
             if (!ctx.signal.aborted) {
                 console.error("[canvas] export selected nodes", error);
-                toast.error("所选元素未能完整导出，请确认元素和原文件仍可用后重试。", workbenchMessageOptions.error);
+                toast.error(generatedExportMessage(error, "所选元素未能完整导出，请确认元素和原文件仍可用后重试。"), workbenchMessageOptions.error);
             }
         } finally {
             toast.dismiss(notice);

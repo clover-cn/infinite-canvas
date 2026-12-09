@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { readImageBlob } from "@workbench/services/image-storage";
 
-type ImageSource = { id: string; storageKey?: string; url?: string; signal?: AbortSignal; read?: (signal: AbortSignal) => Promise<Blob> };
+type ImageSource = { aiContentId?: string; id: string; storageKey?: string; url?: string; signal?: AbortSignal; read?: (signal: AbortSignal) => Promise<Blob> };
 type ImagePreview = { source: ImageSource; signal: AbortSignal; url: string; close: () => void };
 
 export function useImagePreview() {
