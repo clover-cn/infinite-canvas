@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
 import { fileIo, picker } from '@kit.CoreFileKit';
-import { markGeneratedImage } from './AigcImageExport';
+import { debugImageLabelOptionEnabled, markGeneratedImage } from './AigcImageExport';
 import { markGeneratedVideo } from './AigcVideoExport';
 import { MediaTarget, NativeMedia, validMediaTarget } from './NativeMedia';
 
@@ -12,6 +12,7 @@ interface ExportRequest extends MediaTarget {
 interface GeneratedRequest extends ExportRequest {
   kind: string;
   contentId: string;
+  debugOmitVisibleLabel?: boolean;
 }
 
 interface AigcFields {
@@ -107,8 +108,14 @@ export class NativeDownloads {
           }
         } catch {} // The controller may already be detached.
       };
-      controller.registerJavaScriptProxy(this, 'CanvasNativeFileExport', ['saveFile', 'startGeneratedExport', 'takeGeneratedExportResult'], [], permission);
+      const methods: string[] = ['saveFile', 'startGeneratedExport', 'takeGeneratedExportResult'];
+      if (debugImageLabelOptionEnabled) methods.push('supportsDebugImageLabelOption');
+      controller.registerJavaScriptProxy(this, 'CanvasNativeFileExport', methods, [], permission);
     }
+  }
+
+  supportsDebugImageLabelOption(): boolean {
+    return !this.closed && debugImageLabelOptionEnabled;
   }
 
   saveFile(payload: string): boolean {
@@ -182,7 +189,7 @@ export class NativeDownloads {
       const output = this.media.temporary();
       try {
         let suffix = '.mp4';
-        if (request.kind === 'image') suffix = await markGeneratedImage(entry.path, output, metadata);
+        if (request.kind === 'image') suffix = await markGeneratedImage(entry.path, output, metadata, request.debugOmitVisibleLabel === true && debugImageLabelOptionEnabled);
         else await markGeneratedVideo(entry.path, output, metadata);
         const name = request.name.replace(/[\\/:*?"<>|]/g, '_').trim().replace(/\.[^.]+$/, '') || 'AI生成';
         failure = 'AIGC_DESTINATION_FAILED';

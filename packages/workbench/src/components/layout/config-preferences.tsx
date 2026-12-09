@@ -1,3 +1,4 @@
+import { readDebugImageLabelOption, writeDebugImageLabelOption } from "@workbench/services/harmony-generated-download";
 import { requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { Check } from "lucide-react";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -21,6 +22,8 @@ const modelGroups: { capability: ModelCapability; modelKey: "imageModel" | "vide
 
 export function ConfigPreferences() {
     const sectionId = useId();
+    const [omitLabel, setOmitLabel] = useState(() => requiresGeneratedExport() ? readDebugImageLabelOption() : undefined);
+    const [labelSaveFailed, setLabelSaveFailed] = useState(false);
     const config = useConfigStore((state) => state.config);
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const options = normalizeGenerationOptions(config.generationOptions);
@@ -49,7 +52,18 @@ export function ConfigPreferences() {
     return <>
         {requiresGeneratedExport() && <section className="mb-4">
             <h3 className="mb-1 text-sm font-semibold">生成内容保存</h3>
-            <p className="text-sm text-muted-foreground">仅保存带「AI生成」标识的副本，预览和原件保持不变。不支持的格式不会导出。</p>
+            {omitLabel === undefined ? <p className="text-sm text-muted-foreground">仅保存带「AI生成」标识的副本，预览和原件保持不变。不支持的格式不会导出。</p> : <>
+                <div className={`${styles.debugImageLabelRow} settings-network flex items-center justify-between gap-3`}>
+                    <label htmlFor={`${sectionId}-debug-label`}>移除显式水印（调试版）</label>
+                    <SettingsNetworkSwitch id={`${sectionId}-debug-label`} aria-describedby={`${sectionId}-debug-label-hint`} checked={omitLabel} onCheckedChange={(enabled) => {
+                        const saved = writeDebugImageLabelOption(enabled);
+                        setLabelSaveFailed(!saved);
+                        if (saved) setOmitLabel(enabled);
+                    }} />
+                </div>
+                <p id={`${sectionId}-debug-label-hint`} className="mt-1 text-sm text-muted-foreground">开启后，保存 AI 生成的图片时不添加本应用的「AI生成」可见水印，文件仍保留隐式标识。仅用于此设备调试，不改变原图或已有水印。</p>
+                {labelSaveFailed && <p role="alert" className="mt-1 text-sm text-destructive">设置未能保存，请重试。</p>}
+            </>}
         </section>}
         <section aria-labelledby={sectionId} className="mb-4">
             <h3 id={sectionId} className="mb-2 text-sm font-semibold">默认模型</h3>

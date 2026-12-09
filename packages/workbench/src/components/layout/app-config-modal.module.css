@@ -79,3 +79,14 @@
 .channelOption[data-active="true"] {
     background: var(--settings-hover);
 }
+
+/* 只用于鸿蒙调试图片导出选项，不改变其他偏好开关。 */
+.debugImageLabelRow { min-height: 44px; }
+.debugImageLabelRow [data-slot="switch"] { position: relative; }
+.debugImageLabelRow [data-slot="switch"]::after { content: ""; position: absolute; inset: -11px 0; border-radius: inherit; }
+.debugImageLabelRow [data-slot="switch"][data-state="unchecked"] { background: var(--muted); box-shadow: inset 0 0 0 1px var(--muted-foreground); }
+.debugImageLabelRow [data-slot="switch"][data-state="checked"] { background: var(--primary); }
+.debugImageLabelRow [data-slot="switch"][data-state="unchecked"] [data-slot="switch-thumb"] { background: var(--muted-foreground); }
+.debugImageLabelRow [data-slot="switch"][data-state="checked"] [data-slot="switch-thumb"] { background: var(--primary-foreground); }
+.debugImageLabelRow [data-slot="switch"]:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.debugImageLabelRow [data-slot="switch"]:disabled { cursor: not-allowed; }

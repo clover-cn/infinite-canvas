@@ -4,6 +4,14 @@ import { fileIo } from '@kit.CoreFileKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { WebpTransfer, metadataError, signedSource, ordinaryExif, ordinaryXmp } from './WebpMetadata';
 
+import BuildProfile from 'entry/BuildProfile';
+
+// 系统构建产生的 HAP 常量；网页参数本身不能决定省略标识。
+function debugImageLabelOption(mode: string, debug: boolean): boolean {
+  return mode === 'debug' && debug === true;
+}
+export const debugImageLabelOptionEnabled = debugImageLabelOption(BuildProfile.BUILD_MODE_NAME, BuildProfile.DEBUG);
+
 const pngSignature = '89504e470d0a1a0a';
 const pngEnd = '0000000049454e44ae426082';
 const upstream = 'AIGC_UPSTREAM_METADATA';
@@ -209,11 +217,13 @@ export async function createAiLabelStamp(width: number, height: number): Promise
   throw new Error('AIGC_IMAGE_MARK_FAILED');
 }
 
-export async function applyAiLabel(pixels: image.PixelMap): Promise<void> {
+export async function applyAiLabel(pixels: image.PixelMap, omitVisibleLabel: boolean = false): Promise<void> {
   const info = await pixels.getImageInfo();
   const stamp = await createAiLabelStamp(info.size.width, info.size.height);
-  try { new drawing.Canvas(pixels).drawImage(stamp.pixels, stamp.left, stamp.top); }
-  finally { await stamp.pixels.release(); }
+  try {
+    // 调试也执行同样的字体和尺寸校验，只跳过对导出副本的最后一次绘制。
+    if (!debugImageLabelOptionEnabled || omitVisibleLabel !== true) new drawing.Canvas(pixels).drawImage(stamp.pixels, stamp.left, stamp.top);
+  } finally { await stamp.pixels.release(); }
 }
 
 
@@ -282,7 +292,7 @@ async function markPng(fd: number, json: string): Promise<void> {
 }
 
 // The original is read-only. The picker is not opened until pixel, dimensions and metadata checks finish.
-export async function markGeneratedImage(input: string, output: string, metadata: string): Promise<string> {
+export async function markGeneratedImage(input: string, output: string, metadata: string, omitVisibleLabel: boolean = false): Promise<string> {
   const src = await fileIo.open(input, fileIo.OpenMode.READ_ONLY);
   try {
     const meta = new WebpTransfer();
@@ -299,7 +309,7 @@ export async function markGeneratedImage(input: string, output: string, metadata
       if (await source.getFrameCount() !== 1) throw unsupported('multiple-frames');
       const pixels = await source.createPixelMap({ editable: true, desiredPixelFormat: image.PixelMapFormat.RGBA_8888 });
       try {
-        await applyAiLabel(pixels);
+        await applyAiLabel(pixels, omitVisibleLabel);
         const file = await fileIo.open(output, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
         try {
           const packer = image.createImagePacker();

@@ -16,7 +16,30 @@ type GeneratedMedia = { kind: "image" | "video"; contentId: string };
 export type GeneratedBridge = {
     startGeneratedExport?(payload: string, requestId: string): boolean;
     takeGeneratedExportResult?(requestId: string): string;
+    supportsDebugImageLabelOption?(): boolean;
 };
+const debugImageLabelKey = "wanxiang.harmony.debug.omitVisibleImageLabel";
+
+function currentBridge(): GeneratedBridge | undefined {
+    return (window as Window & { CanvasNativeFileExport?: GeneratedBridge }).CanvasNativeFileExport;
+}
+
+/** 本机调试壳的小型偏好，不进入账号、同步或备份；能力或存储不可用时按正式行为保存。 */
+export function readDebugImageLabelOption(bridge = currentBridge()): boolean | undefined {
+    try {
+        if (bridge?.supportsDebugImageLabelOption?.() !== true) return undefined;
+        const saved = window.localStorage.getItem(debugImageLabelKey);
+        return saved === null || saved === "on";
+    } catch { return undefined; }
+}
+
+export function writeDebugImageLabelOption(enabled: boolean): boolean {
+    try {
+        if (currentBridge()?.supportsDebugImageLabelOption?.() !== true) return false;
+        window.localStorage.setItem(debugImageLabelKey, enabled ? "on" : "off");
+        return true;
+    } catch { return false; }
+}
 const failed = "生成文件未能保存，请稍后重试。";
 const messages = new Map<string, string>([
     ["AIGC_PROVIDER_UNCONFIGURED", "当前版本未配置生成服务提供者，暂不能保存生成文件。"],
@@ -32,7 +55,7 @@ const messages = new Map<string, string>([
     ["AIGC_DESTINATION_FAILED", "目标文件未写完，请检查存储空间或改选保存位置。"],
     ["unknown", "无法确认是否保存成功，请先到所选位置检查文件。"],
 ]);
-type ReadyBridge = Required<GeneratedBridge>;
+type ReadyBridge = Required<Pick<GeneratedBridge, "startGeneratedExport" | "takeGeneratedExportResult">>;
 
 // 系统代理只能同步确认接单。事件只负责唤醒，以按请求号取回的原生终态为准。
 function waitForExport(bridge: ReadyBridge, events: EventTarget, payload: string, id: string, onUnconfirmed: () => void): Promise<void> {
@@ -104,7 +127,8 @@ export async function saveHarmonyGenerated(bridge: GeneratedBridge | undefined, 
         }
         signal.throwIfAborted();
         // 勿与 abort 竞速：选择器未关闭前，原生仍可能需要临时源文件。
-        await waitForExport(bridge as ReadyBridge, events, JSON.stringify({ collection, key, name, kind: generated.kind, contentId }), requestId, () => { temporary = undefined; });
+        const debugOmitVisibleLabel = generated.kind === "image" && readDebugImageLabelOption(bridge) === true;
+        await waitForExport(bridge as ReadyBridge, events, JSON.stringify({ collection, key, name, kind: generated.kind, contentId, ...(debugOmitVisibleLabel && { debugOmitVisibleLabel: true }) }), requestId, () => { temporary = undefined; });
         return false;
     } finally {
         if (temporary) await files.remove(collection, temporary).catch(() => console.warn("未能清理导出临时媒体"));
