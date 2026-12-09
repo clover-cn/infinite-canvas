@@ -601,30 +601,39 @@ function AssetDetailDialog({ asset, onClose, onCopy, onDownload }: { asset: Asse
         };
     }, [asset]);
     const isAudio = asset?.kind === "audio";
+    const video = asset?.kind === "video" ? asset : undefined;
+    const [measured, setMeasured] = useState<{ id: string; source?: string; width: number; height: number }>();
+    const videoSource = video?.data.storageKey || video?.data.url;
+    const size = measured && measured.id === video?.id && measured.source === videoSource ? measured : video?.data;
+    const ratio = size && size.width > 0 && size.height > 0 ? size.width / size.height : 16 / 9;
+    const resolution = size && Number.isInteger(size.width) && Number.isInteger(size.height) && size.width > 0 && size.height > 0 ? `${size.width} × ${size.height} · ` : "";
     const meta = !asset ? "" : asset.kind === "text"
         ? `${asset.data.content.length} 字`
         : asset.kind === "audio"
             ? `${formatBytes(asset.data.bytes)} · ${asset.data.mimeType}`
-            : `${asset.data.width} × ${asset.data.height} · ${formatBytes(asset.data.bytes)} · ${asset.data.mimeType}`;
+            : `${asset.kind === "video" ? resolution : `${asset.data.width} × ${asset.data.height} · `}${formatBytes(asset.data.bytes)} · ${asset.data.mimeType}`;
     return <Dialog.Root open={Boolean(asset)} onOpenChange={(open) => { if (!open) onClose(); }}>
         <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-[1000] bg-black/45" />
             <Dialog.Content aria-describedby={undefined}
                 className={`asset-detail workbench-dialog fixed top-1/2 left-1/2 z-[1000] w-[calc(100%-24px)] -translate-x-1/2 -translate-y-1/2 rounded-lg bg-(--workbench-elevated-panel) p-5 text-(--workbench-elevated-text) outline-none ${isAudio ? "max-w-[480px]" : "max-w-[760px]"}`}>
                 <Dialog.Close aria-label="关闭" className="absolute right-3 top-3 grid size-8 place-items-center rounded text-current/50 hover:bg-muted hover:text-current"><X aria-hidden className="size-5" /></Dialog.Close>
-                {asset ? <div className={`flex flex-col gap-3 ${isAudio ? "" : "h-[min(520px,68vh)]"}`}>
+                {asset ? <div className={`flex flex-col gap-3 ${isAudio || video ? "" : "h-[min(520px,68vh)]"}`}>
                     <Dialog.Title className="shrink-0 wrap-anywhere pr-8 text-base font-semibold">{asset.title}{marked ? " · AI生成" : ""}</Dialog.Title>
                     {asset.kind === "audio" ? (
                         <div className="rounded-lg border border-border bg-muted/50 p-2 text-foreground">
                             <MediaPlayer key={asset.id} source={{ kind: "audio", storageKey: asset.data.storageKey, url: asset.data.url }} className="block w-full rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" />
                         </div>
-                    ) : <div className={`flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-stone-200 dark:border-stone-800 ${asset.kind === "text" ? "bg-background" : "bg-stone-950"}`}>
+                    ) : <div className={`flex min-h-0 items-center justify-center overflow-hidden rounded-lg border border-stone-200 dark:border-stone-800 ${video ? "relative w-full self-center" : "flex-1"} ${asset.kind === "text" ? "bg-background" : "bg-stone-950"}`}
+                        style={video ? { aspectRatio: ratio, maxWidth: `min(100%, ${520 * ratio}px, ${58 * ratio}dvh)` } : undefined}>
                         {asset.kind === "image" ? (
                             originalUrl ? <img src={originalUrl} onContextMenu={marked ? (event) => event.preventDefault() : undefined} alt={asset.title} className="mx-auto block max-h-full max-w-full object-contain" />
                                 : originalError ? <div className="grid min-h-48 place-items-center text-sm text-stone-400">暂时无法读取原图</div>
                                     : <div className="grid min-h-48 place-items-center text-sm text-stone-400">正在读取原图…</div>
                         ) : asset.kind === "video" ? (
-                            <MediaPlayer key={asset.id} source={{ kind: "video", aiGenerated: marked, storageKey: asset.data.storageKey, url: asset.data.url }} className="max-h-full w-full" />
+                            <MediaPlayer key={asset.id} source={{ kind: "video", aiGenerated: marked, storageKey: asset.data.storageKey, url: asset.data.url }}
+                                assetPreview={{ coverUrl: asset.coverUrl, onDimensions: (width, height) => setMeasured({ id: asset.id, source: videoSource, width, height }) }}
+                                className="absolute inset-0 size-full object-contain" />
                         ) : (
                             <div className="h-full w-full overflow-y-auto whitespace-pre-wrap p-4 text-sm leading-6">{asset.data.content}</div>
                         )}

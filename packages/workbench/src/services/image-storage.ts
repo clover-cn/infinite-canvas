@@ -189,12 +189,13 @@ export function readImagePreview(storageKey: string) {
 }
 
 /** 读取缩略图；缺失时用原图补建一次，别处导入的图片也能显示。 */
-export async function loadImagePreview(storageKey?: string) {
+export async function loadImagePreview(storageKey?: string, cacheOnly = false) {
     if (!storageKey) return undefined;
     const cached = previewUrls.get(storageKey);
     if (cached) return cached;
     let preview = await storage.previews.getItem<Blob>(storageKey);
     if (!preview) {
+        if (cacheOnly) return undefined;
         const info = await nativeMediaInfo("images", storageKey);
         if (!info) {
             const original = await storage.images.getItem<Blob>(storageKey);

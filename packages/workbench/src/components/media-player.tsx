@@ -24,7 +24,7 @@ export function readVideoPlayhead(element: HTMLVideoElement | null, projectId: s
     return element.currentTime;
 }
 
-export function MediaPlayer({ source, read, canvas, className }: { source: Source; read?: (key: string | undefined, url: string | undefined, signal: AbortSignal) => Promise<Blob>; canvas?: CanvasSource; className?: string }) {
+export function MediaPlayer({ source, read, canvas, className, assetPreview }: { source: Source; assetPreview?: { coverUrl: string; onDimensions: (width: number, height: number) => void }; read?: (key: string | undefined, url: string | undefined, signal: AbortSignal) => Promise<Blob>; canvas?: CanvasSource; className?: string }) {
     const { kind, storageKey, url, signal: parentSignal } = source;
     const marked = kind === "video" && source.aiGenerated && requiresGeneratedExport();
     const video = useRef<HTMLVideoElement>(null);
@@ -32,12 +32,17 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
     const current = useRef<((notify?: boolean) => void) | null>(null);
     const [phase, setPhase] = useState<"idle" | "loading" | "ready">("idle");
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
-    const poster = kind === "video" ? previewUrlFor(storageKey) : undefined;
+    const cachedPoster = kind === "video" ? previewUrlFor(storageKey) : undefined;
+    const [failedPosters, setFailedPosters] = useState<string[]>([]);
+    const poster = assetPreview
+        ? [assetPreview.coverUrl !== url ? assetPreview.coverUrl : undefined, cachedPoster].find((src) => src && !failedPosters.includes(src))
+        : cachedPoster;
+    const cacheOnly = Boolean(assetPreview);
     // 浏览器无法下载保存的外链视频没有封面图，直接让视频元素加载开头画面作为封面。
     const androidLink = kind === "video" && !storageKey && nativeAppVersion?.platform === "android"
         && url?.startsWith("https://") && !url.startsWith(location.origin + "/");
-    const remotePoster = kind === "video" && !storageKey && url && !androidLink ? network.url(url) : undefined;
-    useEffect(() => { if (kind === "video") void loadImagePreview(storageKey); }, [kind, storageKey]);
+    const remotePoster = kind === "video" && !storageKey && url && !androidLink && !assetPreview ? network.url(url) : undefined;
+    useEffect(() => { if (kind === "video") void loadImagePreview(storageKey, cacheOnly).catch(() => {}); }, [kind, storageKey, cacheOnly]);
     useLayoutEffect(() => {
         setPhase("idle");
         return () => current.current?.(false);
@@ -126,15 +131,21 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
     };
 
     return <>
-        {kind === "video" ? <video ref={video} controls controlsList={marked ? "nodownload nofullscreen" : undefined} disablePictureInPicture={marked || undefined} onContextMenu={marked ? (event) => event.preventDefault() : undefined} playsInline preload="none" poster={poster} className={cn(className, phase !== "ready" && "hidden")} data-canvas-video={canvas?.nodeId} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom /> : <audio ref={audio} controls preload="none" className={cn(className, phase !== "ready" && "hidden")} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom />}
-        {phase !== "ready" ? <button type="button" data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom className={cn(className, "relative flex min-h-9 items-center justify-center bg-transparent bg-contain bg-center bg-no-repeat text-sm hover:opacity-75")} style={poster ? { backgroundImage: `url("${poster}")` } : undefined} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => {
+        {kind === "video" ? <video ref={video} controls controlsList={marked ? "nodownload nofullscreen" : undefined} disablePictureInPicture={marked || undefined} onContextMenu={marked ? (event) => event.preventDefault() : undefined} playsInline preload="none" poster={poster} onLoadedMetadata={assetPreview ? ({ currentTarget }) => {
+            if (currentTarget.videoWidth && currentTarget.videoHeight) assetPreview.onDimensions(currentTarget.videoWidth, currentTarget.videoHeight);
+        } : undefined} className={cn(className, phase !== "ready" && "hidden")} data-canvas-video={canvas?.nodeId} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom /> : <audio ref={audio} controls preload="none" className={cn(className, phase !== "ready" && "hidden")} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom />}
+        {phase !== "ready" ? <button type="button" data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom className={cn(className, "relative flex min-h-9 items-center justify-center bg-transparent bg-contain bg-center bg-no-repeat text-sm", assetPreview ? "absolute inset-0 bg-stone-900 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white" : "hover:opacity-75")} style={poster && !assetPreview ? { backgroundImage: `url("${poster}")` } : undefined} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => {
             event.stopPropagation();
             if (phase === "loading") current.current?.();
             else void start();
         }}>
+            {assetPreview && poster ? <img src={poster} alt="" draggable={false} onError={() => setFailedPosters((items) => [...items, poster])} className="pointer-events-none absolute inset-0 size-full object-contain" /> : null}
             {remotePoster ? <video src={remotePoster} muted playsInline preload="metadata" onLoadedMetadata={(event) => { event.currentTarget.currentTime = Math.min(0.1, event.currentTarget.duration / 2); }} onError={(event) => console.error("[media] poster", event.currentTarget.error)} className="pointer-events-none absolute inset-0 size-full object-contain" /> : null}
-            <span className={cn("relative flex items-center gap-2", (poster || remotePoster) && "rounded-full bg-black/55 px-3 py-1.5 text-white")}>
-                {phase === "loading" ? <><X className="size-4" />取消加载</> : <><Play className="size-4" />{kind === "video" ? "播放视频" : "播放音频"}</>}
+            <span className={cn("relative flex items-center gap-2", assetPreview ? "flex-col" : (poster || remotePoster) && "rounded-full bg-black/55 px-3 py-1.5 text-white")}>
+                {assetPreview && !poster && phase === "idle" ? <span className="text-xs text-stone-300">暂无视频封面</span> : null}
+                <span className={assetPreview ? "flex h-11 items-center gap-2 whitespace-nowrap rounded-full bg-black/75 px-4 font-medium text-white ring-1 ring-white/60" : "contents"}>
+                    {phase === "loading" ? <><X className="size-4" />取消加载</> : <><Play className="size-4" />{kind === "video" ? "播放视频" : "播放音频"}</>}
+                </span>
             </span>
         </button> : null}
     </>;

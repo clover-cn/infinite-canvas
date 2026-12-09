@@ -875,7 +875,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     title: node.metadata?.prompt?.slice(0, 24) || node.title || (isAudio ? "画布音频" : "画布视频"),
                     coverUrl: "",
                     source: "Canvas",
-                    data: { url: resource.url, storageKey: resource.storageKey, width: isAudio ? 0 : node.width, height: isAudio ? 0 : node.height, bytes: node.metadata?.bytes || 0, mimeType: node.metadata?.mimeType || (isAudio ? "audio/mpeg" : "video/mp4") },
+                    data: { url: resource.url, storageKey: resource.storageKey, width: isAudio ? 0 : node.metadata?.naturalWidth ?? 0, height: isAudio ? 0 : node.metadata?.naturalHeight ?? 0, bytes: node.metadata?.bytes || 0, mimeType: node.metadata?.mimeType || (isAudio ? "audio/mpeg" : "video/mp4") },
                     metadata: { ...aiMediaMetadata(resource, canvasAiContentId(node, resource)), source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
                 });
                 toast.success("已加入我的资产", workbenchMessageOptions.success);
