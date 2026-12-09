@@ -141,17 +141,37 @@ internal class NativeMedia(context: Context) : SQLiteOpenHelper(context, "canvas
 
     private fun openRange(file: File, offset: Long, length: Long): InputStream {
         if (offset == 0L && length == file.length()) return file.inputStream()
-        val input = RandomAccessFile(file, "r").apply { seek(offset) }
+        val input = RandomAccessFile(file, "r")
+        val end = offset + length
         return object : InputStream() {
-            private var remaining = length
+            private var position = 0L
+
+            // WebView 先从完整文件的起点按请求 Range 调用 skip；不要在交给它之前就 seek(offset)。
+            override fun skip(count: Long): Long {
+                val size = count.coerceIn(0L, end - position)
+                input.seek(position + size)
+                position += size
+                return size
+            }
+            override fun available(): Int {
+                val remaining = end - position
+                // available() 只能返回 Int。不要将 >2GiB 的文件谎报为较小的文件。
+                return if (remaining > Int.MAX_VALUE) 0 else remaining.toInt()
+            }
+            private fun remaining(): Long {
+                // 直接从返回流读的内核也要从正确的首字节开始。
+                if (position < offset) skip(offset - position)
+                return end - position
+            }
             override fun read(): Int {
-                if (remaining == 0L) return -1
-                return input.read().also { if (it >= 0) remaining-- }
+                if (remaining() == 0L) return -1
+                return input.read().also { if (it >= 0) position++ }
             }
             override fun read(bytes: ByteArray, start: Int, count: Int): Int {
                 if (count == 0) return 0
-                if (remaining == 0L) return -1
-                return input.read(bytes, start, minOf(remaining, count.toLong()).toInt()).also { if (it > 0) remaining -= it }
+                val size = minOf(remaining(), count.toLong()).toInt()
+                if (size == 0) return -1
+                return input.read(bytes, start, size).also { if (it > 0) position += it }
             }
             override fun close() = input.close()
         }

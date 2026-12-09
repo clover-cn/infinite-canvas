@@ -6,9 +6,9 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
-import { requiresGeneratedExport } from "@workbench/services/workbench-device";
+import { nativeAppVersion, requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { network } from "@workbench/services/network/runtime";
-import { nativeMediaInfo, nativeMediaUrl } from "@workbench/services/storage/mobile-media";
+import { downloadNativeMedia, nativeMediaInfo, nativeMediaUrl, removeNativeMedia } from "@workbench/services/storage/mobile-media";
 
 type Source = { aiGenerated?: boolean; kind: "video" | "audio"; storageKey?: string; url?: string; signal?: AbortSignal };
 type CanvasSource = { projectId: string; nodeId: string; contributionId: string };
@@ -34,7 +34,9 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const poster = kind === "video" ? previewUrlFor(storageKey) : undefined;
     // 浏览器无法下载保存的外链视频没有封面图，直接让视频元素加载开头画面作为封面。
-    const remotePoster = kind === "video" && !storageKey && url ? network.url(url) : undefined;
+    const androidLink = kind === "video" && !storageKey && nativeAppVersion?.platform === "android"
+        && url?.startsWith("https://") && !url.startsWith(location.origin + "/");
+    const remotePoster = kind === "video" && !storageKey && url && !androidLink ? network.url(url) : undefined;
     useEffect(() => { if (kind === "video") void loadImagePreview(storageKey); }, [kind, storageKey]);
     useLayoutEffect(() => {
         setPhase("idle");
@@ -49,6 +51,10 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
         const controller = new AbortController();
         const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
         let ownedUrl: string | undefined;
+        let temporaryKey: string | undefined;
+        let route = storageKey ? "lookup" : androidLink ? "native-link" : "direct";
+        let mime: string | undefined;
+        const discardTemporary = (key: string) => { void removeNativeMedia("media", key).catch(() => console.warn("[media] temporary cleanup failed")); };
         const close = (notify = true) => {
             if (current.current !== close) return;
             current.current = null;
@@ -60,12 +66,16 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
             element.removeAttribute("src");
             element.load();
             if (ownedUrl) URL.revokeObjectURL(ownedUrl);
+            if (temporaryKey) discardTemporary(temporaryKey);
             if (notify) setPhase("idle");
         };
         const cancel = () => close();
         const fail = (error: unknown) => {
             if (signal.aborted || current.current !== close) return;
-            console.error("[media] playback", error);
+            const mediaCode = element.error?.code ?? 0;
+            const cause = error instanceof DOMException && ["NotSupportedError", "NetworkError", "AbortError"].includes(error.name) ? error.name : "unknown";
+            const type = mime && /^(?:(?:video|audio)\/(?:mp4|webm|ogg|mpeg|quicktime|wav|aac)|application\/octet-stream)$/.test(mime) ? mime : "unknown";
+            console.error(`[media] playback kind=${kind} route=${route} code=${mediaCode} cause=${cause} type=${type} ready=${element.readyState} network=${element.networkState}`);
             close();
             toast.error(kind === "video" ? "视频暂时无法播放，请重试。" : "音频暂时无法播放，请重试。", workbenchMessageOptions.error);
         };
@@ -76,16 +86,34 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
         setPhase("loading");
         try {
             let src: string;
-            if (storageKey && await nativeMediaInfo("media", storageKey, signal)) {
+            const info = storageKey ? await nativeMediaInfo("media", storageKey, signal) : null;
+            if (storageKey && info) {
+                route = "native";
+                mime = info.mimeType;
                 src = nativeMediaUrl("media", storageKey);
             } else if (storageKey) {
+                route = "blob";
                 const blob = read ? await read(storageKey, url, signal) : await readMediaBlob(storageKey, url, { signal });
                 signal.throwIfAborted();
+                mime = blob.type;
                 src = ownedUrl = URL.createObjectURL(blob);
+            } else if (androidLink && url) {
+                // Android WebView 不直连外站；沿用原生 HTTPS 下载到私有临时文件，视频不进入 JS 堆。
+                const key = "__native_request_ref__:play:" + crypto.randomUUID();
+                try {
+                    const cached = await downloadNativeMedia("media", key, url, signal);
+                    signal.throwIfAborted();
+                    temporaryKey = key;
+                    mime = cached.mimeType;
+                    src = nativeMediaUrl("media", key);
+                } finally {
+                    if (temporaryKey !== key) discardTemporary(key);
+                }
             } else {
                 if (!url) throw new PluginError("PLUGIN_NOT_FOUND");
                 src = network.url(url);
             }
+            signal.throwIfAborted();
             element.setAttribute("src", src);
             if (videoElement && canvas) videoPlaybacks.set(videoElement, { ...canvas, storageKey, url, src, signal });
             setPhase("ready");
