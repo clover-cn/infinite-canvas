@@ -81,6 +81,14 @@ export class NativeMedia {
     }
   }
 
+  async discardExportSource(target: MediaTarget, requestId: string): Promise<void> {
+    if (!validMediaTarget(target) || target.key !== temporaryReferencePrefix + 'export:' + requestId) return;
+    const database = await this.getDatabase();
+    const entry = this.rows(database, target.collection, target.key)[0];
+    database.executeSync('DELETE FROM media WHERE collection = ? AND key = ?', [target.collection, target.key]);
+    if (entry) await this.discard(entry.path);
+  }
+
   async ready(): Promise<void> {
     await this.getDatabase();
   }
