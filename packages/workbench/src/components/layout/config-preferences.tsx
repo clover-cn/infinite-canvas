@@ -3,9 +3,10 @@ import { requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { Check } from "lucide-react";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { generationOptionCatalog, normalizeGenerationOptions, type GenerationOptionCategory } from "@workbench/lib/generation-options";
@@ -22,11 +23,19 @@ const modelGroups: { capability: ModelCapability; modelKey: "imageModel" | "vide
 
 export function ConfigPreferences() {
     const sectionId = useId();
+    const labelSwitchId = `${sectionId}-debug-label`;
+    const labelNoticeTitle = useRef<HTMLHeadingElement>(null);
     const [omitLabel, setOmitLabel] = useState(() => requiresGeneratedExport() ? readDebugImageLabelOption() : undefined);
+    const [labelNoticeOpen, setLabelNoticeOpen] = useState(false);
     const [labelSaveFailed, setLabelSaveFailed] = useState(false);
     const config = useConfigStore((state) => state.config);
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const options = normalizeGenerationOptions(config.generationOptions);
+    const saveLabelOption = (enabled: boolean) => {
+        const saved = writeDebugImageLabelOption(enabled);
+        setLabelSaveFailed(!saved);
+        if (saved) setOmitLabel(enabled);
+    };
     const updateOptions = (category: GenerationOptionCategory, next: (typeof options)[GenerationOptionCategory]) => updateConfig("generationOptions", { ...options, [category]: next });
     const toggleOption = (category: GenerationOptionCategory, value: string) => {
         const current = options[category];
@@ -54,15 +63,37 @@ export function ConfigPreferences() {
             <h3 className="mb-1 text-sm font-semibold">生成内容保存</h3>
             {omitLabel === undefined ? <p className="text-sm text-muted-foreground">仅保存带「AI生成」标识的副本，预览和原件保持不变。不支持的格式不会导出。</p> : <>
                 <div className={`${styles.debugImageLabelRow} settings-network flex items-center justify-between gap-3`}>
-                    <label htmlFor={`${sectionId}-debug-label`}>移除显式水印（调试版）</label>
-                    <SettingsNetworkSwitch id={`${sectionId}-debug-label`} aria-describedby={`${sectionId}-debug-label-hint`} checked={omitLabel} onCheckedChange={(enabled) => {
-                        const saved = writeDebugImageLabelOption(enabled);
-                        setLabelSaveFailed(!saved);
-                        if (saved) setOmitLabel(enabled);
+                    <label htmlFor={labelSwitchId}>移除水印</label>
+                    <SettingsNetworkSwitch id={labelSwitchId} aria-describedby={`${labelSwitchId}-hint`} checked={omitLabel} onCheckedChange={(enabled) => {
+                        if (enabled) setLabelNoticeOpen(true);
+                        else saveLabelOption(false);
                     }} />
                 </div>
-                <p id={`${sectionId}-debug-label-hint`} className="mt-1 text-sm text-muted-foreground">开启后，保存 AI 生成的图片时不添加本应用的「AI生成」可见水印，文件仍保留隐式标识。仅用于此设备调试，不改变原图或已有水印。</p>
+                <p id={`${labelSwitchId}-hint`} className="mt-1 text-sm text-muted-foreground">开启后，由AI生成的内容在进行保存、分享等操作时，将去除水印。</p>
                 {labelSaveFailed && <p role="alert" className="mt-1 text-sm text-destructive">设置未能保存，请重试。</p>}
+                <Dialog open={labelNoticeOpen} onOpenChange={setLabelNoticeOpen}>
+                    <DialogContent className="workbench-dialog flex max-h-[calc(100dvh_-_2rem)] flex-col gap-5 rounded-xl bg-popover text-popover-foreground sm:max-w-md"
+                        onOpenAutoFocus={(event) => {
+                            event.preventDefault();
+                            labelNoticeTitle.current?.focus({ preventScroll: true });
+                        }}
+                        onCloseAutoFocus={(event) => {
+                            event.preventDefault();
+                            document.getElementById(labelSwitchId)?.focus({ preventScroll: true });
+                        }}>
+                        <DialogTitle ref={labelNoticeTitle} tabIndex={-1} className="shrink-0 px-8 text-center outline-none">AI 生成水印设置</DialogTitle>
+                        <DialogDescription asChild>
+                            <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain text-sm leading-relaxed text-muted-foreground">
+                                <p>根据法律规定，为提醒用户内容由人工智能生成，万象工坊将在人工智能生成合成内容中添加人工智能生成合成显式标识及隐式标识。根据法律规定，如您申请去除水印，平台可以向您提供未添加显式标识（即“AI生成”明水印）的AI生成合成内容。您后续发布相关内容时，请以显著方式标识或提示该内容为人工智能生成合成内容，并自行承担相应责任。</p>
+                                <p>点击「确认」即表示你已了解以上提示。你可以随时在偏好设置中关闭此选项。</p>
+                            </div>
+                        </DialogDescription>
+                        <Button type="button" size="lg" className="w-full shrink-0" onClick={() => {
+                            saveLabelOption(true);
+                            setLabelNoticeOpen(false);
+                        }}>确认</Button>
+                    </DialogContent>
+                </Dialog>
             </>}
         </section>}
         <section aria-labelledby={sectionId} className="mb-4">

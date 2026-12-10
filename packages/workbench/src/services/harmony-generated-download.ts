@@ -28,8 +28,7 @@ function currentBridge(): GeneratedBridge | undefined {
 export function readDebugImageLabelOption(bridge = currentBridge()): boolean | undefined {
     try {
         if (bridge?.supportsDebugImageLabelOption?.() !== true) return undefined;
-        const saved = window.localStorage.getItem(debugImageLabelKey);
-        return saved === null || saved === "on";
+        return window.localStorage.getItem(debugImageLabelKey) === "on";
     } catch { return undefined; }
 }
 
