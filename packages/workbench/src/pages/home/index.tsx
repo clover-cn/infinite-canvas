@@ -51,7 +51,7 @@ export default function HomePage() {
     const [preparing, setPreparing] = useState(false);
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
-    const { query: promptsQuery, items: prompts } = usePromptList({ keyword: "", tags: [], category: ALL_PROMPTS_OPTION });
+    const { query: promptsQuery, items: prompts } = usePromptList({ keyword: "", category: ALL_PROMPTS_OPTION });
     const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null);
     const copyText = useCopyText();
     const pageSignal = useRef(new AbortController());

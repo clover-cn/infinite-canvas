@@ -1,19 +1,8 @@
 import { Search } from "lucide-react";
-import type { Dispatch, SetStateAction } from "react";
 import { Toggle } from "radix-ui";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { ALL_PROMPTS_OPTION } from "@workbench/services/api/prompts";
-
-type PromptFiltersProps = {
-    categories: string[];
-    tags: string[];
-    selectedCategory: string;
-    selectedTags: string[];
-    onCategoryChange: (category: string) => void;
-    onTagsChange: Dispatch<SetStateAction<string[]>>;
-    className?: string;
-};
 
 export function FilterGroup({ label, options, selected, onChange }: { label: string; options: string[]; selected: string[]; onChange: (value: string) => void }) {
     return <div role="group" aria-label={label}>
@@ -26,17 +15,6 @@ export function FilterGroup({ label, options, selected, onChange }: { label: str
                 </Toggle.Root>;
             })}
         </div>
-    </div>;
-}
-
-export function PromptFilters({ categories, tags, selectedCategory, selectedTags, onCategoryChange, onTagsChange, className }: PromptFiltersProps) {
-    const toggleTag = (tag: string) => {
-        if (tag === ALL_PROMPTS_OPTION) onTagsChange([]);
-        else onTagsChange((items) => items.includes(tag) ? items.filter((item) => item !== tag) : [...items, tag]);
-    };
-    return <div className={className}>
-        <FilterGroup label="分类" options={categories} selected={[selectedCategory]} onChange={onCategoryChange} />
-        <FilterGroup label="标签" options={tags} selected={selectedTags.length ? selectedTags : [ALL_PROMPTS_OPTION]} onChange={toggleTag} />
     </div>;
 }
 

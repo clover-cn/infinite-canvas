@@ -167,13 +167,11 @@ export async function fetchPrompts({ keyword = "", tag = [], category = ALL_PROM
     const normalizedKeyword = keyword.trim().toLowerCase();
     const normalizedPage = Math.max(1, page);
     const normalizedPageSize = Math.max(1, Math.min(100, pageSize));
-    const withoutTagFilter = filterPrompts(items, { keyword: normalizedKeyword, category, tags: [] });
     const filtered = filterPrompts(items, { keyword: normalizedKeyword, category, tags: tag });
     const categories = enabledSources().map((source) => source.name);
 
     return {
         items: filtered.slice((normalizedPage - 1) * normalizedPageSize, normalizedPage * normalizedPageSize),
-        tags: collectTags(withoutTagFilter),
         categories,
         total: filtered.length,
     };
@@ -238,10 +236,6 @@ function filterPrompts(items: Prompt[], options: { keyword: string; category: st
         if (!options.keyword) return true;
         return [item.title, item.prompt, item.description, item.category, ...item.tags].join(" ").toLowerCase().includes(options.keyword);
     });
-}
-
-function collectTags(items: Prompt[]) {
-    return Array.from(new Set(items.flatMap((item) => item.tags).filter(Boolean)));
 }
 
 function isActiveOption(value: string) {

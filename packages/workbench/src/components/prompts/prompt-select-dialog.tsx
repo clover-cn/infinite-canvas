@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { ALL_PROMPTS_OPTION } from "@workbench/services/api/prompts";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { PromptCard } from "./prompt-card";
-import { PromptFilters, PromptLoading, PromptSearch } from "./prompt-list-controls";
+import { FilterGroup, PromptLoading, PromptSearch } from "./prompt-list-controls";
 import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { usePromptList } from "./use-prompt-list";
 
@@ -16,9 +16,8 @@ export function PromptSelectDialog({ open, onOpenChange, onSelect }: { open: boo
     const resultPane = useRef<HTMLDivElement>(null);
     const scroll = useRef({ filters: 0, results: 0 });
     const [keyword, setKeyword] = useState("");
-    const [selectedTags, setSelectedTags] = useState<string[]>([]);
     const [selectedCategory, setSelectedCategory] = useState(ALL_PROMPTS_OPTION);
-    const { query, items, tags: promptTags, categories: promptCategories } = usePromptList({ keyword, tags: selectedTags, category: selectedCategory, enabled: open });
+    const { query, items, categories } = usePromptList({ keyword, category: selectedCategory, enabled: open });
     const selectPrompt = (prompt: string) => {
         if (!open) return;
         onSelect(prompt);
@@ -59,10 +58,9 @@ export function PromptSelectDialog({ open, onOpenChange, onSelect }: { open: boo
                         <X aria-hidden className="size-5" />
                     </Dialog.Close>
                     <Dialog.Title className="mb-2 text-base font-semibold leading-6">提示词库</Dialog.Title>
-                    <div className="grid h-[62dvh] min-h-0 gap-5 sm:grid-cols-[200px_minmax(0,1fr)]" onWheelCapture={(event) => event.stopPropagation()}>
-                        <aside ref={filterPane} onScroll={(event) => { scroll.current.filters = event.currentTarget.scrollTop; }} className="thin-scrollbar min-h-0 overflow-y-auto border-r border-stone-200 pr-4 dark:border-stone-800">
-                            <PromptFilters className="space-y-5" categories={promptCategories} tags={promptTags} selectedCategory={selectedCategory} selectedTags={selectedTags}
-                                onCategoryChange={setSelectedCategory} onTagsChange={setSelectedTags} />
+                    <div className="grid h-[62dvh] min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-4 sm:grid-cols-[200px_minmax(0,1fr)] sm:grid-rows-1 sm:gap-5" onWheelCapture={(event) => event.stopPropagation()}>
+                        <aside ref={filterPane} onScroll={(event) => { scroll.current.filters = event.currentTarget.scrollTop; }} className="thin-scrollbar max-h-[16dvh] min-h-0 overflow-y-auto border-border sm:max-h-none sm:border-r sm:pr-4">
+                            <FilterGroup label="分类" options={categories} selected={[selectedCategory]} onChange={setSelectedCategory} />
                         </aside>
                         <section className="flex min-h-0 min-w-0 flex-col">
                             <PromptSearch value={keyword} onChange={setKeyword} placeholder="按标题查询" />
