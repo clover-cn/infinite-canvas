@@ -34,7 +34,7 @@ import { appDatabase, namedStorageTransaction, readIDBRequest } from "@workbench
 import type { ChannelAdapter } from "../channels/runtime";
 import { network, type NativeTransfer } from "../network/runtime";
 import { importNativeMedia, nativeMediaInfo } from "./mobile-media";
-import { isNativeWorkbench } from "../workbench-device";
+import { canUseCanvas, isNativeWorkbench } from "../workbench-device";
 import { nanoid } from "nanoid";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, setLanRunTransport, type WorkspaceRun } from "../lan-workspace";
 import { cloudServerAddress, setCloudUsageSyncEnabled } from "../cloud-runtime";
@@ -511,7 +511,12 @@ export async function refreshCloudWorkspaces() {
         try {
             const connection = current;
             const detail = await getCloudWorkspaceDetailDirect(authBridge, connection.workspaceId);
-            if (current !== connection || !acceptsDetail(connection, detail) || controller?.signal.aborted) return;
+            if (current !== connection || controller?.signal.aborted) return;
+            if (!canUseCanvas() && detail.kind === "shared") {
+                await disconnectLanSync();
+                return;
+            }
+            if (!acceptsDetail(connection, detail)) return;
             cloudWorkspaceDetail = detail;
             cloudWorkspaceClient = createCloudWorkspaceClient(authBridge, detail, cloudResetGeneration(connection.resetGeneration));
         } catch (error) {
@@ -590,6 +595,7 @@ export async function connectCloudWorkspace(workspaceId: string, preloaded?: Clo
     const detail = preloaded ?? await getCloudWorkspaceDetailDirect(authBridge, workspaceId);
     if (connectionIntent !== intent) return;
     if (cloudAccountSession?.loginId !== account.loginId || cloudAccountSession?.account.id !== account.account.id) throw new Error("登录账号已变更。");
+    if (!canUseCanvas() && detail.kind === "shared") throw new Error("请在支持画布的设备上连接协作工作区。");
     if (detail.kind === "personal" && cloudHasLegacyPairing) await dismissLegacyCloudPairing();
     const connection: CloudWorkspaceConnection = {
         kind: "cloud",
@@ -908,7 +914,13 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
     }
 
     async function applyDetail(detail: CloudWorkspaceStatus, triggerSync: boolean) {
-        if (signal.aborted || !acceptsDetail(connection, detail)) return false;
+        if (signal.aborted) return false;
+        if (!canUseCanvas() && detail.kind === "shared") {
+            await disconnectLanSync();
+            void refreshCloudWorkspaces().catch(() => {});
+            return false;
+        }
+        if (!acceptsDetail(connection, detail)) return false;
         const previous = JSON.stringify(cloudWorkspaceDetail);
         const client = createCloudWorkspaceClient(authBridge, detail, cloudResetGeneration(connection.resetGeneration));
         await client;
@@ -1148,6 +1160,8 @@ async function uploadMedia(storage: StorageCollection, connection: LanConnection
 
 export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) {
     if (useStorage) throw new Error("LAN_SYNC_ALREADY_INITIALIZED");
+    const syncCollections: readonly LanSyncCollection[] = canUseCanvas() ? lanSyncCollections
+        : lanSyncCollections.filter((collection) => collection !== "projects" && collection !== "chats");
     let writes = Promise.resolve<unknown>(undefined);
     let syncing = false;
     let cloudRetry: { signal: AbortSignal; at: number } | undefined;
@@ -1235,7 +1249,8 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
 
     async function localEntries(options?: { sharedWorkspace?: { accountId: string; workspaceId: string }; excludeSharedProjects?: boolean }) {
         const entries = new Map<string, Entry>();
-        if (options) cloudSharedProjects = await directory.getItem<Record<string, string[]>>(cloudSharedProjectsStorageKey) ?? {};
+        const excludeSharedProjects = options?.excludeSharedProjects && syncCollections.includes("projects");
+        if (options?.sharedWorkspace || excludeSharedProjects) cloudSharedProjects = await directory.getItem<Record<string, string[]>>(cloudSharedProjectsStorageKey) ?? {};
         function add(collection: LanSyncCollection, key: string, value: unknown) {
             const entry = { collection, key, value: portableLanValue(collection, key, value) };
             entries.set(entryId(entry), entry);
@@ -1247,8 +1262,8 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             });
             return entries;
         }
-        const excluded = options?.excludeSharedProjects ? allSharedProjectIds() : undefined;
-        for (const collection of lanSyncCollections) {
+        const excluded = excludeSharedProjects ? allSharedProjectIds() : undefined;
+        for (const collection of syncCollections) {
             if (collection === "library" || collection === "scripts" || collection === "channels" || collection === "appPreferences") {
                 const key = lanSingletonKeys[collection]!;
                 const value = await read(collection, key);
@@ -1260,7 +1275,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 });
             }
         }
-        if (options?.excludeSharedProjects) {
+        if (excludeSharedProjects) {
             // 跨页签的“复制进协作区”可能在扫描途中提交；再次按最新归属过滤快照。
             cloudSharedProjects = await directory.getItem<Record<string, string[]>>(cloudSharedProjectsStorageKey) ?? {};
             for (const key of allSharedProjectIds()) entries.delete(entryId({ collection: "projects", key }));
@@ -1294,6 +1309,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
     };
 
     async function reconcile(connection: LanConnection, signal: AbortSignal, only?: Pick<Entry, "collection" | "key">) {
+        if (only && !syncCollections.includes(only.collection)) return;
         const prefix = "base:" + connection.workspace + ":";
         const [local, remote, bases] = await Promise.all([
             queue(async () => {
@@ -1312,7 +1328,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         const byId = new Map(remote.map((row) => [entryId(row), row]));
         const ids = new Set([...local.keys(), ...byId.keys(), ...bases.map((key) => key.slice(prefix.length))]);
         const media = new Set<string>();
-        for (const collection of lanSyncCollections) {
+        for (const collection of syncCollections) {
             for (const id of ids) {
                 signal.throwIfAborted();
                 const [domain, key] = JSON.parse(id) as [LanSyncCollection, string];
@@ -1346,14 +1362,15 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
     }
 
     async function reconcileCloud(connection: CloudWorkspaceConnection, client: NonNullable<typeof cloudWorkspaceClient>, signal: AbortSignal) {
-        const api = await client;
         const workspace = cloudWorkspaceDetail;
         signal.throwIfAborted();
         if (!workspace || workspace.id !== connection.workspaceId) return;
+        const isShared = workspace.kind === "shared";
+        if (isShared && !syncCollections.includes("projects")) return;
+        const api = await client;
         const previousStatus = status;
         if (status.phase === "connecting" || status.phase === "syncing") publish("syncing", undefined, "reading-records");
-        const isShared = workspace.kind === "shared";
-        const allowedCollections: readonly LanSyncCollection[] = isShared ? cloudSharedSyncCollections : lanSyncCollections;
+        const allowedCollections: readonly LanSyncCollection[] = isShared ? cloudSharedSyncCollections : syncCollections;
         const generation = cloudResetGeneration(connection.resetGeneration);
         const prefix = generation === 0 ? `cloud-v2:${connection.accountId}:${connection.workspaceId}:`
             : `cloud-vg:${connection.accountId}:${connection.workspaceId}:${generation}:`;
@@ -1566,7 +1583,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
 
     function localWrite<T>(fn: () => Promise<T>, scope?: { collection: LanSyncCollection; key?: string }) {
         return queue(fn).then((value) => {
-            if (!current) return value;
+            if (!current || (scope && !syncCollections.includes(scope.collection))) return value;
             if (current.kind === "cloud" && cloudWorkspaceDetail?.kind === "shared") {
                 if (scope && scope.collection !== "projects") return value;
                 if (scope?.key) {

@@ -6,7 +6,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { canSwitchSync, disconnectLanSync, getLanSyncStatus, pairLanSync, subscribeLanSyncStatus, switchSync } from "@workbench/services/storage/lan-sync";
 import { storage } from "@workbench/services/storage/runtime";
-import { isNativeWorkbench } from "@workbench/services/workbench-device";
+import { canUseCanvas, isNativeWorkbench } from "@workbench/services/workbench-device";
 
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
 type Pairing = { address: string; code: string; fingerprint: string };
@@ -129,7 +129,7 @@ export function LanSyncDialog({ className, style, open: controlledOpen, onOpenCh
             <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/45" />
             <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(440px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg">
                 <Dialog.Title className="text-base font-semibold">局域网同步</Dialog.Title>
-                <Dialog.Description className="mt-2 text-sm text-muted-foreground">连接后，画布、创作记录、资产、模型渠道（含 API Key）和自定义调用脚本会与共享工作区合并。</Dialog.Description>
+                <Dialog.Description className="mt-2 text-sm text-muted-foreground">连接后，{canUseCanvas() ? "画布、" : ""}创作记录、资产、模型渠道（含 API Key）和自定义调用脚本会与共享工作区合并。</Dialog.Description>
                 {hostSharing ? <div className="mt-4 space-y-4">
                     <div role="status" className="rounded-lg border bg-muted/40 p-3 text-sm text-foreground">
                         <p>本机已开启局域网共享{status.hostAddress ? `（${status.hostAddress}）` : ""}，不能同时连接其他局域网主机。</p>

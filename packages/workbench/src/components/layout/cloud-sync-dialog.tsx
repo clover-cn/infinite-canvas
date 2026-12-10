@@ -23,7 +23,7 @@ import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { parseCloudInviteCode, type CloudAvailability, type CloudLimits } from "@infinite-canvas/shared/cloud-sync";
 import { readCloudAvailability } from "@workbench/services/cloud-collaboration";
 import { storage } from "@workbench/services/storage/runtime";
-import { isNativeWorkbench } from "@workbench/services/workbench-device";
+import { canUseCanvas, isNativeWorkbench } from "@workbench/services/workbench-device";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import {
@@ -86,7 +86,9 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
     const projects = useCanvasStore((state) => state.projects);
     const copyText = useCopyText();
     const native = isNativeWorkbench();
-    const scanner = native ? (window as Window & { CanvasLanScan?: Scanner }).CanvasLanScan : undefined;
+    const showCollaboration = canUseCanvas();
+    const scanner = native && showCollaboration ? (window as Window & { CanvasLanScan?: Scanner }).CanvasLanScan : undefined;
+    const personalSyncContent = `${showCollaboration ? "画布、" : ""}素材库、创作记录、模型渠道、API Key 与自定义脚本`;
     const serverMode = storage.kind === "server";
     const hostSharing = serverMode && Boolean(status.hostSharing);
     const [availability, setAvailability] = useState<CloudAvailability>();
@@ -144,7 +146,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
         setConfirmAction(null);
         setGeneratedInvite(null);
         setComposer("none");
-        setTab(activeWorkspace?.kind === "shared" ? "shared" : "personal");
+        setTab(showCollaboration && activeWorkspace?.kind === "shared" ? "shared" : "personal");
         const controller = new AbortController();
         check.current = controller;
         const loader = serverMode ? readLocalCloudAvailability(controller.signal) : readCloudAvailability(controller.signal);
@@ -261,7 +263,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                         <Dialog.Description className="text-xs text-muted-foreground">
                             {loggedIn
                                 ? `账号 @${account!.username}${personalQuotaBytes ? ` · 单区上限 ${formatQuotaBytes(personalQuotaBytes)}` : ""}`
-                                : "登录账号后自动同步个人空间，或通过协同码加入协作工作区。"}
+                                : showCollaboration ? "登录账号后自动同步个人空间，或通过协同码加入协作工作区。" : "登录账号后自动同步个人空间。"}
                         </Dialog.Description>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -342,7 +344,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                         {status.phase === "unauthorized" ? "当前账号会话已过期" : "请先登录云端账号"}
                                     </p>
                                     <p className="text-xs text-muted-foreground">
-                                        登录后同账号自动同步个人工作区，也可{native ? "扫码或输入协同码" : "输入协同码"}加入他人协作区。
+                                        登录后同账号自动同步个人工作区{showCollaboration ? `，也可${native ? "扫码或输入协同码" : "输入协同码"}加入他人协作区` : ""}。
                                     </p>
                                 </div>
                                 <Button
@@ -385,7 +387,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                             )}
 
                             {/* 顶层分段切换：个人空间 / 协作工作区 */}
-                            <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted/70 p-1">
+                            {showCollaboration && <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted/70 p-1">
                                 <button
                                     type="button"
                                     className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${tab === "personal" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
@@ -405,9 +407,9 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                         </span>
                                     )}
                                 </button>
-                            </div>
+                            </div>}
 
-                            {tab === "personal" ? (
+                            {!showCollaboration || tab === "personal" ? (
                                 <div className="space-y-4">
                                     {personalWorkspace ? (
                                         <>
@@ -424,7 +426,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                     <div className="h-full rounded-full bg-foreground/75 transition-all" style={{ width: `${Math.max(personalWorkspace.bytes > 0 ? 2 : 0, personalUsageRatio)}%` }} />
                                                 </div>
                                                 <p className="text-[11px] leading-relaxed text-muted-foreground">
-                                                    同步画布、素材库、创作记录、模型渠道、API Key 与自定义脚本。账号工作区长期保留{limits ? `，单素材上限 ${formatQuotaBytes(limits.assetBytes)}` : ""}。
+                                                    同步{personalSyncContent}。账号工作区长期保留{limits ? `，单素材上限 ${formatQuotaBytes(limits.assetBytes)}` : ""}。
                                                 </p>
                                             </div>
 
@@ -455,7 +457,7 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                         <div className="space-y-3 rounded-xl bg-muted/35 p-4 text-center">
                                             <p className="text-sm font-medium">尚未开启个人工作区同步</p>
                                             <p className="text-xs leading-relaxed text-muted-foreground">
-                                                首次确认开启后，您的画布、素材库、创作记录、模型渠道、API Key 与自定义脚本将加密同步，后续多端登录同一账号即可自动接续。
+                                                首次确认开启后，{personalSyncContent}将加密同步，后续多端登录同一账号即可自动接续。
                                             </p>
                                             <Button type="button" size="sm" disabled={busy} onClick={() => void run(() => createCloudWorkspace("personal", "个人工作区"), "已开启个人工作区同步。")}>
                                                 确认开启个人工作区同步
