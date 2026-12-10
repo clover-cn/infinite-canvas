@@ -18,7 +18,8 @@ export type GeneratedBridge = {
     takeGeneratedExportResult?(requestId: string): string;
     supportsDebugImageLabelOption?(): boolean;
 };
-const debugImageLabelKey = "wanxiang.harmony.debug.omitVisibleImageLabel";
+// 旧偏好可能已开启，使用新键让更新后的设备从关闭状态开始确认。
+const debugImageLabelKey = "wanxiang.harmony.debug.omitVisibleImageLabelConfirmed";
 
 function currentBridge(): GeneratedBridge | undefined {
     return (window as Window & { CanvasNativeFileExport?: GeneratedBridge }).CanvasNativeFileExport;
