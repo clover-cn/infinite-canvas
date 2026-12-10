@@ -227,26 +227,34 @@ export async function applyAiLabel(pixels: image.PixelMap, omitVisibleLabel: boo
 }
 
 
-async function restoreWebpMetadata(fd: number, meta: WebpTransfer): Promise<void> {
-  if (!meta.exif && !meta.xmp) return;
+async function writePngMetadata(fd: number, meta: WebpTransfer, json: string): Promise<void> {
   const chunks: Uint8Array[] = [];
   if (meta.exif) chunks.push(await pngMetadataChunk('eXIf', meta.exif));
   if (meta.xmp) {
-    // Adobe XMP in PNG: uncompressed UTF-8 iTXt, empty language and translated keyword.
+    // PNG 中的 Adobe XMP 使用未压缩的 UTF-8 iTXt，语言和译名留空。
     const key = 'XML:com.adobe.xmp\0\0\0\0\0', data = new Uint8Array(key.length + meta.xmp.length);
     for (let i = 0; i < key.length; i++) data[i] = key.charCodeAt(i);
     data.set(meta.xmp, key.length);
     chunks.push(await pngMetadataChunk('iTXt', data));
   }
+  const payload = 'AIGC\0' + json;
+  const label = Uint8Array.from(Array.from(payload).map((ch: string) => ch.charCodeAt(0)));
+  chunks.push(await pngMetadataChunk('tEXt', label));
   const size = (await fileIo.stat(fd)).size, add = chunks.reduce((n: number, c: Uint8Array) => n + c.length, 0);
-  const start = 33; // after signature and IHDR, before IDAT (required for eXIf).
-  if (size < 45 || hex(await readAt(fd, 0, 8)) !== pngSignature || hex(await readAt(fd, 8, 8)) !== '0000000d49484452') throw new Error('AIGC_IMAGE_MARK_FAILED');
+  // 所有新增元数据一次写在 IHDR 后，保证在首个 IDAT 前。
+  const start = 33;
+  if (size < 45 || hex(await readAt(fd, 0, 8)) !== pngSignature || hex(await readAt(fd, 8, 8)) !== '0000000d49484452' ||
+    hex(await readAt(fd, size - 12, 12)) !== pngEnd) throw new Error('AIGC_IMAGE_MARK_FAILED');
+  let firstIdat = 0;
   for (let pos = start; pos < size;) {
     if (size - pos < 12) throw new Error('AIGC_IMAGE_MARK_FAILED');
     const h = await readAt(fd, pos, 8), n = new DataView(h.buffer).getUint32(0), t = ascii(h.slice(4));
     if (n > size - pos - 12 || t === 'eXIf' || t === 'caBX' || t === 'iTXt' || t === 'tEXt' || t === 'zTXt') throw new Error('AIGC_IMAGE_MARK_FAILED');
+    if (t === 'IDAT' && firstIdat === 0) firstIdat = pos;
+    if (t === 'IEND' && pos !== size - 12) throw new Error('AIGC_IMAGE_MARK_FAILED');
     pos += 12 + n;
   }
+  if (firstIdat === 0) throw new Error('AIGC_IMAGE_MARK_FAILED');
   for (let end = size; end > start;) {
     const from = Math.max(start, end - 64 * 1024), part = await readAt(fd, from, end - from);
     fileIo.lseek(fd, from + add, fileIo.WhenceType.SEEK_SET);
@@ -261,6 +269,8 @@ async function restoreWebpMetadata(fd: number, meta: WebpTransfer): Promise<void
     if (!actual.every((v: number, i: number) => v === chunk[i])) throw new Error('AIGC_IMAGE_MARK_FAILED');
     pos += chunk.length;
   }
+  if (ascii(await readAt(fd, firstIdat + add + 4, 4)) !== 'IDAT' ||
+    hex(await readAt(fd, size + add - 12, 12)) !== pngEnd) throw new Error('AIGC_IMAGE_MARK_FAILED');
 }
 
 async function pngMetadataChunk(type: string, data: Uint8Array): Promise<Uint8Array> {
@@ -270,25 +280,6 @@ async function pngMetadataChunk(type: string, data: Uint8Array): Promise<Uint8Ar
   bytes.set(data, 8);
   view.setUint32(bytes.length - 4, await zlib.createChecksumSync().crc32(0, bytes.slice(4, -4).buffer));
   return bytes;
-}
-
-async function markPng(fd: number, json: string): Promise<void> {
-  // The freshly packed image ends in IEND. Add the single ancillary tEXt field from TC260-PG-20259A B.2.
-  const size = (await fileIo.stat(fd)).size;
-  const end = await readAt(fd, size - 12, 12);
-  if (hex(end) !== pngEnd) throw new Error('PNG 结束块无效，未导出。');
-  const payload = 'tEXtAIGC\0' + json;
-  const bytes = Uint8Array.from(Array.from(payload).map((ch: string) => ch.charCodeAt(0)));
-  const result = new Uint8Array(8 + bytes.length + 12);
-  const view = new DataView(result.buffer);
-  view.setUint32(0, bytes.length - 4);
-  result.set(bytes, 4);
-  view.setUint32(4 + bytes.length, await zlib.createChecksumSync().crc32(0, bytes.buffer));
-  result.set(end, 8 + bytes.length);
-  fileIo.lseek(fd, size - 12, fileIo.WhenceType.SEEK_SET);
-  if (await fileIo.write(fd, result.buffer) !== result.length) throw new Error('PNG 标识写入未完成。');
-  const saved = await readAt(fd, size - 12, result.length);
-  if (!saved.every((value: number, i: number) => value === result[i])) throw new Error('PNG 标识回读不一致。');
 }
 
 // The original is read-only. The picker is not opened until pixel, dimensions and metadata checks finish.
@@ -316,10 +307,7 @@ export async function markGeneratedImage(input: string, output: string, metadata
           try { await packer.packToFile(pixels, file.fd, { format: mime, quality: 100 }); }
           finally { await packer.release(); }
           const json = '{"AIGC":' + metadata + '}';
-          if (mime === 'image/png') {
-            await restoreWebpMetadata(file.fd, meta);
-            await markPng(file.fd, json);
-          }
+          if (mime === 'image/png') await writePngMetadata(file.fd, meta, json);
           fileIo.lseek(file.fd, 0, fileIo.WhenceType.SEEK_SET);
           const encoded = image.createImageSource(file.fd);
           try {
