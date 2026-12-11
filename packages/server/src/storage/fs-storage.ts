@@ -366,14 +366,15 @@ export class FsStorage {
     }
 
     /** 将远端主机返回的新记录合并到本地磁盘存储；若同步期间本地有新修改，返回 needsPush 触发下一轮推送。 */
-    applyLanSyncRecord(collection: LanSyncCollection, key: string, snapshot: unknown, remote: unknown, clientId: string) {
+    applyLanSyncRecord(collection: LanSyncCollection, key: string, snapshot: unknown, remote: unknown, clientId: string, cloud = false) {
         return this.commit(async () => {
             const name = lanStorageCollection(collection);
             const row = await this.read(name, key);
             const current = portableLanValue(collection, key, row?.value);
             const before = portableLanValue(collection, key, snapshot);
             const host = portableLanValue(collection, key, remote);
-            let merged = mergeLanValue(collection, before, current, host);
+            let merged = cloud && collection === "chats" && (row?.value === null || host === null)
+                ? null : mergeLanValue(collection, before, current, host);
             const chat = collection === "chats" ? (merged ?? current ?? before) as { projectId?: string } | null : null;
             const projectId = chat?.projectId ?? row?.projectId;
             if (merged && projectId && !(await this.read("projects", projectId))?.value) merged = null;

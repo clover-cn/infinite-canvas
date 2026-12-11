@@ -2,6 +2,7 @@ import localforage from "localforage";
 import { createParser } from "eventsource-parser";
 import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
+import { StorageError } from "@infinite-canvas/shared/storage-data";
 import {
     cloudSharedSyncCollections,
     cloudResetGeneration,
@@ -1226,14 +1227,15 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
     }
 
     // 自动保存可能与另一个标签页的同步写入同时提交。对画布做同事务读/三方合并/写入。
-    async function applyIncoming(entry: Entry, result: LanSyncRow, signal: AbortSignal) {
+    async function applyIncoming(entry: Entry, result: LanSyncRow, signal: AbortSignal, cloud = false) {
         const { collection, key } = entry;
+        const cloudChat = cloud && collection === "chats";
         let changed = false;
         let portable: unknown;
         const merge = (raw: unknown) => {
             signal.throwIfAborted();
             const current = portableLanValue(collection, key, raw);
-            portable = mergeLanValue(collection, entry.value, current, result.value);
+            portable = cloudChat && result.value === null ? null : mergeLanValue(collection, entry.value, current, result.value);
             changed = !sameLanRecord(collection, current, portable);
             return changed ? retainLanLocalFields(collection, portable, raw) : raw;
         };
@@ -1242,7 +1244,14 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             if (changed) notify(collection, key);
         } else {
             const value = merge(await read(collection, key));
-            if (changed) await write(result, value);
+            if (changed) {
+                try { await write(result, value); }
+                catch (error) {
+                    if (!cloudChat || !(error instanceof StorageError) || error.code !== "STORAGE_CHAT_DELETED") throw error;
+                    // 同步取快照后才删除的对话，下一轮用已保存的删除记录覆盖远端旧副本。
+                    return null;
+                }
+            }
         }
         return portable;
     }
@@ -1268,6 +1277,8 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 const key = lanSingletonKeys[collection]!;
                 const value = await read(collection, key);
                 if (value !== null) add(collection, key, value);
+            } else if (collection === "chats" && options?.excludeSharedProjects) {
+                for (const { id, thread } of await base.chats.syncRecords()) add(collection, id, thread);
             } else {
                 await base[collection].iterate<unknown, void>((value, key) => {
                     if (collection === "projects" && excluded?.has(key)) return;
@@ -1407,6 +1418,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             if (!source || !allowedCollections.includes(source.collection)) return;
             const { collection, key } = source;
             const entry: Entry = job.entry ?? { collection, key, value: null };
+            const deletedChat = collection === "chats" && job.entry?.value === null;
             if (status.phase === "syncing" && status.cloudSyncStage !== collection) publish("syncing", undefined, collection);
 
             async function files(value: unknown, direction: "push" | "pull") {
@@ -1431,8 +1443,9 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 let retried = false;
                 for (;;) {
                     signal.throwIfAborted();
-                    const merged = mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
-                    if (sameLanRecord(collection, merged, remote?.value ?? null)) break;
+                    const merged = deletedChat || (collection === "chats" && remote?.value === null)
+                        ? null : mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
+                    if ((!deletedChat || remote) && sameLanRecord(collection, merged, remote?.value ?? null)) break;
                     for (const target of lanMediaReferences(collection, remote?.value)) {
                         transferred.add(JSON.stringify(["push", target.collection, target.key]));
                     }
@@ -1455,7 +1468,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 }
                 await queue(async () => {
                     signal.throwIfAborted();
-                    const value = await applyIncoming(entry, result, signal);
+                    const value = await applyIncoming(entry, result, signal, true);
                     signal.throwIfAborted();
                     await directory.setItem(prefix + slot, result);
                     if (!sameLanRecord(collection, value, result.value)) pending = true;

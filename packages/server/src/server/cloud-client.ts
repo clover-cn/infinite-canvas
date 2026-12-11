@@ -1286,7 +1286,7 @@ export class CloudSyncClient {
                 if (row && row.value !== null) add(collection, singleton, row.value);
             } else {
                 for (const row of await this.storage.list(name)) {
-                    if (row.value === null) continue;
+                    if (row.value === null && collection !== "chats") continue;
                     if (collection === "projects" && excludedProjects.has(row.key)) continue;
                     add(collection, row.key, row.value);
                 }
@@ -1464,14 +1464,16 @@ export class CloudSyncClient {
             const { collection } = entry;
             if (!allowedCollections.includes(collection)) throw new Error("云端记录类型不属于当前工作区。");
             const baseline = baselines[slot];
-            if (remote?.revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) return;
+            const deletedChat = collection === "chats" && local.get(JSON.stringify([collection, entry.key]))?.value === null;
+            if ((!deletedChat || remote) && remote?.revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) return;
             if (this.phase === "syncing" && this.syncStage !== collection) this.publish("syncing", undefined, collection);
-            const merged = mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
+            const merged = deletedChat || (collection === "chats" && remote?.value === null)
+                ? null : mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
             if (collection === "chats" && merged && typeof merged === "object" && "projectId" in merged && typeof merged.projectId === "string") {
                 await ensureParentProject(merged.projectId);
             }
             let received = remote;
-            if (!sameLanRecord(collection, merged, remote?.value ?? null)) {
+            if ((deletedChat && !remote) || !sameLanRecord(collection, merged, remote?.value ?? null)) {
                 for (const target of lanMediaReferences(collection, remote?.value)) {
                     transferred.add(JSON.stringify(["push", target.collection, target.key]));
                 }
@@ -1484,7 +1486,7 @@ export class CloudSyncClient {
             if (workspace.kind === "shared" && collection === "projects" && received.value !== null) {
                 if (this.addSharedProject(session.account.id, workspaceId, entry.key)) sharedListDirty = true;
             }
-            const { needsPush } = await this.storage.applyLanSyncRecord(collection, entry.key, entry.value, received.value, syncClientId);
+            const { needsPush } = await this.storage.applyLanSyncRecord(collection, entry.key, entry.value, received.value, syncClientId, true);
             baselines[slot] = received;
             baselineDirty = true;
             if (needsPush) this.pending = true;
