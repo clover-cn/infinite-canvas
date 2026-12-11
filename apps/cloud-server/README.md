@@ -20,6 +20,9 @@
 | `CLOUD_PLUGINS_DIR` | 插件镜像与手动上传包的持久目录，默认 `data/plugins` |
 | `CLOUD_PROMPT_MEDIA_DIR` | 草稿和已发布提示词图片的持久目录，默认 `data/prompt-library` |
 | `CLOUD_PROMPT_MEDIA_MAX_BYTES` | 提示词库图片总预算，默认 1073741824 字节（1 GiB） |
+| `CLOUD_FEEDBACK_MEDIA_DIR` | 客户端意见反馈附件图片的持久目录，默认 `data/feedback` |
+| `CLOUD_FEEDBACK_MEDIA_MAX_BYTES` | 意见反馈图片总预算，默认 1073741824 字节（1 GiB） |
+| `CLOUD_FEEDBACK_REQUESTS_PER_MINUTE` | 意见反馈公开提交入口单来源每分钟上限，默认 `5`，超额返回 429 |
 
 `GET /health` 检查数据库连通性。`POST /v1/usage` 只接收平台、版本、当日安装标识和云同步状态。统计按上海自然日划分，同一安装归入该日最后上报的平台版本和云同步状态。服务保存当日标识的 HMAC，跨天将去重记录归并为计数并删除标识。反向代理也应限制匿名入口的全局流量，并避免记录统计请求正文和管理令牌。服务内的来源限流按进程计数，多实例部署时由入口代理执行全站限流。
 
@@ -71,6 +74,10 @@ pnpm build:cloud
 ### 公告管理
 
 填写标题和正文后点击「发布公告」。客户端工作台打开顶栏、回到前台或网络重连时读取 `GET /v1/announcement`。公告公开可读，发布、替换和撤下需要管理令牌。服务启动时在 PostgreSQL 自动创建公告表，撤下后后台仍可载入该公告重新编辑发布。
+
+### 意见反馈
+
+客户端通过 `POST /v1/feedback` 提交意见反馈、图片附件（最多 4 张，单张上限 5 MiB，支持 PNG/JPEG/GIF/WebP/AVIF）与设备详细信息。服务启动时在 PostgreSQL 自动创建 `cloud_feedback` 表，图片解码校验魔数后存入 `CLOUD_FEEDBACK_MEDIA_DIR`。管理员在后台「意见反馈」按状态、平台与关键词筛选，查看反馈正文、云账号、联系方式、鉴权预览附件图片与设备详情，并更新处理状态、记录管理员备注或删除记录（同步清理磁盘附件）。
 
 ### 插件管理
 

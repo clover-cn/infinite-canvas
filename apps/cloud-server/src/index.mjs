@@ -4,6 +4,7 @@ import pg from "pg";
 import { CLOUD_ANNOUNCEMENT_PATH, cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { serveAdmin } from "./admin.mjs";
 import { initializeAnnouncement, readAnnouncement } from "./announcement.mjs";
+import { createFeedbackService } from "./feedback.mjs";
 import { createCloudPluginRegistry } from "./plugin-registry.mjs";
 import { cloudErrorFields, cloudLog, logCloudSyncRequest } from "./logger.mjs";
 import { createPromptLibrary } from "./prompt-library.mjs";
@@ -49,6 +50,7 @@ const app = express();
 app.disable("x-powered-by");
 const plugins = await createCloudPluginRegistry(process.env.CLOUD_PLUGINS_DIR || undefined);
 const prompts = await createPromptLibrary(pool, process.env);
+const feedback = await createFeedbackService(pool, process.env);
 plugins.mount(app);
 prompts.publicRoutes(app);
 const origins = new Set((CLOUD_WEB_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
@@ -63,6 +65,7 @@ serveAdmin(app, {
     syncHub,
     plugins,
     prompts,
+    feedback,
 });
 
 app.use("/v1", (req, res, next) => {
@@ -123,6 +126,8 @@ app.get(CLOUD_ANNOUNCEMENT_PATH, async (_req, res) => {
     if (!announcement?.publishedAt) return void res.sendStatus(204);
     res.json({ title: announcement.title, content: announcement.content });
 });
+
+feedback.publicRoutes(app, { secret: CLOUD_USAGE_SECRET });
 
 app.get("/health", async (_req, res) => {
     await pool.query("SELECT 1");

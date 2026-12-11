@@ -28,7 +28,7 @@ function validDay(value) {
     return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncStorage, syncHub, plugins, prompts }) {
+export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncStorage, syncHub, plugins, prompts, feedback }) {
     app.get("/", (_req, res) => res.redirect("/admin/"));
     app.use("/admin", (_req, res, next) => {
         res.set({
@@ -179,5 +179,6 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
         }
     });
     prompts.adminRoutes(admin);
+    feedback.adminRoutes(admin);
     app.use("/v1/admin", admin);
 }

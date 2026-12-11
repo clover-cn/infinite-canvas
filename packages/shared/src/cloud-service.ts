@@ -34,6 +34,89 @@ export const cloudUsageSchema = z.object({
     cloudEnabled: z.boolean(),
 }).strict();
 
+export const CLOUD_FEEDBACK_PATH = "/v1/feedback";
+export const CLOUD_FEEDBACK_MAX_IMAGES = 4;
+export const CLOUD_FEEDBACK_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const CLOUD_FEEDBACK_MAX_CONTENT_LENGTH = 2000;
+export const CLOUD_FEEDBACK_MAX_CONTACT_LENGTH = 100;
+export const CLOUD_FEEDBACK_IMAGE_MIME_TYPES = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+] as const;
+
+const maxImageBase64Length = Math.ceil(CLOUD_FEEDBACK_MAX_IMAGE_BYTES / 3) * 4;
+
+export const cloudFeedbackCategorySchema = z.enum(["bug", "feature", "other"]);
+export type CloudFeedbackCategory = z.infer<typeof cloudFeedbackCategorySchema>;
+
+export const cloudFeedbackStatusSchema = z.enum(["open", "in_progress", "resolved", "closed"]);
+export type CloudFeedbackStatus = z.infer<typeof cloudFeedbackStatusSchema>;
+
+export const cloudFeedbackImageInputSchema = z.object({
+    name: z.string().trim().max(120).optional(),
+    mimeType: z.enum(CLOUD_FEEDBACK_IMAGE_MIME_TYPES),
+    dataBase64: z.string().min(1).max(maxImageBase64Length),
+}).strict();
+export type CloudFeedbackImageInput = z.infer<typeof cloudFeedbackImageInputSchema>;
+
+const optionalShortText = (max = 128) => z.string().trim().max(max).optional();
+
+export const cloudFeedbackDeviceSchema = z.object({
+    platform: cloudPlatformSchema,
+    appVersion: z.string().trim().min(1).max(64),
+    releaseChannel: releaseChannelSchema.optional(),
+    webBuildId: optionalShortText(128),
+    versionCode: z.number().int().positive().safe().optional(),
+    formFactor: z.enum(["web", "phone", "tablet"]).optional(),
+    syncMode: z.enum(["none", "lan", "cloud"]).optional(),
+    syncPhase: optionalShortText(32),
+    userAgent: optionalShortText(512),
+    browserPlatform: optionalShortText(128),
+    osName: optionalShortText(64),
+    osVersion: optionalShortText(128),
+    osArch: optionalShortText(64),
+    manufacturer: optionalShortText(128),
+    brand: optionalShortText(128),
+    model: optionalShortText(128),
+    marketName: optionalShortText(128),
+    deviceType: optionalShortText(64),
+    apiLevel: z.number().int().positive().safe().optional(),
+    abis: optionalShortText(160),
+    nodeVersion: optionalShortText(64),
+    electronVersion: optionalShortText(64),
+    language: optionalShortText(64),
+    timeZone: optionalShortText(64),
+    screen: optionalShortText(32),
+    viewport: optionalShortText(32),
+    devicePixelRatio: z.number().positive().max(16).optional(),
+    hardwareConcurrency: z.number().int().positive().max(1024).optional(),
+    deviceMemoryGb: z.number().positive().max(4096).optional(),
+    maxTouchPoints: z.number().int().min(0).max(256).optional(),
+    online: z.boolean().optional(),
+}).strict();
+export type CloudFeedbackDeviceInfo = z.infer<typeof cloudFeedbackDeviceSchema>;
+
+export const cloudFeedbackSubmitSchema = z.object({
+    category: cloudFeedbackCategorySchema,
+    content: z.string().trim().min(1).max(CLOUD_FEEDBACK_MAX_CONTENT_LENGTH),
+    contact: z.string().trim().max(CLOUD_FEEDBACK_MAX_CONTACT_LENGTH).optional(),
+    accountUsername: z.string().trim().max(64).optional(),
+    platform: cloudPlatformSchema,
+    appVersion: z.string().trim().min(1).max(64),
+    deviceInfo: cloudFeedbackDeviceSchema,
+    images: z.array(cloudFeedbackImageInputSchema).max(CLOUD_FEEDBACK_MAX_IMAGES).default([]),
+}).strict();
+export type CloudFeedbackSubmitInput = z.infer<typeof cloudFeedbackSubmitSchema>;
+
+export const cloudFeedbackAdminUpdateSchema = z.object({
+    status: cloudFeedbackStatusSchema,
+    adminNote: z.string().trim().max(1000).optional(),
+}).strict();
+export type CloudFeedbackAdminUpdate = z.infer<typeof cloudFeedbackAdminUpdateSchema>;
+
 export function cloudUsageDay(date = new Date()) {
     return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
