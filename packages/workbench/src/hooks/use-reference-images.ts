@@ -4,9 +4,8 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { nanoid } from "nanoid";
 import { imageBlobDimensions, readImageBlob, saveImageBlob } from "@workbench/services/image-storage";
 import type { ReferenceImage } from "@workbench/types/image";
-import { registerMediaAsset } from "@workbench/stores/use-asset-store";
 
-export function useReferenceImages(limit?: number, options?: { registerAssets?: boolean }) {
+export function useReferenceImages(limit?: number) {
     const [references, display] = useState<ReferenceImage[]>([]);
     const current = useRef(references);
     const history = useRef<AbortController | null>(null);
@@ -20,11 +19,9 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
     async function saveReferences(inputs: (ReferenceImage | File)[], signal: AbortSignal) {
         const items = await Promise.all(inputs.map(async (input): Promise<ReferenceImage> => {
             if (!(input instanceof File)) return input;
-            const { width, height } = await imageBlobDimensions(input, signal);
+            await imageBlobDimensions(input, signal);
             signal.throwIfAborted();
             const storageKey = await saveImageBlob(input);
-            if (options?.registerAssets) await registerMediaAsset({ kind: "image", storageKey, width, height, bytes: input.size, mimeType: input.type || "image/png", title: input.name, source: "参考图" })
-                .catch((error) => console.error("[assets] register reference image", error));
             return { id: nanoid(), name: input.name, type: input.type, storageKey };
         }));
         signal.throwIfAborted();
@@ -75,8 +72,7 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
 
     async function addReferenceFiles(files: File[], signal: AbortSignal) {
         try {
-            const count = await add(files.filter((file) => file.type.startsWith("image/")), signal);
-            if (count && options?.registerAssets && !signal.aborted) toast.success(`已添加 ${count} 张参考图，可在「我的资产 / 默认素材」查看`, workbenchMessageOptions.success);
+            await add(files.filter((file) => file.type.startsWith("image/")), signal);
         } catch (error) { if (!signal.aborted) toast.error("参考图片未能添加，请确认可以读取并保存文件。", workbenchMessageOptions.error); }
     }
 
@@ -88,7 +84,7 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
             if (!blobs.length) { toast.error("剪切板里的图片无法读取，请点击 + 添加图片", workbenchMessageOptions.error); return; }
             const files = blobs.map((blob, index) => new File([blob], `clipboard-${index + 1}.png`, { type: blob.type }));
             const count = await add(files, signal);
-            if (!signal.aborted) toast.success(options?.registerAssets ? `已读取 ${count} 张参考图，可在「我的资产 / 默认素材」查看` : `已读取 ${count} 张参考图`, workbenchMessageOptions.success);
+            if (!signal.aborted) toast.success(`已读取 ${count} 张参考图`, workbenchMessageOptions.success);
         } catch (error) { if (!signal.aborted) toast.error("剪切板图片未能添加，请确认可以读取并保存文件。", workbenchMessageOptions.error); }
     }
     return { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference };
