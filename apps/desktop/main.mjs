@@ -78,7 +78,12 @@ void app.whenReady().then(() => {
     host = fork(join(cli, app.isPackaged ? "dist/index.js" : "src/dev.ts"), args, {
         execPath: process.execPath,
         execArgv: app.isPackaged ? [] : ["--import", pathToFileURL(createRequire(join(cli, "package.json")).resolve("tsx")).href],
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", INFINITE_CANVAS_DESKTOP_HOST: "1" },
+        env: {
+            ...process.env,
+            ELECTRON_RUN_AS_NODE: "1",
+            INFINITE_CANVAS_DESKTOP_HOST: "1",
+            ...(process.versions.electron ? { INFINITE_CANVAS_ELECTRON_VERSION: process.versions.electron } : {}),
+        },
         stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
     host.on("message", (message) => {

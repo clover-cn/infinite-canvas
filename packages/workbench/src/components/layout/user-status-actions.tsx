@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { Ellipsis, Info, Moon, Network, Puzzle, Sun } from "lucide-react";
+import { Ellipsis, Info, MessageSquarePlus, Moon, Network, Puzzle, Sun } from "lucide-react";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
@@ -18,6 +18,7 @@ import { AppAnnouncement } from "./app-announcement";
 import { LanSyncDialog } from "./lan-sync-dialog";
 import { CloudSyncDialog } from "./cloud-sync-dialog";
 import { CloudAccountDialog } from "./cloud-account-dialog";
+import { FeedbackDialog } from "./feedback-dialog";
 import { VersionReleaseModal } from "./version-release-modal";
 import { hasCloudService } from "@workbench/services/cloud-service";
 import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
@@ -33,7 +34,7 @@ registerBuiltinCanvasLeadingActions();
 
 /** 手机竖屏及窄窗口断点（< 640px），收起次高频顶栏图标避免溢出裁切。 */
 const COMPACT_STATUS_QUERY = "(max-width: 39.99rem)";
-const COMPACT_DEDICATED_ACTION_IDS = new Set(["builtin:config", "builtin:theme", "builtin:docs", "builtin:version"]);
+const COMPACT_DEDICATED_ACTION_IDS = new Set(["builtin:config", "builtin:theme", "builtin:docs", "builtin:feedback", "builtin:version"]);
 const compactMenuItemClassName = "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0";
 
 function useCompactStatusBar() {
@@ -70,18 +71,20 @@ type CompactStatusOverflowProps = {
 function CompactStatusOverflow({ style, showCloudSync, lanSyncStatus, theme, visibleActions, binding }: CompactStatusOverflowProps) {
     const [menuOpen, setMenuOpen] = useState(false);
     const [lanSyncOpen, setLanSyncOpen] = useState(false);
+    const [feedbackOpen, setFeedbackOpen] = useState(false);
     const version = useVersionCheck();
     const actionMap = new Map(visibleActions.map((row) => [row.item.id, row]));
     const configRow = actionMap.get("builtin:config");
     const themeRow = actionMap.get("builtin:theme");
     const docsRow = actionMap.get("builtin:docs");
+    const feedbackRow = actionMap.get("builtin:feedback");
     const versionRow = actionMap.get("builtin:version");
     const extraRows = visibleActions.filter(({ item }) => !COMPACT_DEDICATED_ACTION_IDS.has(item.id));
     const hostSharing = storage.kind === "server" && Boolean(lanSyncStatus.hostSharing);
     const lanConnected = hostSharing || (lanSyncStatus.kind === "lan" && lanSyncStatus.phase === "online");
     const showBadgeDot = Boolean(versionRow) && version.hasNewVersion;
     const hasPrimaryGroup = showCloudSync || Boolean(configRow) || Boolean(themeRow) || extraRows.length > 0;
-    const hasSecondaryGroup = Boolean(docsRow) || Boolean(versionRow);
+    const hasSecondaryGroup = Boolean(docsRow) || Boolean(feedbackRow) || Boolean(versionRow);
 
     if (!hasPrimaryGroup && !hasSecondaryGroup) return null;
 
@@ -222,6 +225,22 @@ function CompactStatusOverflow({ style, showCloudSync, lanSyncStatus, theme, vis
                         </div>
                     )}
 
+                    {feedbackRow && (
+                        <div data-application-action={feedbackRow.item.id} onClickCapture={createGuard(feedbackRow)} onAuxClickCapture={createGuard(feedbackRow)}>
+                            <button
+                                type="button"
+                                className={compactMenuItemClassName}
+                                onClick={() => {
+                                    setMenuOpen(false);
+                                    setFeedbackOpen(true);
+                                }}
+                            >
+                                <MessageSquarePlus />
+                                <span className="flex-1 truncate">意见反馈</span>
+                            </button>
+                        </div>
+                    )}
+
                     {versionRow && (
                         <div data-application-action={versionRow.item.id} onClickCapture={createGuard(versionRow)} onAuxClickCapture={createGuard(versionRow)}>
                             <button
@@ -245,6 +264,7 @@ function CompactStatusOverflow({ style, showCloudSync, lanSyncStatus, theme, vis
             </PopoverContent>
         </Popover>
         {showCloudSync && <LanSyncDialog className={applicationActionClassName} style={style} open={lanSyncOpen} onOpenChange={setLanSyncOpen} hideTrigger />}
+        {feedbackRow && <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} hideTrigger />}
         {versionRow && <VersionReleaseModal state={version} hideTrigger />}
     </>;
 }

@@ -81,10 +81,19 @@ export type LocalCloudState = {
     sharedProjects: Record<string, string[]>;
 };
 
+export type LocalHostSystem = {
+    osName?: string;
+    osVersion?: string;
+    osArch?: string;
+    nodeVersion?: string;
+    electronVersion?: string;
+};
+
 export type LocalLanState = {
     sharing: boolean;
     hostAddress?: string;
     platform?: "cli" | "desktop";
+    hostSystem?: LocalHostSystem;
     cloudReleaseChannel?: string;
     client: { phase: "idle" | "connecting" | "online" | "offline" | "unauthorized"; address?: string; error?: string; saved: boolean };
     cloud?: LocalCloudState;
@@ -100,6 +109,7 @@ type Status = {
     hostAddress?: string;
     savedLan?: boolean;
     localPlatform?: "cli" | "desktop";
+    localHostSystem?: LocalHostSystem;
     cloudReleaseChannel?: string;
     cloudServiceUrl?: string;
     cloudAccount?: CloudAccountInfo | null;
@@ -216,6 +226,7 @@ export function receiveLocalLanState(state: LocalLanState) {
         hostAddress: state.hostAddress,
         savedLan: state.client.saved,
         localPlatform: state.platform ?? "cli",
+        localHostSystem: state.hostSystem,
         cloudReleaseChannel: state.cloudReleaseChannel || "stable",
         cloudServiceUrl: state.cloud?.serviceUrl ?? "",
         cloudAccount: state.cloud?.account ?? null,

@@ -12,7 +12,7 @@ export type NetworkAdapter = {
      * 将外部地址映射到当前入口的请求路径，本地素材地址保持不变。
      */
     url: (url: string, mode?: "sync") => string;
-    request?: (url: string, init?: RequestInit, purpose?: "model" | "download" | "media" | "object-upload" | "lan-sync" | "usage" | "cloud-sync" | "cloud-asset", transfer?: NativeTransfer) => Promise<Response>;
+    request?: (url: string, init?: RequestInit, purpose?: "model" | "download" | "media" | "object-upload" | "lan-sync" | "usage" | "feedback" | "cloud-sync" | "cloud-asset", transfer?: NativeTransfer) => Promise<Response>;
 };
 
 export let network: NetworkAdapter;

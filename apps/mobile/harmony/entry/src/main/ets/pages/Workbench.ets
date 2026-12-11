@@ -44,6 +44,14 @@ interface WorkbenchDevice {
   platform: string;
   versionCode?: number;
   versionName?: string;
+  manufacturer?: string;
+  brand?: string;
+  marketName?: string;
+  model?: string;
+  deviceType?: string;
+  osName?: string;
+  osVersion?: string;
+  apiLevel?: number;
 }
 
 const contentTypes = new Map<string, string>()
@@ -241,8 +249,20 @@ struct Workbench {
     const response = new WebResourceResponse();
     response.setResponseEncoding('utf-8');
     if (requestUrl === PREVIEW_ORIGIN + '_native/device') {
-      const device: WorkbenchDevice = { formFactor: deviceInfo.deviceType === 'tablet' ? 'tablet' : 'phone', platform: 'harmony',
-        versionCode: this.appInfo?.versionCode, versionName: this.appInfo?.versionName };
+      const device: WorkbenchDevice = {
+        formFactor: deviceInfo.deviceType === 'tablet' ? 'tablet' : 'phone',
+        platform: 'harmony',
+        versionCode: this.appInfo?.versionCode,
+        versionName: this.appInfo?.versionName,
+        manufacturer: deviceInfo.manufacture,
+        brand: deviceInfo.brand,
+        marketName: deviceInfo.marketName,
+        model: deviceInfo.productModel,
+        deviceType: deviceInfo.deviceType,
+        osName: 'HarmonyOS',
+        osVersion: deviceInfo.osFullName,
+        apiLevel: deviceInfo.sdkApiVersion
+      };
       response.setResponseMimeType('application/json');
       response.setResponseData(JSON.stringify(device));
       response.setResponseCode(200);

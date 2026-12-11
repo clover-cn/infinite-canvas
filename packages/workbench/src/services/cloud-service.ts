@@ -1,8 +1,21 @@
-import { CLOUD_ANNOUNCEMENT_PATH, cloudAnnouncementSchema, cloudReleaseSchema, cloudUsageDay, releaseChannelSchema, releaseVersionSchema, type CloudRelease } from "@infinite-canvas/shared/cloud-service";
+import {
+    CLOUD_ANNOUNCEMENT_PATH,
+    CLOUD_FEEDBACK_PATH,
+    cloudAnnouncementSchema,
+    cloudReleaseSchema,
+    cloudUsageDay,
+    releaseChannelSchema,
+    releaseVersionSchema,
+    type CloudFeedbackCategory,
+    type CloudFeedbackDeviceInfo,
+    type CloudFeedbackImageInput,
+    type CloudRelease,
+} from "@infinite-canvas/shared/cloud-service";
 import { APP_VERSION } from "@workbench/constant/env";
 import { network } from "./network/runtime";
+import { getLanSyncStatus } from "./storage/lan-sync";
 import { isCloudSyncEnabled, onCloudSyncChange, setCloudServerAddress } from "./cloud-runtime";
-import { isNativeWorkbench, nativeAppVersion } from "./workbench-device";
+import { isNativeWorkbench, nativeAppVersion, nativeDeviceDetails, workbenchFormFactor } from "./workbench-device";
 
 type NativeUpdateBridge = {
     postMessage?: (value: string) => void;
@@ -90,12 +103,135 @@ export function initializeCloudService(base: string, channel: string, webBuildId
     report();
 }
 
-function request(path: string, init: RequestInit, purpose: "download" | "usage") {
+function request(path: string, init: RequestInit, purpose: "download" | "usage" | "feedback") {
     const url = configuration!.base + path;
     if (isNativeWorkbench() && network?.request) return network.request(url, init, purpose);
     // CLI 与桌面端经本地服务代理请求云服务，避免浏览器 localhost Origin 触发云端白名单拒绝。
     if (network?.kind === "server") return fetch(network.url(url, "sync"), { ...init, credentials: "omit" });
     return fetch(url, { ...init, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
+}
+
+function clampText(value: string | undefined, max: number) {
+    const trimmed = value?.trim();
+    return trimmed ? trimmed.slice(0, max) : undefined;
+}
+
+function detectBrowserOsName(ua: string, browserPlatform: string | undefined) {
+    const source = `${browserPlatform ?? ""} ${ua}`.toLowerCase();
+    if (source.includes("harmony")) return "HarmonyOS";
+    if (source.includes("android")) return "Android";
+    if (source.includes("iphone") || source.includes("ipad") || source.includes("ios")) return "iOS";
+    if (source.includes("win")) return "Windows";
+    if (source.includes("mac")) return "macOS";
+    if (source.includes("linux")) return "Linux";
+    return undefined;
+}
+
+/** 采集当前客户端的设备与运行环境信息，用于意见反馈排查问题。 */
+export function collectFeedbackDeviceInfo(): CloudFeedbackDeviceInfo {
+    const lanSync = getLanSyncStatus();
+    const platform = currentPlatform() ?? "web";
+    const appVersion = clampText(cloudClientVersion(), 64) ?? APP_VERSION;
+    const nav = typeof navigator !== "undefined" ? navigator : undefined;
+    const uaData = (nav as (Navigator & { userAgentData?: { platform?: string } }) | undefined)?.userAgentData;
+    const browserPlatform = clampText(uaData?.platform || nav?.platform, 128);
+    const userAgent = clampText(nav?.userAgent, 512);
+    const hostSystem = lanSync.localHostSystem;
+    const nativeInfo = nativeDeviceDetails;
+
+    const info: CloudFeedbackDeviceInfo = {
+        platform,
+        appVersion,
+        ...(configuration?.channel ? { releaseChannel: configuration.channel } : {}),
+        ...(platform === "web" && configuration?.webBuildId ? { webBuildId: clampText(configuration.webBuildId, 128) } : {}),
+        ...(nativeAppVersion?.versionCode ? { versionCode: nativeAppVersion.versionCode } : {}),
+        formFactor: workbenchFormFactor(),
+        syncMode: lanSync.kind ?? "none",
+        syncPhase: clampText(lanSync.phase, 32),
+        ...(userAgent ? { userAgent } : {}),
+        ...(browserPlatform ? { browserPlatform } : {}),
+        osName: clampText(nativeInfo?.osName || hostSystem?.osName || detectBrowserOsName(userAgent ?? "", browserPlatform), 64),
+        osVersion: clampText(nativeInfo?.osVersion || hostSystem?.osVersion, 128),
+        osArch: clampText(hostSystem?.osArch, 64),
+        manufacturer: clampText(nativeInfo?.manufacturer, 128),
+        brand: clampText(nativeInfo?.brand, 128),
+        model: clampText(nativeInfo?.model, 128),
+        marketName: clampText(nativeInfo?.marketName, 128),
+        deviceType: clampText(nativeInfo?.deviceType, 64),
+        ...(nativeInfo?.apiLevel ? { apiLevel: nativeInfo.apiLevel } : {}),
+        abis: clampText(nativeInfo?.abis, 160),
+        nodeVersion: clampText(hostSystem?.nodeVersion, 64),
+        electronVersion: clampText(hostSystem?.electronVersion, 64),
+        language: clampText(nav?.language, 64),
+        timeZone: clampText(Intl.DateTimeFormat().resolvedOptions().timeZone, 64),
+        ...(typeof window !== "undefined" && window.screen?.width && window.screen?.height
+            ? { screen: `${window.screen.width}x${window.screen.height}` }
+            : {}),
+        ...(typeof window !== "undefined" && window.innerWidth && window.innerHeight
+            ? { viewport: `${window.innerWidth}x${window.innerHeight}` }
+            : {}),
+        ...(typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+            ? { devicePixelRatio: Number(window.devicePixelRatio.toFixed(2)) }
+            : {}),
+        ...(nav && Number.isInteger(nav.hardwareConcurrency) && nav.hardwareConcurrency > 0
+            ? { hardwareConcurrency: nav.hardwareConcurrency }
+            : {}),
+        ...(nav && typeof (nav as Navigator & { deviceMemory?: number }).deviceMemory === "number" && (nav as Navigator & { deviceMemory?: number }).deviceMemory! > 0
+            ? { deviceMemoryGb: (nav as Navigator & { deviceMemory?: number }).deviceMemory }
+            : {}),
+        ...(nav && Number.isInteger(nav.maxTouchPoints) && nav.maxTouchPoints >= 0
+            ? { maxTouchPoints: nav.maxTouchPoints }
+            : {}),
+        ...(nav && typeof nav.onLine === "boolean" ? { online: nav.onLine } : {}),
+    };
+
+    for (const key of Object.keys(info) as (keyof CloudFeedbackDeviceInfo)[]) {
+        if (info[key] === undefined) delete info[key];
+    }
+    return info;
+}
+
+/** 向云服务提交意见反馈及附带的截图与设备信息。 */
+export async function submitCloudFeedback(input: {
+    category: CloudFeedbackCategory;
+    content: string;
+    contact?: string;
+    images: CloudFeedbackImageInput[];
+    deviceInfo?: CloudFeedbackDeviceInfo;
+}, signal?: AbortSignal) {
+    if (!configuration) throw new Error("当前环境未配置云服务地址，无法提交反馈。");
+    const deviceInfo = input.deviceInfo ?? collectFeedbackDeviceInfo();
+    const accountUsername = clampText(getLanSyncStatus().cloudAccount?.username, 64);
+    const payload = {
+        category: input.category,
+        content: input.content.trim(),
+        ...(input.contact?.trim() ? { contact: input.contact.trim() } : {}),
+        ...(accountUsername ? { accountUsername } : {}),
+        platform: deviceInfo.platform,
+        appVersion: deviceInfo.appVersion,
+        deviceInfo,
+        images: input.images,
+    };
+
+    const response = await request(CLOUD_FEEDBACK_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal,
+    }, "feedback");
+
+    if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string | { message?: string } } | null;
+        const serverMessage = typeof body?.error === "string" ? body.error : undefined;
+        if (serverMessage) throw new Error(serverMessage);
+        if (response.status === 413) throw new Error("上传的图片体积超过允许上限，请精简后重试。");
+        if (response.status === 429) throw new Error("提交过于频繁，请稍后再试。");
+        if (response.status === 507) throw new Error("服务端附件存储空间已满，请稍后重试或移除图片后提交。");
+        if (response.status === 400) throw new Error("反馈内容或附件格式有误，请检查后重试。");
+        throw new Error(`提交失败（${response.status}），请检查网络连接后重试。`);
+    }
+
+    return await response.json() as { id: string; createdAt: string };
 }
 
 export async function fetchCloudRelease(signal?: AbortSignal) {

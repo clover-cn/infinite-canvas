@@ -121,6 +121,7 @@ internal class NativeHttp(private val media: NativeMedia) {
                     "download", "media" -> method == "GET" && headers.length() == 0 && parts.isEmpty() && (purpose == "media") == (destination != null)
                     "object-upload" -> method == "PUT" && destination == null && (parts.singleOrNull() as? BodyPart.Media)?.base64 == false
                     "usage" -> method == "POST" && destination == null && body != null && endpoint.rawPath.endsWith("/v1/usage")
+                    "feedback" -> method == "POST" && destination == null && body != null && endpoint.rawPath.endsWith("/v1/feedback")
                     "cloud-sync" -> endpoint.rawPath.contains("/v1/sync/") && endpoint.rawQuery == null && destination == null &&
                         parts.none { it is BodyPart.Media } && method in setOf("GET", "POST", "PUT", "DELETE") && (method != "GET" && method != "DELETE" || parts.isEmpty())
                     "cloud-asset" -> cipher != null &&
@@ -143,7 +144,7 @@ internal class NativeHttp(private val media: NativeMedia) {
                     val field = headers.getJSONArray(index)
                     val name = field.getString(0)
                     val allow = when (purpose) {
-                        "object-upload", "usage" -> name == "content-type"
+                        "object-upload", "usage", "feedback" -> name == "content-type"
                         "lan-sync" -> name in syncHeaders
                         "cloud-sync" -> name in cloudSyncHeaders
                         else -> name in modelHeaders

@@ -53,7 +53,7 @@ export function createMobileNetwork(): NetworkAdapter {
             signal?.throwIfAborted();
             const id = crypto.randomUUID();
             const route = "/_native/http/" + id;
-            const headers = purpose === "model" || purpose === "object-upload" || purpose === "lan-sync" || purpose === "usage" || purpose === "cloud-sync"
+            const headers = purpose === "model" || purpose === "object-upload" || purpose === "lan-sync" || purpose === "usage" || purpose === "feedback" || purpose === "cloud-sync"
                 ? [...new Headers(init?.headers)] : [];
             const payload = JSON.stringify({ id, url, purpose, method: init?.method ?? "GET", headers, body: init?.body ?? null, ...transfer });
             const abort = () => cancel(id);

@@ -1,6 +1,7 @@
 import { ModelTasks } from "./models/tasks.js";
 import { PluginManager } from "./plugins/manager.js";
 import { access } from "node:fs/promises";
+import { release as osRelease } from "node:os";
 import path from "node:path";
 import { createServer, type Server } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
@@ -39,7 +40,16 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     let changeLan = Promise.resolve();
     let closeSockets: (() => void) | undefined;
     let stopping: Promise<void> | undefined;
-    const lanSnapshot = () => ({ sharing: Boolean(lan), hostAddress: lan?.access.origin, platform, cloudReleaseChannel, client: lanClient.status(), cloud: cloudClient.status() });
+    const hostSystem = {
+        osName: process.platform,
+        osVersion: osRelease(),
+        osArch: process.arch,
+        nodeVersion: process.versions.node,
+        ...(process.env.INFINITE_CANVAS_ELECTRON_VERSION || process.versions.electron
+            ? { electronVersion: process.env.INFINITE_CANVAS_ELECTRON_VERSION || process.versions.electron }
+            : {}),
+    };
+    const lanSnapshot = () => ({ sharing: Boolean(lan), hostAddress: lan?.access.origin, platform, hostSystem, cloudReleaseChannel, client: lanClient.status(), cloud: cloudClient.status() });
     const notifyLanState = () => {
         const snapshot = lanSnapshot();
         for (const listener of lanStateListeners) listener(snapshot);

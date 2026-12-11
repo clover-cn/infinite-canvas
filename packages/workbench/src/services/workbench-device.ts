@@ -1,6 +1,26 @@
 const nativeOrigin = "https://canvas-preview.invalid";
 let device: "web" | "phone" | "tablet" = "web";
+export type NativeDeviceDetails = {
+    manufacturer?: string;
+    brand?: string;
+    marketName?: string;
+    model?: string;
+    deviceType?: string;
+    osName?: string;
+    osVersion?: string;
+    apiLevel?: number;
+    abis?: string;
+};
 export let nativeAppVersion: { platform: "android" | "harmony"; versionCode: number; versionName: string } | undefined;
+export let nativeDeviceDetails: NativeDeviceDetails | undefined;
+
+function nonEmptyString(value: unknown) {
+    return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+export function workbenchFormFactor() {
+    return device;
+}
 
 export function isNativeWorkbench() {
     return import.meta.env?.MODE === "mobile-preview" && location.origin === nativeOrigin;
@@ -44,6 +64,17 @@ export async function loadWorkbenchDevice() {
         if ((info.platform === "android" || info.platform === "harmony") && Number.isSafeInteger(info.versionCode) && typeof info.versionName === "string") {
             nativeAppVersion = { platform: info.platform, versionCode: info.versionCode, versionName: info.versionName };
         }
+        nativeDeviceDetails = {
+            manufacturer: nonEmptyString(info.manufacturer),
+            brand: nonEmptyString(info.brand),
+            marketName: nonEmptyString(info.marketName),
+            model: nonEmptyString(info.model),
+            deviceType: nonEmptyString(info.deviceType),
+            osName: nonEmptyString(info.osName),
+            osVersion: nonEmptyString(info.osVersion),
+            apiLevel: Number.isSafeInteger(info.apiLevel) && info.apiLevel > 0 ? info.apiLevel : undefined,
+            abis: nonEmptyString(info.abis),
+        };
     } catch {
         // 未识别的原生设备使用手机入口。
     }

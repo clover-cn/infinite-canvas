@@ -9,6 +9,10 @@ import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { hasCloudService } from "@workbench/services/cloud-service";
+import { getLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { storage } from "@workbench/services/storage/runtime";
+import { FeedbackDialog } from "./feedback-dialog";
 import { VersionReleaseModal } from "./version-release-modal";
 
 export const applicationActionClassName = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-stone-600 transition-colors hover:bg-black/5 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-40 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-white [&_svg]:size-4";
@@ -26,6 +30,7 @@ export function registerBuiltinApplicationActions() {
                 const style = target.variant === "canvas" ? { color: canvasThemes[theme].node.text } : undefined;
                 const themeTitle = theme === "dark" ? "切换到浅色主题" : "切换到深色主题";
                 const canvasScope = target.canvasScope;
+                const showFeedback = storage.kind === "server" ? Boolean(getLanSyncStatus().cloudServiceUrl) : hasCloudService();
                 return [
                     { id: "builtin:config", type: "action", title: "配置", icon: <Settings2 className="size-4" />, hidden: !target.showConfig, run: () => {
                         ctx.scope.signal.throwIfAborted();
@@ -36,6 +41,7 @@ export function registerBuiltinApplicationActions() {
                         useThemeStore.getState().setTheme(next);
                     }} className={applicationActionClassName} style={style} aria-label={themeTitle} title={themeTitle} /> },
                     { id: "builtin:docs", type: "external", title: "文档", icon: <BookOpen className="size-4" />, href: DOCS_URL },
+                    { id: "builtin:feedback", type: "content", title: "意见反馈", hidden: !showFeedback, content: <FeedbackDialog className={applicationActionClassName} style={style} /> },
                     { id: "builtin:version", type: "content", title: "查看版本更新", content: <VersionReleaseModal style={style} /> },
                     ...items,
                     ...(canvasScope ? [
