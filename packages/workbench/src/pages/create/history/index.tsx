@@ -54,13 +54,13 @@ export default function CreateHistoryPage() {
         }
     };
 
-    return <main className="h-full overflow-y-auto bg-background text-foreground">
-        <div className="mx-auto w-full max-w-6xl px-6 py-10">
-            <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
-                <div>
+    return <main className="h-full overflow-x-hidden overflow-y-auto bg-background text-foreground">
+        <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-10">
+            <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4 sm:gap-4 sm:pb-6">
+                <div className="min-w-0">
                     <p className="text-xs text-muted-foreground">创作</p>
-                    <h1 className="mt-2 text-2xl font-semibold tracking-tight">对话历史</h1>
-                    <p className="mt-2 text-sm text-muted-foreground">{hydrated ? `共 ${sessions.length} 条对话` : "正在读取对话..."}</p>
+                    <h1 className="mt-1 text-xl font-semibold tracking-tight sm:mt-2 sm:text-2xl">对话历史</h1>
+                    <p className="mt-1 text-xs text-muted-foreground sm:mt-2 sm:text-sm">{hydrated ? `共 ${sessions.length} 条对话` : "正在读取对话..."}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {selectedIds.length ? <Button type="button" size="sm" variant="outline" onClick={() => setDeleteIds(selectedIds)}>删除选中</Button> : null}
@@ -68,9 +68,9 @@ export default function CreateHistoryPage() {
                     <Button type="button" size="sm" onClick={() => navigate("/")}><Plus className="size-4" />新建对话</Button>
                 </div>
             </header>
-            {hydrated && sessions.length ? <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {hydrated && sessions.length ? <div className="mt-4 grid grid-cols-1 gap-2.5 sm:mt-6 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
                 {sessions.map((session) => <SessionCard key={session.id} session={session} selected={selectedIds.includes(session.id)} onToggle={toggleSelected} onRename={rename} onDelete={(item) => setDeleteIds([item.id])} />)}
-            </div> : hydrated ? <div className="mt-6 rounded-xl border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">还没有创作对话</div> : null}
+            </div> : hydrated ? <div className="mt-4 rounded-xl border border-dashed border-border px-6 py-12 text-center text-sm text-muted-foreground sm:mt-6 sm:py-16">还没有创作对话</div> : null}
         </div>
         <Dialog.Root open={deleteIds.length > 0} onOpenChange={(open) => { if (!open) closeDelete(); }}>
             <Dialog.Portal>
