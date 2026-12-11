@@ -31,6 +31,7 @@ import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
 import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
 import { agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
+import { collectAgentImages, describeAgentImages } from "./create-agent-images";
 import { useCreateAgent } from "./use-create-agent";
 import { CreateAgentConversation } from "./components/create-agent-conversation";
 import { CreateComposer } from "./components/create-composer";
@@ -248,7 +249,7 @@ export default function CreatePage() {
         else await generation.generateAudio(options);
     };
 
-    const confirmAgentGeneration = async (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => {
+    const confirmAgentGeneration = async (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>, selectedReferences: ReferenceImage[]) => {
         if (!agentThread || remoteTurn) return;
         const input = item.input && typeof item.input === "object" && "prompt" in item.input ? (item.input as { prompt?: unknown }).prompt : "";
         const text = typeof input === "string" ? input.trim() : "";
@@ -259,14 +260,14 @@ export default function CreatePage() {
         let logId: string | undefined;
         let linked = Promise.resolve();
         const options = {
-            prompt: text, sessionId: agentThread.id, references: item.references ?? [], overrides,
+            prompt: text, sessionId: agentThread.id, references: kind === "audio" ? [] : selectedReferences, overrides,
             onLog: (log: CreateLog) => {
                 logId = log.id;
                 linked = patch((current) => ({ ...current, logId: log.id })).catch((error) => console.error("[create-agent] save generation link", error));
             },
         };
         try {
-            await patch((current) => ({ ...current, status: "generating" }));
+            await patch((current) => ({ ...current, status: "generating", ...(kind === "audio" ? {} : { references: selectedReferences }) }));
             if (kind === "image") await generation.generateImage(options);
             else if (kind === "video") await generation.generateVideo(options);
             else await generation.generateAudio(options);
@@ -278,24 +279,48 @@ export default function CreatePage() {
             const stored = pageSignal.current.signal.aborted ? null : kind === "image" ? await storage.imageRecords.getItem<ImageLog>(logId)
                 : kind === "video" ? await storage.videoRecords.getItem<VideoLog>(logId)
                     : await storage.audioRecords.getItem<AudioLog>(logId);
-            const image = kind === "image" ? (stored as ImageLog | null)?.images?.[0] : undefined;
             const label = kind === "image" ? "图片" : kind === "video" ? "视频" : "音频";
             const imageLog = stored as ImageLog | null;
             const videoLog = stored as VideoLog | null;
             const audioLog = stored as AudioLog | null;
+            const outputImages: ReferenceImage[] = kind === "image" && imageLog?.images.length
+                ? imageLog.images.map((img, index) => ({
+                    id: img.id,
+                    name: imageLog.images.length > 1 ? `生成结果 ${index + 1}.png` : "生成结果.png",
+                    type: img.mimeType || "image/png",
+                    storageKey: img.storageKey,
+                    ...(img.storageKey ? {} : { dataUrl: img.dataUrl }),
+                }))
+                : [];
             const completed = kind === "image" ? Boolean(imageLog?.images.length) : kind === "video" ? Boolean(videoLog?.video) : Boolean(audioLog?.audio);
             const failureMessage = kind === "image"
                 ? imageLog?.slots.flatMap((slot) => slot.error ? [slot.error] : [])[0]
                 : kind === "video" ? videoLog?.error : audioLog?.error;
             const failed = kind === "image" ? imageLog?.status === "failed" || (Boolean(failureMessage) && !imageLog?.images.length) : videoLog?.status === "failed" || audioLog?.status === "failed";
-            // 先把卡片状态落盘，再启动续跑；续跑会以当前会话为快照，晚到的状态更新会被旧快照覆盖。
-            await patch((current) => ({ ...current, status: "done", logId: logId ?? current.logId }));
+            // 先把卡片状态与生成结果落盘，再启动续跑；续跑会以当前会话为快照，晚到的状态更新会被旧快照覆盖。
+            await patch((current) => ({ ...current, status: "done", logId: logId ?? current.logId, ...(outputImages.length ? { outputs: outputImages } : {}) }));
             if (!pageSignal.current.signal.aborted && (completed || failed)) {
-                const references = completed && image ? [{ id: image.id, name: "生成结果.png", type: image.mimeType, storageKey: image.storageKey, ...(image.storageKey ? {} : { dataUrl: image.dataUrl }) }] : item.references ?? [];
+                const nextItems = agentThread.items.map((current) => current.id === item.id && current.role === "tool"
+                    ? { ...current, status: "done" as const, logId: logId ?? current.logId, ...(kind === "audio" ? {} : { references: selectedReferences }), ...(outputImages.length ? { outputs: outputImages } : {}) }
+                    : current);
+                const legacyOutputs = new Map<string, ReferenceImage[]>(
+                    entries.filter((entry): entry is ImageLog => entry.kind === "image" && entry.images.length > 0).map((entry) => [
+                        entry.id,
+                        entry.images.map((img, index) => ({
+                            id: img.id,
+                            name: entry.images.length > 1 ? `生成结果 ${index + 1}.png` : "生成结果.png",
+                            type: img.mimeType || "image/png",
+                            storageKey: img.storageKey,
+                            ...(img.storageKey ? {} : { dataUrl: img.dataUrl }),
+                        })),
+                    ]),
+                );
+                const outputLabels = completed && outputImages.length ? describeAgentImages(outputImages, collectAgentImages(nextItems, legacyOutputs)) : [];
+                const nextReferences = completed && outputImages.length ? outputImages : selectedReferences;
                 const note = completed
-                    ? `用户已确认并完成了这次${label}生成，结果已写入创作记录${image ? "，生成结果已作为参考图带入" : ""}。请继续执行规划中的后续步骤；需要继续生成时直接创建新的待确认卡片。`
+                    ? `用户已确认并完成了这次${label}生成，结果已写入创作记录${outputLabels.length ? `，生成结果编号：${outputLabels.join("、")}` : ""}。请继续执行规划中的后续步骤；${outputLabels.length ? "需要继续基于已有图片修改或生成视频时，请在 generate_image / generate_video 的 referenceIds 中传入对应编号" : "需要继续生成时直接创建新的待确认卡片"}。`
                     : `用户确认了这次${label}生成，但生成失败了${failureMessage ? `：${failureMessage}` : ""}。请向用户说明原因并给出可执行的下一步（调整参数、更换模型或重试）；需要重试时重新创建待确认卡片，不要声称已经生成。`;
-                void agent.continueGeneration(agentThread.id, note, { references });
+                void agent.continueGeneration(agentThread.id, note, { references: nextReferences });
             }
         } catch (error) {
             console.error("[create-agent] confirm generation", error);

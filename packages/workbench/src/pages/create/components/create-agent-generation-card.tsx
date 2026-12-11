@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock3, Image as ImageIcon, LoaderCircle, Music, SlidersHorizontal, Video, XCircle } from "lucide-react";
+import { CheckCircle2, Clock3, Image as ImageIcon, LoaderCircle, Music, SlidersHorizontal, Video, X, XCircle } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
@@ -15,6 +15,7 @@ import { clampVideoSeconds, computeMediaSize, computeVideoSize } from "@workbenc
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { CreateAgentItem } from "@workbench/services/create/agent-logs";
 import type { CreateLog } from "@workbench/services/create/logs";
+import type { ReferenceImage } from "@workbench/types/image";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
 
 type GenerationKind = "image" | "video" | "audio";
@@ -86,13 +87,14 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
     config: AiConfig;
     log?: CreateLog;
     actions: CreateEntryActions;
-    onConfirm: (overrides: Partial<AiConfig>) => Promise<void>;
+    onConfirm: (overrides: Partial<AiConfig>, references: ReferenceImage[]) => Promise<void>;
     onReject: () => void;
 }) {
     const kind = kindOf(item.toolName);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const [values, setValues] = useState<Partial<AiConfig>>(() => draftValues(kind, item.input, config));
+    const [cardReferences, setCardReferences] = useState<ReferenceImage[]>(() => item.references ?? []);
     const [busy, setBusy] = useState(false);
     if (!kind) return null;
     const meta = kindMeta[kind];
@@ -102,6 +104,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
     const displayStatus = log ? (log.status === "success" ? "done" : log.status === "failed" || log.status === "interrupted" ? "failed" : "generating") : item.status;
     const status = statusMeta[displayStatus];
     const compact = Boolean(log) || item.status === "rejected";
+    const displayedReferences = compact ? (item.references ?? []) : cardReferences;
     const StatusIcon = status.icon;
     const Icon = meta.icon;
     const disabled = busy || item.status === "running" || item.status === "generating";
@@ -125,9 +128,19 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                 {prompt ? (compact
                     ? <div className="rounded-lg bg-muted/40 px-3 py-2"><p className="line-clamp-2 overflow-hidden break-words text-sm leading-6 text-muted-foreground" style={{ maxHeight: "3rem" }} title={prompt}>{prompt.replace(/\s+/g, " ")}</p></div>
                     : <p className="whitespace-pre-wrap break-words rounded-lg bg-muted/40 px-3 py-2 text-sm leading-6">{prompt}</p>) : null}
-                {item.references?.length ? <div className="flex flex-wrap items-center gap-2">
-                    {item.references.map((reference) => <div key={reference.id} className={`${compact ? "size-10" : "size-12"} shrink-0 overflow-hidden rounded-lg border bg-muted`} title={reference.name}>
-                        {reference.storageKey ? <ImageThumbnail storageKey={reference.storageKey} alt={reference.name} className="size-full" /> : reference.url || reference.dataUrl ? <img src={reference.url || reference.dataUrl} alt={reference.name} className="size-full object-cover" /> : null}
+                {displayedReferences.length ? <div className="flex flex-wrap items-center gap-2">
+                    {displayedReferences.map((reference) => <div key={reference.id} className={`group relative ${compact ? "size-10" : "size-12"} shrink-0 overflow-hidden rounded-lg border bg-muted`} title={reference.name}>
+                        <button type="button" className="block size-full cursor-zoom-in" aria-label={`查看参考图 ${reference.name}`} onClick={() => actions.onPreviewReference(reference, displayedReferences)}>
+                            {reference.storageKey ? <ImageThumbnail storageKey={reference.storageKey} alt={reference.name} className="size-full" /> : reference.url || reference.dataUrl ? <img src={reference.url || reference.dataUrl} alt={reference.name} className="size-full object-cover" /> : null}
+                        </button>
+                        {!compact && !disabled ? <button
+                            type="button"
+                            aria-label={`移除参考图 ${reference.name}`}
+                            onClick={() => setCardReferences((current) => current.filter((entry) => entry.id !== reference.id))}
+                            className="absolute right-0.5 top-0.5 rounded-full bg-background/90 p-0.5 text-foreground shadow-sm transition hover:bg-background"
+                        >
+                            <X className="size-3" />
+                        </button> : null}
                     </div>)}
                 </div> : null}
                 {compact ? (item.status === "rejected" ? <p className="text-xs text-muted-foreground">已拒绝这张生成卡片，等 Agent 调整后续操作。</p> : null) : <>
@@ -153,7 +166,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                         <Button type="button" size="sm" disabled={disabled || !prompt} aria-busy={disabled} onClick={async () => {
                             if (busy) return;
                             setBusy(true);
-                            try { await onConfirm(values); } finally { setBusy(false); }
+                            try { await onConfirm(values, cardReferences); } finally { setBusy(false); }
                         }}>
                             {disabled ? <LoaderCircle className="size-4 animate-spin" /> : null}
                             {item.status === "generating" ? "生成中…" : "确认生成"}

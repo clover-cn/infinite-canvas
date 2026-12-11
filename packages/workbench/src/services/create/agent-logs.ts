@@ -7,9 +7,9 @@ import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-even
 import type { CreateSession } from "@workbench/services/create/logs";
 
 export type CreateAgentItem =
-    | { id: string; role: "user"; text: string; createdAt: number }
+    | { id: string; role: "user"; text: string; createdAt: number; references?: ReferenceImage[] }
     | { id: string; role: "assistant"; text: string; reasoning?: string; status: "running" | "done" | "failed"; usage?: AgentTokenUsage; createdAt: number }
-    | { id: string; role: "tool"; toolName: string; input: unknown; output?: string; status: "running" | "waiting" | "generating" | "done" | "failed" | "rejected"; createdAt: number; logId?: string; references?: ReferenceImage[] }
+    | { id: string; role: "tool"; toolName: string; input: unknown; output?: string; status: "running" | "waiting" | "generating" | "done" | "failed" | "rejected"; createdAt: number; logId?: string; references?: ReferenceImage[]; outputs?: ReferenceImage[] }
     | { id: string; role: "notice"; text: string; usage?: AgentTokenUsage; createdAt: number }
     | { id: string; role: "error"; text: string; createdAt: number };
 

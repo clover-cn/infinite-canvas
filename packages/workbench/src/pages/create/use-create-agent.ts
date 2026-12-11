@@ -7,7 +7,9 @@ import { runModelCall } from "@workbench/services/api/model-plugin";
 import { hasToolCall, type ModelMessage } from "ai";
 import type { TextAgentResult } from "@workbench/services/api/text-agent";
 import type { ReferenceImage } from "@workbench/types/image";
+import type { ImageLog } from "@workbench/services/create/logs";
 import { agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
+import { buildAgentSystemPrompt, collectAgentImages, describeAgentImages, resolveAgentToolReferences } from "./create-agent-images";
 import { createAgentSystemPrompt, createCreateAgentTools } from "./create-agent-tools";
 import { finishWorkspaceTurn, startWorkspaceTurn } from "@workbench/services/lan-workspace";
 import { storage } from "@workbench/services/storage/runtime";
@@ -109,9 +111,25 @@ export function useCreateAgent({ config, openConfigDialog }: {
         }
         const entry: CreateAgentItem = options.visible === false
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
-            : { id: nanoid(), role: "user", text, createdAt: Date.now() };
+            : { id: nanoid(), role: "user", text, createdAt: Date.now(), ...(options.references.length ? { references: options.references } : {}) };
         const items: CreateAgentItem[] = [...(current?.items ?? []), entry];
-        const messages: ModelMessage[] = [...(current?.messages ?? []), { role: "user", content: text }];
+        const legacyOutputs = new Map<string, ReferenceImage[]>();
+        for (const item of current?.items ?? []) {
+            if (item.role !== "tool" || item.toolName !== "generate_image" || !item.logId || item.outputs?.length) continue;
+            const log = await storage.imageRecords.getItem<ImageLog>(item.logId).catch(() => null);
+            if (!log?.images?.length) continue;
+            legacyOutputs.set(item.logId, log.images.map((img, index) => ({
+                id: img.id,
+                name: log.images.length > 1 ? `生成结果 ${index + 1}.png` : "生成结果.png",
+                type: img.mimeType || "image/png",
+                storageKey: img.storageKey,
+                ...(img.storageKey ? {} : { dataUrl: img.dataUrl }),
+            })));
+        }
+        const availableImages = collectAgentImages(items, legacyOutputs);
+        const uploadedLabels = options.visible === false || !options.references.length ? [] : describeAgentImages(options.references, availableImages);
+        const modelUserText = uploadedLabels.length ? `[本轮附带参考图：${uploadedLabels.join("、")}]\n${text}` : text;
+        const messages: ModelMessage[] = [...(current?.messages ?? []), { role: "user", content: modelUserText }];
         const now = Date.now();
         const thread: CreateAgentThread = {
             id: sessionId,
@@ -167,7 +185,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                 config: requestConfig,
                 tools: createCreateAgentTools(),
                 stopWhen: hasToolCall("generate_image", "generate_video", "generate_audio"),
-                messages: [{ role: "system", content: createAgentSystemPrompt }, ...messages],
+                messages: [{ role: "system", content: buildAgentSystemPrompt(createAgentSystemPrompt, availableImages) }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (value) => setCompacting(value),
@@ -198,9 +216,9 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     } else if (event.type === "tool-call") {
                         // 每次 update_plan 都在当前时间线位置新增一张规划卡片，不回头改写之前的计划。
                         const id = nanoid();
-                        const draft = event.toolName === "generate_image" || event.toolName === "generate_video" || event.toolName === "generate_audio";
+                        const references = resolveAgentToolReferences(event.toolName, event.input, availableImages, options.references);
                         toolItemIds.set(event.toolCallId, id);
-                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.input, status: "running", createdAt: Date.now(), references: draft ? options.references : undefined }]);
+                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.input, status: "running", createdAt: Date.now(), ...(references !== undefined ? { references } : {}) }]);
                         persist(latest);
                     } else if (event.type === "tool-result") {
                         const id = toolItemIds.get(event.toolCallId);
