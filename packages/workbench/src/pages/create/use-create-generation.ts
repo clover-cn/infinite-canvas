@@ -1,6 +1,6 @@
 import { aiMediaMetadata } from "@workbench/services/ai-media-provenance";
 import { ModelExecutionError, modelAssetUrl, type ModelAsset } from "@infinite-canvas/shared/model-http";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -33,6 +33,21 @@ type RecordsApi = {
 export type LogOptions = { prompt: string; sessionId: string; references: ReferenceImage[]; onStarted?: () => void; onLog?: (log: CreateLog) => void; overrides?: Partial<AiConfig> };
 type ImageOutcome = { image: ImageLog["images"][number] } | { error: string };
 const savingVideoResults = new Set<string>();
+// 纯 Web 后台轮询跨页面卸载继续执行，全局按记录 ID 去重并向当前挂载的创作页广播更新。
+const activeVideoLogs = new Set<string>();
+const recordListeners = new Set<{ current: RecordsApi }>();
+
+function broadcastUpsert(log: CreateLog) {
+    for (const listener of recordListeners) listener.current.upsert(log);
+}
+
+function broadcastUpdate(id: string, updater: (log: CreateLog) => CreateLog) {
+    for (const listener of recordListeners) listener.current.update(id, updater);
+}
+
+function broadcastRemove(ids: string[]) {
+    for (const listener of recordListeners) listener.current.remove(ids);
+}
 
 function applyImageOutcome(log: ImageLog, slotId: string, outcome: ImageOutcome, durationMs: number): ImageLog {
     const slots = log.slots.map((slot) => slot.id === slotId ? ("error" in outcome ? { ...slot, error: outcome.error } : { id: slot.id }) : slot);
@@ -70,7 +85,12 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
     const [runningSessions, setRunningSessions] = useState<Record<string, number>>({});
     const unconfirmed = useRef(new Map<string, VideoDelivery>());
     const generating = useRef(false);
-    const activeVideoLogs = useRef(new Set<string>());
+    const recordsRef = useRef(records);
+    recordsRef.current = records;
+    useEffect(() => {
+        recordListeners.add(recordsRef);
+        return () => { recordListeners.delete(recordsRef); };
+    }, []);
 
     const startSession = useCallback((sessionId: string) => setRunningSessions((value) => ({ ...value, [sessionId]: (value[sessionId] || 0) + 1 })), []);
     const finishSession = useCallback((sessionId: string) => setRunningSessions((value) => {
@@ -95,8 +115,8 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
     };
     const syncLog = async (log: CreateLog) => {
         const stored = log.kind === "image" ? await readImageLog(log.id) : log.kind === "video" ? await readVideoLog(log.id) : await readAudioLog(log.id);
-        if (stored) records.upsert(stored);
-        else records.remove([log.id]);
+        if (stored) broadcastUpsert(stored);
+        else broadcastRemove([log.id]);
     };
 
     async function runImageLog(log: ImageLog, submit: ((slotId: string, signal: AbortSignal | undefined) => Promise<string>) | undefined, onStarted?: () => void) {
@@ -218,17 +238,26 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
     async function pollVideoLog(log: VideoLog, justSubmitted = false, immediate?: VideoGenerationResult) {
         const uiSignal = pageSignal.current.signal;
         const observeSignal = log.taskId && models.tasks ? uiSignal : undefined;
-        if ((!immediate && (observeSignal?.aborted || !(log.taskId && models.tasks || log.task))) || activeVideoLogs.current.has(log.id) || savingVideoResults.has(log.id)) return false;
+        if ((!immediate && (observeSignal?.aborted || !(log.taskId && models.tasks || log.task))) || activeVideoLogs.has(log.id) || savingVideoResults.has(log.id)) return false;
         if (hasUnverifiedVideoTask(log)) return false;
         const sessionId = log.sessionId || "";
         const workKey = `video:${log.id}`;
         bindRecordSession(log.id, sessionId);
-        activeVideoLogs.current.add(log.id);
+        activeVideoLogs.add(log.id);
         startSession(sessionId);
         startWork("session", sessionId, workKey);
         let received = false;
         let workOutcome: WorkOutcome = "cancelled";
         try {
+            if (!immediate && log.error) {
+                // 手动重新查询原任务前先清除上次超时/暂停留下的错误提示，让界面切回「正在生成…」。
+                broadcastUpdate(log.id, (current) => {
+                    if (current.kind !== "video" || !current.error) return current;
+                    const { error: _error, ...rest } = current;
+                    return rest;
+                });
+                await saveVideoChange(makeVideoDelivery(log, { status: "polling" })).catch((error) => console.error("[create] clear video wait error", error));
+            }
             let delivery: VideoDelivery;
             try {
                 const result = immediate ?? (log.taskId
@@ -273,7 +302,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             if (!uiSignal.aborted) toast.error("视频生成记录未能保存，请重新打开页面查看。", workbenchMessageOptions.error);
             return false;
         } finally {
-            activeVideoLogs.current.delete(log.id);
+            activeVideoLogs.delete(log.id);
             if (received) savingVideoResults.delete(log.id);
             finishWork("session", sessionId, workKey, workOutcome);
             if (!uiSignal.aborted) finishSession(sessionId);
@@ -284,12 +313,12 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         try {
             const accepted = await saveVideoChange(delivery);
             unconfirmed.current.delete(log.id);
-            if (!pageSignal.current.signal.aborted) await syncLog(log);
+            await syncLog(log);
             return accepted;
         } catch (error) {
             console.error("[create] save video receipt", error);
             unconfirmed.current.set(log.id, delivery);
-            if (!pageSignal.current.signal.aborted) records.update(log.id, (current) => current.kind === "video" ? { ...current, error: "视频生成记录尚未确认，请重试保存。" } : current);
+            broadcastUpdate(log.id, (current) => current.kind === "video" ? { ...current, error: "视频生成记录尚未确认，请重试保存。" } : current);
             return false;
         }
     }
@@ -428,7 +457,8 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             return;
         }
         if (log.kind === "audio") return;
-        if (!(log.taskId && models.tasks || log.task)) return;
+        // 已超时或暂停等待手动查询的视频任务不再自动在后台重启轮询。
+        if (log.error || !(log.taskId && models.tasks || log.task)) return;
         void pollVideoLog(log);
     }
 

@@ -40,7 +40,7 @@ export async function waitForVideoGenerationTask(config: AiConfig | (() => Promi
         if (attempt === 119) break;
         await delay(2500, options?.signal);
     }
-    throw new Error("视频生成超时，请稍后重试");
+    throw new ModelExecutionError("MODEL_TASK_PAUSED");
 }
 
 export function isVideoTaskFailed(error: unknown) {

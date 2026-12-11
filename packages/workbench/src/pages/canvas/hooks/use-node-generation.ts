@@ -274,7 +274,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const failed = isVideoTaskFailed(error);
             const errorDetails = generationErrorMessage(failed ? new ModelExecutionError("MODEL_TASK_FAILED") : error);
             setGenerationNodes((nodes) => nodes.map((node) => node.id === binding.nodeId
-                ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails, webVideoTask: failed ? undefined : binding } } : node));
+                ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails, webVideoTask: failed ? undefined : { ...binding, paused: true } } } : node));
             throw error;
         }
     }, [projectId, session, applyResult, setGenerationNodes]);

@@ -11,7 +11,7 @@ import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeL
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { selectableModelsByCapability, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
-import { clampVideoSeconds, computeMediaSize, computeVideoSize } from "@workbench/lib/media-size";
+import { clampVideoSeconds, computeMediaSize, computeVideoSize, inferMediaRatio, inferMediaScale, inferVideoRatio, parseVideoResolution } from "@workbench/lib/media-size";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { CreateAgentItem } from "@workbench/services/create/agent-logs";
 import type { CreateLog } from "@workbench/services/create/logs";
@@ -30,6 +30,7 @@ const kindMeta: Record<GenerationKind, { label: string; icon: typeof ImageIcon; 
 const statusMeta = {
     running: { label: "准备中…", className: "border-border bg-background text-muted-foreground", icon: LoaderCircle, spin: true },
     waiting: { label: "待确认", className: "border-amber-600/30 bg-amber-500/10 text-amber-700 dark:text-amber-400", icon: Clock3, spin: false },
+    paused: { label: "等待查询", className: "border-amber-600/30 bg-amber-500/10 text-amber-700 dark:text-amber-400", icon: Clock3, spin: false },
     generating: { label: "生成中…", className: "border-border bg-background text-muted-foreground", icon: LoaderCircle, spin: true },
     done: { label: "已完成", className: "border-emerald-600/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400", icon: CheckCircle2, spin: false },
     failed: { label: "失败", className: "border-destructive/30 bg-destructive/10 text-destructive", icon: XCircle, spin: false },
@@ -52,12 +53,24 @@ function draftValues(kind: GenerationKind | null, input: unknown, config: AiConf
     }
     if (kind === "image") {
         if (typeof raw.quality === "string" && raw.quality) values.quality = raw.quality;
-        if (typeof raw.ratio === "string" && raw.ratio) values.size = computeMediaSize(typeof raw.scale === "string" ? raw.scale : "auto", raw.ratio);
+        const scale = typeof raw.scale === "string" && raw.scale.trim() ? raw.scale.trim() : undefined;
+        const ratio = typeof raw.ratio === "string" && raw.ratio.trim() ? raw.ratio.trim() : undefined;
+        if (scale || ratio) {
+            const currentRatio = inferMediaRatio(config.size || "auto");
+            const effectiveScale = scale ?? inferMediaScale(config.size || "auto");
+            const effectiveRatio = ratio ?? (currentRatio === "auto" ? "1:1" : currentRatio);
+            values.size = computeMediaSize(effectiveScale, effectiveRatio);
+        }
         if (typeof raw.count === "number" && Number.isFinite(raw.count)) values.count = String(Math.max(1, Math.min(10, Math.floor(raw.count))));
     } else if (kind === "video") {
-        const resolution = typeof raw.resolution === "string" ? raw.resolution : undefined;
+        const resolution = typeof raw.resolution === "string" && raw.resolution.trim() ? parseVideoResolution(raw.resolution) : undefined;
+        const ratio = typeof raw.ratio === "string" && raw.ratio.trim() ? raw.ratio.trim() : undefined;
         if (resolution) values.vquality = resolution;
-        if (typeof raw.ratio === "string" && raw.ratio) values.videoSize = computeVideoSize(resolution ?? "720", raw.ratio);
+        if (resolution || ratio) {
+            const effectiveResolution = resolution ?? parseVideoResolution(config.vquality);
+            const effectiveRatio = ratio ?? inferVideoRatio(config.videoSize || "auto");
+            if (ratio || effectiveRatio !== "auto") values.videoSize = computeVideoSize(effectiveResolution, effectiveRatio);
+        }
         if (typeof raw.seconds === "number" && Number.isFinite(raw.seconds)) values.videoSeconds = clampVideoSeconds(String(raw.seconds));
         if (typeof raw.generateAudio === "boolean") values.videoGenerateAudio = String(raw.generateAudio);
         if (typeof raw.watermark === "boolean") values.videoWatermark = String(raw.watermark);
@@ -101,7 +114,12 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
     const panelConfig = { ...config, ...values };
     const prompt = readPrompt(item.input);
     // 有生成记录时以记录状态为准，避免旧会话快照把已生成的卡片显示成「失败」或一直「生成中」。
-    const displayStatus = log ? (log.status === "success" ? "done" : log.status === "failed" || log.status === "interrupted" ? "failed" : "generating") : item.status;
+    const displayStatus = log
+        ? (log.status === "success" ? "done"
+            : log.status === "failed" || log.status === "interrupted" ? "failed"
+                : log.kind === "video" && log.error ? "paused"
+                    : "generating")
+        : item.status;
     const status = statusMeta[displayStatus];
     const compact = Boolean(log) || item.status === "rejected";
     const displayedReferences = compact ? (item.references ?? []) : cardReferences;
