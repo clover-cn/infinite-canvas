@@ -84,7 +84,7 @@ export function ConfigPreferences() {
                         <DialogTitle ref={labelNoticeTitle} tabIndex={-1} className="shrink-0 px-8 text-center outline-none">AI 生成水印设置</DialogTitle>
                         <DialogDescription asChild>
                             <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain text-sm leading-relaxed text-muted-foreground">
-                                <p>根据法律规定，为提醒用户内容由人工智能生成，万象工坊将在人工智能生成合成内容中添加人工智能生成合成显式标识及隐式标识。根据法律规定，如您申请去除水印，平台可以向您提供未添加显式标识（即“AI生成”明水印）的AI生成合成内容。您后续发布相关内容时，请以显著方式标识或提示该内容为人工智能生成合成内容，并自行承担相应责任。</p>
+                                <p>根据法律规定，为提醒用户内容由人工智能生成，星序画布将在人工智能生成合成内容中添加人工智能生成合成显式标识及隐式标识。根据法律规定，如您申请去除水印，平台可以向您提供未添加显式标识（即“AI生成”明水印）的AI生成合成内容。您后续发布相关内容时，请以显著方式标识或提示该内容为人工智能生成合成内容，并自行承担相应责任。</p>
                                 <p>点击「确认」即表示你已了解以上提示。你可以随时在偏好设置中关闭此选项。</p>
                             </div>
                         </DialogDescription>

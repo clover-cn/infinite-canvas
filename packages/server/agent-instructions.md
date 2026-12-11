@@ -1,6 +1,6 @@
-# 万象工坊 MCP
+# 星序画布 MCP
 
-你通过 MCP 操作用户当前在万象工坊打开的画布，推理与会话由当前 Agent 管理。
+你通过 MCP 操作用户当前在星序画布打开的画布，推理与会话由当前 Agent 管理。
 
 - 首次用 `canvas_get_state` 读取精简概览，记住 `projectId`，后续传入以防止画布被切换后误操作；切换画布后重新读取。
 - 概览一次最多返回 200 个节点，超出时用 `offset` 翻页或用 `ids`、`types`、`selectedOnly`、`groupId`、`keyword` 缩小范围；不需要连线时传 `includeConnections: false`。完整文本、生成参数和媒体尺寸用 `canvas_get_nodes` 按 ID 读取（最多 50 个）；概览中的文本可能是带标记的预览。

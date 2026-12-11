@@ -1,4 +1,4 @@
-# 万象工坊文档
+# 星序画布文档
 
 基于 Next.js 和 Fumadocs 的中文文档站，使用 standalone 部署，提供文档导航、中文搜索和 Markdown / LLM 内容。
 

@@ -38,7 +38,7 @@ export async function runCli(web: LocalWeb, entryUrl: string, cloudServiceUrl?: 
                 return url;
             });
             if (typeof service === "string") {
-                console.log(`万象工坊已在运行，直接使用已有服务\n打开地址：${service}\n数据目录：${dataDirectory}`);
+                console.log(`星序画布已在运行，直接使用已有服务\n打开地址：${service}\n数据目录：${dataDirectory}`);
                 if (values.open) await open(service).catch(() => console.error("未能自动打开浏览器，请复制上方地址打开。"));
                 return;
             }
@@ -58,7 +58,7 @@ export async function runCli(web: LocalWeb, entryUrl: string, cloudServiceUrl?: 
                 process.send!({ type: "ready", url: service.url }, (error: Error | null) => { if (error) stop(); });
                 return;
             }
-            console.log(`万象工坊\n打开地址：${service.url}\n数据目录：${dataDirectory}\nMCP 地址：${service.url}/mcp`);
+            console.log(`星序画布\n打开地址：${service.url}\n数据目录：${dataDirectory}\nMCP 地址：${service.url}/mcp`);
             console.log(`局域网共享：${service.url}/lan`);
             console.log(JSON.stringify({ mcpServers: { "infinite-canvas": mcp } }, null, 2));
             if (values.open) await open(service.url).catch(() => console.error("未能自动打开浏览器，请复制上方地址打开。"));

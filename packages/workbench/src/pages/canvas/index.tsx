@@ -96,12 +96,12 @@ export default function CanvasPage() {
                 <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-6 dark:border-stone-800">
                     <div>
                         <p className="text-xs text-stone-500">画布库</p>
-                        <h1 className="mt-3 text-3xl font-semibold">万象工坊</h1>
+                        <h1 className="mt-3 text-3xl font-semibold">星序画布</h1>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                         {selectedIds.length ? (
                             <>
-                                <Button variant="outline" disabled={!hydrated} onClick={() => void exportProjects(projects.filter((project) => selectedIds.includes(project.id)), `万象工坊-${selectedIds.length}`)}>
+                                <Button variant="outline" disabled={!hydrated} onClick={() => void exportProjects(projects.filter((project) => selectedIds.includes(project.id)), `星序画布-${selectedIds.length}`)}>
                                     <Download className="size-4" />导出选中
                                 </Button>
                                 <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(selectedIds)}>

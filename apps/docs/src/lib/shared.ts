@@ -1,4 +1,4 @@
-export const appName = '万象工坊';
+export const appName = '星序画布';
 export const docsRoute = '/docs';
 export const docsContentRoute = '/llms.mdx/docs';
 
