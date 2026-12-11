@@ -1,7 +1,7 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Megaphone, X } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { fetchCloudAnnouncement, hasCloudService } from "@workbench/services/cloud-service";
 
@@ -23,8 +23,17 @@ function saveReadAnnouncementKey(key: string) {
     }
 }
 
-export function AppAnnouncement({ className, style }: { className?: string; style?: CSSProperties }) {
+export function AppAnnouncement({ compact, className, style }: { compact: boolean; className?: string; style?: CSSProperties }) {
     const enabled = hasCloudService();
+    const trigger = useRef<HTMLButtonElement>(null);
+    const centeredAnchor = useRef({
+        getBoundingClientRect() {
+            const button = trigger.current;
+            if (!button) return new DOMRect();
+            const { top, height } = button.getBoundingClientRect();
+            return new DOMRect(button.ownerDocument.documentElement.clientWidth / 2, top, 0, height);
+        },
+    });
     const [open, setOpen] = useState(false);
     const [readKey, setReadKey] = useState(readSavedAnnouncementKey);
     const { data: announcement, refetch } = useQuery({
@@ -56,8 +65,10 @@ export function AppAnnouncement({ className, style }: { className?: string; styl
     };
 
     return <Popover open={open} onOpenChange={handleOpenChange}>
+        {compact && <PopoverAnchor virtualRef={centeredAnchor} />}
         <PopoverTrigger asChild>
             <button
+                ref={trigger}
                 type="button"
                 data-slot="app-announcement"
                 style={style}
@@ -71,7 +82,7 @@ export function AppAnnouncement({ className, style }: { className?: string; styl
         </PopoverTrigger>
         <PopoverContent
             aria-label="公告"
-            align="end"
+            align={compact ? "center" : "end"}
             sideOffset={8}
             className="w-[min(22rem,calc(100vw_-_1.5rem))] overflow-hidden rounded-xl border-border/80 bg-popover p-0 text-popover-foreground shadow-lg"
         >

@@ -283,7 +283,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     ) : null;
 
     const announcementNode = region === "status" && variant === "default" ? (
-        <AppAnnouncement className={applicationActionClassName} style={style} />
+        <AppAnnouncement compact={useCompactOverflow} className={applicationActionClassName} style={style} />
     ) : null;
 
     if (useCompactOverflow) {
