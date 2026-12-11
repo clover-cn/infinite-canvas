@@ -69,15 +69,26 @@
                 </div>
             </section>
             <section id="releases" aria-labelledby="releases-title" hidden>
-                <header class="section-head"><div><h1 id="releases-title" tabindex="-1">软件更新</h1><p>管理各平台和发行渠道的当前版本。</p></div></header>
+                <header class="section-head">
+                    <div><h1 id="releases-title" tabindex="-1">软件更新</h1><p>管理各平台和发行渠道的当前版本，并对照线上客户端实际运行的构建标识与版本代码。</p></div>
+                    <button id="releases-refresh" class="secondary" type="button">刷新</button>
+                </header>
                 <div class="release-grid">
-                    <div class="panel release-list"><h2>当前发布</h2><div id="release-list"></div></div>
+                    <div class="prompt-stack">
+                        <div class="panel release-list"><h2>当前发布</h2><div id="release-list"></div></div>
+                        <div class="panel release-list">
+                            <h2>线上实测运行</h2>
+                            <p class="hint">来自客户端最近上报的实际版本号、构建标识与版本代码，点击可一键填入右侧表单。</p>
+                            <div id="observed-build-list" class="observed-build-list"></div>
+                        </div>
+                    </div>
                     <form id="release-form" class="panel release-form">
                         <h2>发布版本</h2>
                         <div class="pair">
                             <label>平台<select name="platform"><option value="web">Web</option><option value="android">Android</option><option value="harmony">鸿蒙</option><option value="cli">CLI</option><option value="desktop">桌面版</option></select></label>
                             <label>渠道<select name="channel"><option value="stable">正式</option><option value="preview">预览</option></select></label>
                         </div>
+                        <div id="release-reference" class="release-reference"></div>
                         <div class="pair">
                             <label>版本号<input name="version" placeholder="1.2.0" required></label>
                             <label data-platform="web">构建标识<input name="buildId" required></label>
@@ -88,7 +99,11 @@
                         <label data-platform="cli desktop" hidden>下载或发布页地址（可选）<input type="url" name="downloadUrl" placeholder="https://（留空则仅展示更新说明）"></label>
                         <p id="release-hint" class="hint"></p>
                         <label>更新说明<textarea name="changelog" rows="6" required></textarea></label>
-                        <div class="form-actions"><button class="primary" type="submit">发布更新</button><p id="release-message" class="message" role="status"></p></div>
+                        <div class="form-actions">
+                            <button class="primary" type="submit">发布更新</button>
+                            <button id="release-withdraw" class="secondary danger" type="button" hidden>撤回发布</button>
+                            <p id="release-message" class="message" role="status"></p>
+                        </div>
                     </form>
                 </div>
             </section>

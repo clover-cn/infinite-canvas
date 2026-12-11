@@ -1,11 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import express from "express";
-import { cloudAnnouncementSchema, cloudReleaseSchema, cloudUsageDay } from "@infinite-canvas/shared/cloud-service";
+import { cloudAnnouncementSchema, cloudPlatformSchema, cloudReleaseSchema, cloudUsageDay, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { PLUGIN_PACKAGE_MAX_BYTES, PluginError } from "@infinite-canvas/shared/plugins";
 import { publishAnnouncement, readAnnouncement, withdrawAnnouncement } from "./announcement.mjs";
 import { PluginUploadError } from "./plugin-registry.mjs";
-import { publishRelease, readReleases } from "./releases.mjs";
+import { publishRelease, readReleases, withdrawRelease } from "./releases.mjs";
 import {
     cancelRegistrationInvite,
     clearAdminUserCloudData,
@@ -17,7 +17,7 @@ import {
     setAdminUserDisabled,
     updateAdminUserQuota,
 } from "./sync.mjs";
-import { readUsage } from "./usage.mjs";
+import { readObservedBuilds, readUsage } from "./usage.mjs";
 
 const directory = fileURLToPath(new URL("../admin/", import.meta.url));
 const assetsDirectory = fileURLToPath(new URL("../assets/", import.meta.url));
@@ -57,11 +57,27 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
         res.json(await readUsage(pool, from, through));
     });
     admin.get("/releases", async (_req, res) => res.json([...((await readReleases(pool, releasesFile)).values())]));
+    admin.get("/observed-builds", async (_req, res) => res.json(await readObservedBuilds(pool)));
     admin.post("/releases", express.json(), async (req, res) => {
         const input = cloudReleaseSchema.safeParse(req.body);
         if (!input.success) return void res.status(400).json({ error: "发布信息有误，请检查版本号、构建标识、下载地址和 SHA-256。" });
         if (!await publishRelease(pool, releasesFile, input.data)) return void res.status(409).json({ error: "版本号低于当前发布，或替换 APK 时未提高版本代码。" });
         res.json(input.data);
+    });
+    admin.delete("/releases/:platform/:channel", async (req, res) => {
+        const { platform, channel } = req.params;
+        if (!cloudPlatformSchema.safeParse(platform).success || !releaseChannelSchema.safeParse(channel).success) {
+            return void res.status(400).json({ error: "无效的平台或渠道参数。" });
+        }
+        const result = await withdrawRelease(pool, releasesFile, platform, channel);
+        if (!result.deleted) {
+            return void res.status(404).json({
+                error: result.fallback
+                    ? "该记录来自静态默认清单文件，无法在后台撤回。"
+                    : "当前平台与渠道暂无已发布记录。",
+            });
+        }
+        res.json({ ok: true, fallback: result.fallback });
     });
     admin.get("/announcement", async (_req, res) => res.json(await readAnnouncement(pool)));
     admin.put("/announcement", express.json(), async (req, res) => {

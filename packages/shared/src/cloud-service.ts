@@ -32,6 +32,9 @@ export const cloudUsageSchema = z.object({
     version: releaseVersionSchema,
     dailyId: z.string().uuid(),
     cloudEnabled: z.boolean(),
+    channel: releaseChannelSchema.optional(),
+    buildId: buildId.optional(),
+    versionCode: versionCode.optional(),
 }).strict();
 
 export const CLOUD_FEEDBACK_PATH = "/v1/feedback";

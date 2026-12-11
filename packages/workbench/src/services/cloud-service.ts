@@ -72,7 +72,15 @@ export function initializeCloudService(base: string, channel: string, webBuildId
         const version = releaseVersionSchema.safeParse(cloudClientVersion());
         if (!activePlatform || !version.success) return;
         const cloudEnabled = isCloudSyncEnabled();
-        const usageState = `${version.data}:${cloudEnabled}`;
+        const channel = configuration?.channel;
+        const webBuildId = activePlatform === "web" && configuration?.webBuildId && /^[a-zA-Z0-9._-]+$/.test(configuration.webBuildId)
+            ? configuration.webBuildId
+            : undefined;
+        const appVersionCode = (activePlatform === "android" || activePlatform === "harmony")
+            && Number.isSafeInteger(nativeAppVersion?.versionCode) && (nativeAppVersion?.versionCode ?? 0) > 0
+            ? nativeAppVersion!.versionCode
+            : undefined;
+        const usageState = `${version.data}:${cloudEnabled}:${channel ?? ""}:${webBuildId ?? ""}:${appVersionCode ?? ""}`;
 
         const controller = pending = new AbortController();
         const readDay = (): { day: string; id: string; sent?: string } => {
@@ -88,7 +96,15 @@ export function initializeCloudService(base: string, channel: string, webBuildId
             if (daily.sent === usageState || controller.signal.aborted || cloudUsageDay() !== daily.day) return;
             const response = await request("/v1/usage", {
                 method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-                body: JSON.stringify({ platform: activePlatform, version: version.data, dailyId: daily.id, cloudEnabled }),
+                body: JSON.stringify({
+                    platform: activePlatform,
+                    version: version.data,
+                    dailyId: daily.id,
+                    cloudEnabled,
+                    ...(channel ? { channel } : {}),
+                    ...(webBuildId ? { buildId: webBuildId } : {}),
+                    ...(appVersionCode ? { versionCode: appVersionCode } : {}),
+                }),
             }, "usage");
             if (response.ok && !controller.signal.aborted && cloudUsageDay() === daily.day) {
                 localStorage.setItem(usageKey, JSON.stringify({ ...daily, sent: usageState }));

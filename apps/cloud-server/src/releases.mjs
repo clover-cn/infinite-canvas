@@ -53,3 +53,13 @@ export async function publishRelease(pool, file, release) {
     `, [platform, channel, release]);
     return rowCount === 1;
 }
+
+/** 撤回后台已发布的版本记录；若静态默认清单仍有对应条目则会回退到默认清单。 */
+export async function withdrawRelease(pool, file, platform, channel) {
+    const { rowCount } = await pool.query(
+        "DELETE FROM cloud_releases WHERE platform = $1 AND channel = $2",
+        [platform, channel],
+    );
+    const fallback = (await readManifest(file)).get(releaseKey({ platform, channel })) ?? null;
+    return { deleted: rowCount > 0, fallback };
+}

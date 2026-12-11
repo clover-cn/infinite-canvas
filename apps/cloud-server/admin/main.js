@@ -18,8 +18,11 @@ const MiB = 1024 * 1024;
 const GiB = 1024 * 1024 * 1024;
 let session;
 let usageRequest;
+let releaseRequest;
 let syncRequest;
 let pluginRequest;
+let currentReleases = [];
+let observedBuilds = [];
 const pendingPluginVisibility = new Set();
 const announcementAdmin = setupAnnouncementAdmin(request, () => session);
 const feedbackAdmin = setupFeedbackAdmin(request, () => session);
@@ -78,6 +81,10 @@ function logout(message = "") {
     $("platforms").replaceChildren();
     $("usage-rows").replaceChildren();
     $("release-list").replaceChildren();
+    $("observed-build-list").replaceChildren();
+    $("release-reference").replaceChildren();
+    currentReleases = [];
+    observedBuilds = [];
     $("sync-summary").replaceChildren();
     $("sync-storage-info").textContent = "";
     releaseForm.reset();
@@ -150,6 +157,96 @@ async function loadUsage() {
     }
 }
 
+function releaseIdentifierText(item) {
+    if (item.platform === "web") return item.buildId ? `构建标识：${item.buildId}` : "构建标识：未上报";
+    if (item.platform === "android" || item.platform === "harmony") return item.versionCode ? `版本代码：${item.versionCode}` : "版本代码：未上报";
+    if (item.downloadUrl) return "已设下载链接";
+    return "";
+}
+
+function findCurrentRelease(platform, channel) {
+    return currentReleases.find((item) => item.platform === platform && item.channel === channel);
+}
+
+function findLatestObservedBuild(platform, channel) {
+    return observedBuilds.find((item) => item.platform === platform && item.channel === channel)
+        ?? observedBuilds.find((item) => item.platform === platform && !item.channel);
+}
+
+function fillReleaseForm(release) {
+    releaseForm.reset();
+    for (const [key, value] of Object.entries(release)) {
+        const field = releaseFields.namedItem(key);
+        if (field && value !== undefined && value !== null) field.value = value;
+    }
+    updateReleaseFields();
+}
+
+function applyObservedBuild(item) {
+    const channel = item.channel || releaseFields.channel.value || "stable";
+    const existing = findCurrentRelease(item.platform, channel);
+    if (existing) fillReleaseForm(existing);
+    else {
+        releaseForm.reset();
+        releaseFields.platform.value = item.platform;
+        releaseFields.channel.value = channel;
+        updateReleaseFields();
+    }
+    releaseFields.version.value = item.version;
+    if (item.platform === "web" && item.buildId) releaseFields.buildId.value = item.buildId;
+    if ((item.platform === "android" || item.platform === "harmony") && item.versionCode) releaseFields.versionCode.value = item.versionCode;
+    updateReleaseReference();
+    status("release-message", "已填入线上实测版本与标识，请核对更新说明后发布。");
+    (item.platform === "web" ? releaseFields.buildId : item.platform === "android" || item.platform === "harmony" ? releaseFields.versionCode : releaseFields.version).focus();
+}
+
+function updateReleaseReference() {
+    const container = $("release-reference");
+    if (!container) return;
+    const platform = releaseFields.platform.value;
+    const channel = releaseFields.channel.value;
+    const published = findCurrentRelease(platform, channel);
+    const observed = findLatestObservedBuild(platform, channel);
+    $("release-withdraw").hidden = !published;
+
+    const rows = [];
+    const publishedRow = document.createElement("div");
+    publishedRow.className = "release-reference-row";
+    if (published) {
+        const ident = releaseIdentifierText(published);
+        publishedRow.append(element("span", `当前已发布：v${published.version}${ident ? ` · ${ident}` : ""}`));
+    } else {
+        publishedRow.append(element("span", `当前已发布：${platformNames[platform]}（${channelNames[channel]}）尚未发布`));
+    }
+    rows.push(publishedRow);
+
+    if (observed) {
+        const observedRow = document.createElement("div");
+        observedRow.className = "release-reference-row";
+        const ident = releaseIdentifierText(observed);
+        const seenAt = observed.lastSeenAt ? new Date(observed.lastSeenAt).toLocaleString("zh-CN") : "";
+        const mismatch = Boolean(
+            published && (
+                (platform === "web" && observed.buildId && published.buildId !== observed.buildId)
+                || ((platform === "android" || platform === "harmony") && observed.versionCode && published.versionCode !== observed.versionCode)
+            ),
+        );
+        const summary = element(
+            "span",
+            `线上实测运行：v${observed.version}${ident ? ` · ${ident}` : ""}${seenAt ? `（${seenAt}）` : ""}${mismatch ? " · 与当前发布不一致" : ""}`,
+        );
+        if (mismatch) summary.dataset.mismatch = "true";
+        const apply = element("button", "填入线上标识");
+        apply.type = "button";
+        apply.className = "secondary release-reference-btn";
+        apply.addEventListener("click", () => applyObservedBuild({ ...observed, channel: observed.channel || channel }));
+        observedRow.append(summary, apply);
+        rows.push(observedRow);
+    }
+
+    container.replaceChildren(...rows);
+}
+
 function updateReleaseFields() {
     const platform = releaseFields.platform.value;
     for (const label of releaseForm.querySelectorAll("[data-platform]")) {
@@ -157,35 +254,82 @@ function updateReleaseFields() {
         label.querySelector("input").disabled = label.hidden;
     }
     $("release-hint").textContent = {
-        web: "先部署新的网站构建，再发布对应的构建标识。",
-        android: "使用已签名的 APK。上传后填入直接下载地址与文件 SHA-256。",
-        harmony: "先在华为应用市场发布，随后在此更新版本信息。",
+        web: "先部署新的网站构建，再发布对应的构建标识（须与线上 VITE_CLOUD_WEB_BUILD_ID 一致，否则页面会一直提示刷新）。",
+        android: "使用已签名的 APK。上传后填入直接下载地址、文件 SHA-256 及高于当前发布的版本代码。",
+        harmony: "先在华为应用市场发布，随后在此更新版本号与对应版本代码。",
         cli: "发布新版 CLI 后填写版本号与更新说明，可选填发布页或升级文档链接。",
         desktop: "发布桌面版安装包后填写版本号与更新说明，可选填 HTTPS 下载地址或发布页。",
     }[platform];
+    updateReleaseReference();
 }
 
 function renderReleases(releases) {
-    const items = releases.sort((a, b) => Object.keys(platformNames).indexOf(a.platform) - Object.keys(platformNames).indexOf(b.platform) || a.channel.localeCompare(b.channel));
-    $("release-list").replaceChildren(...items.map((release) => {
+    currentReleases = [...releases].sort((a, b) => Object.keys(platformNames).indexOf(a.platform) - Object.keys(platformNames).indexOf(b.platform) || a.channel.localeCompare(b.channel));
+    $("release-list").replaceChildren(...currentReleases.map((release) => {
         const button = document.createElement("button");
         button.type = "button";
         const name = document.createElement("span");
         name.append(element("strong", platformNames[release.platform]), element("small", channelNames[release.channel]));
-        button.append(name, element("span", `v${release.version}`));
+        const versionBox = document.createElement("span");
+        versionBox.className = "release-version-meta";
+        versionBox.append(element("strong", `v${release.version}`));
+        const ident = releaseIdentifierText(release);
+        if (ident) versionBox.append(element("small", ident));
+        button.append(name, versionBox);
         button.addEventListener("click", () => {
-            releaseForm.reset();
-            for (const [key, value] of Object.entries(release)) {
-                const field = releaseFields.namedItem(key);
-                if (field) field.value = value;
-            }
-            updateReleaseFields();
+            fillReleaseForm(release);
             status("release-message", "");
             releaseFields.version.focus();
         });
         return button;
     }));
-    if (!items.length) $("release-list").append(element("p", "暂无发布。"));
+    if (!currentReleases.length) $("release-list").append(element("p", "暂无发布。"));
+    updateReleaseReference();
+}
+
+function renderObservedBuilds(builds) {
+    observedBuilds = Array.isArray(builds) ? builds : [];
+    const container = $("observed-build-list");
+    if (!observedBuilds.length) {
+        container.replaceChildren(element("p", "暂无客户端上报的实测构建记录，等待客户端连接此云服务后自动展示。"));
+        updateReleaseReference();
+        return;
+    }
+    container.replaceChildren(...observedBuilds.map((item) => {
+        const row = document.createElement("div");
+        row.className = "observed-build-row";
+        const info = document.createElement("div");
+        info.className = "observed-build-info";
+        const channelText = item.channel ? ` · ${channelNames[item.channel] ?? item.channel}` : "";
+        info.append(element("strong", `${platformNames[item.platform] ?? item.platform}${channelText} · v${item.version}`));
+        const details = [releaseIdentifierText(item), item.lastSeenAt ? new Date(item.lastSeenAt).toLocaleString("zh-CN") : ""].filter(Boolean).join(" · ");
+        if (details) info.append(element("small", details));
+        const button = element("button", "填入");
+        button.type = "button";
+        button.className = "secondary";
+        button.addEventListener("click", () => applyObservedBuild(item));
+        row.append(info, button);
+        return row;
+    }));
+    updateReleaseReference();
+}
+
+async function loadReleases() {
+    const active = session;
+    if (!active) return;
+    const current = releaseRequest = Symbol();
+    try {
+        const [releases, builds] = await Promise.all([
+            request("releases", {}, active),
+            request("observed-builds", {}, active),
+        ]);
+        if (session === active && releaseRequest === current) {
+            renderReleases(releases);
+            renderObservedBuilds(builds);
+        }
+    } catch (error) {
+        if (session === active && releaseRequest === current) status("release-message", error.message, true);
+    }
 }
 
 function formatBytes(bytes) {
@@ -334,7 +478,7 @@ $("login-form").addEventListener("submit", async (event) => {
         renderReleases(releases);
         updateReleaseFields();
         screen("usage");
-        await Promise.all([loadUsage(), loadSync()]);
+        await Promise.all([loadUsage(), loadSync(), loadReleases()]);
     } catch (error) {
         status("login-error", error.message, true);
     } finally {
@@ -344,6 +488,7 @@ $("login-form").addEventListener("submit", async (event) => {
 $("logout").addEventListener("click", () => logout());
 for (const button of document.querySelectorAll("[data-screen]")) button.addEventListener("click", () => {
     screen(button.dataset.screen);
+    if (button.dataset.screen === "releases" && session) void loadReleases();
     if (button.dataset.screen === "announcement" && session) announcementAdmin.open();
     if (button.dataset.screen === "sync" && session) void loadSync();
     if (button.dataset.screen === "users" && session) usersAdmin.open();
@@ -415,7 +560,43 @@ syncForm.addEventListener("submit", async (event) => {
     }
 });
 $("date-form").addEventListener("submit", (event) => { event.preventDefault(); void loadUsage(); });
+$("releases-refresh").addEventListener("click", () => {
+    status("release-message", "");
+    void loadReleases();
+});
 releaseFields.platform.addEventListener("change", updateReleaseFields);
+releaseFields.channel.addEventListener("change", updateReleaseReference);
+$("release-withdraw").addEventListener("click", async () => {
+    const active = session;
+    if (!active) return;
+    const platform = releaseFields.platform.value;
+    const channel = releaseFields.channel.value;
+    const published = findCurrentRelease(platform, channel);
+    if (!published) return;
+    const ident = releaseIdentifierText(published);
+    const label = `${platformNames[platform]}（${channelNames[channel]}）v${published.version}${ident ? ` · ${ident}` : ""}`;
+    if (!window.confirm(`确认撤回「${label}」的线上发布？\n撤回后客户端将不再提示此更新，且可重新发布更低版本代码。`)) return;
+    const withdrawButton = $("release-withdraw");
+    const submitButton = releaseForm.querySelector("button[type=submit]");
+    withdrawButton.disabled = true;
+    submitButton.disabled = true;
+    status("release-message", "正在撤回发布…");
+    try {
+        const result = await request(`releases/${encodeURIComponent(platform)}/${encodeURIComponent(channel)}`, { method: "DELETE" }, active);
+        if (session !== active) return;
+        releaseForm.reset();
+        releaseFields.platform.value = platform;
+        releaseFields.channel.value = channel;
+        updateReleaseFields();
+        await loadReleases();
+        status("release-message", result.fallback ? "已撤回后台发布，当前已回退到默认清单版本。" : "已撤回发布，客户端将不再提示此更新。");
+    } catch (error) {
+        if (session === active) status("release-message", error.message, true);
+    } finally {
+        withdrawButton.disabled = false;
+        submitButton.disabled = false;
+    }
+});
 releaseForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const release = Object.fromEntries(new FormData(releaseForm));
@@ -430,8 +611,7 @@ releaseForm.addEventListener("submit", async (event) => {
         await request("releases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(release) }, active);
         if (session !== active) return;
         status("release-message", "已发布。客户端下次检查更新时可读取此版本。");
-        const releases = await request("releases", {}, active);
-        if (session === active) renderReleases(releases);
+        await loadReleases();
     } catch (error) {
         if (session === active) status("release-message", error.message, true);
     } finally {
