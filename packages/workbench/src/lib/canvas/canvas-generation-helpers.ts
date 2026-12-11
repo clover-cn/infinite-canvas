@@ -86,15 +86,16 @@ export function resetWebVideoSubmission(node: CanvasNodeData): CanvasNodeData {
     return { ...node, metadata };
 }
 
-export function resetInterruptedGeneration(nodes: CanvasNodeData[], projectId: string, localMode: boolean) {
+export function resetInterruptedGeneration(nodes: CanvasNodeData[], projectId: string, localMode: boolean, runningNodeIds?: ReadonlySet<string>) {
     const current = nodes.map((original) => {
+        if (runningNodeIds?.has(original.id)) return original;
         const node = resetWebVideoSubmission(original);
         const tasks = node.metadata?.tasks;
         if (!tasks?.length) return node;
         const owned = tasks.filter((task) => localMode && isCanvasTaskBinding(projectId, node, task));
         return owned.length === tasks.length ? node : { ...node, metadata: { ...node.metadata, tasks: owned } };
     });
-    const activeNodes = new Set<string>();
+    const activeNodes = new Set<string>(runningNodeIds);
     for (const node of current) {
         for (const binding of node.metadata?.tasks ?? []) {
             activeNodes.add(node.id);

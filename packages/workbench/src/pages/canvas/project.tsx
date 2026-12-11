@@ -85,6 +85,8 @@ import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type Posi
 import { type ConnectionHandle, type ContextMenuState, type SelectionBox, type ViewportTransform } from "@workbench/types/canvas";
 import { pasteSystemClipboard } from "./clipboard";
 import { getLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { registerActiveCanvasSession } from "@workbench/lib/canvas/canvas-background-runtime";
+import { clearWorkOutcome, getRunningCanvasNodeIds } from "@workbench/stores/use-work-status-store";
 
 // Register built-in nodes in the shared registry once when the module loads.
 registerBuiltinNodes();
@@ -130,15 +132,17 @@ export default function CanvasPage() {
         const syncStatus = getLanSyncStatus();
         const isSyncing = Boolean(syncStatus.hostSharing || (syncStatus.kind && syncStatus.phase !== "idle"));
         const shouldResetInterrupted = !isExternalReload && !isSyncing;
-        const nodes = shouldResetInterrupted ? resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks)) : project.nodes;
+        const nodes = shouldResetInterrupted ? resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks), getRunningCanvasNodeIds(projectId)) : project.nodes;
         const restored = { ...project, nodes };
         if (shouldResetInterrupted && nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
         const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
+        const unregisterSession = registerActiveCanvasSession(session);
+        clearWorkOutcome("canvas", projectId);
         const unsubscribe = useCanvasStore.subscribe((state) => {
             if (state.projectDeletions[projectId]) void session.close().catch((error) => console.error("画布退出保存失败", error));
         });
         setOpened({ project: restored, session, reloadVersion });
-        return () => { unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
+        return () => { unregisterSession(); unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
     }, [deletionStatus, exists, hydrated, navigate, projectId, reloadVersion]);
     if (deletionStatus) return (
         <main className="flex h-full flex-col items-center justify-center gap-4 bg-background text-foreground">

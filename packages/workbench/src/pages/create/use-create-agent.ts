@@ -13,9 +13,10 @@ import { buildAgentSystemPrompt, collectAgentImages, describeAgentImages, resolv
 import { createAgentSystemPrompt, createCreateAgentTools } from "./create-agent-tools";
 import { finishWorkspaceTurn, startWorkspaceTurn } from "@workbench/services/lan-workspace";
 import { storage } from "@workbench/services/storage/runtime";
+import { finishWork, removeWork, startWork } from "@workbench/stores/use-work-status-store";
 import { toast } from "sonner";
 
-type SendOptions = { references: ReferenceImage[] };
+type SendOptions = { references: ReferenceImage[]; carryError?: boolean };
 type RunOptions = SendOptions & { visible?: boolean; notice?: string };
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
@@ -165,6 +166,8 @@ export function useCreateAgent({ config, openConfigDialog }: {
         };
         persist(thread, !current);
         setRunningSession(sessionId);
+        const workKey = `agent:${nanoid()}`;
+        startWork("session", sessionId, workKey, { carryError: options.carryError });
         let status: "completed" | "cancelled" | "failed" = "completed";
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
@@ -272,6 +275,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
         } finally {
             try { await saves; } catch { status = "failed"; }
             if (turn) await finishWorkspaceTurn(turn, status);
+            finishWork("session", sessionId, workKey, status === "completed" ? "success" : status === "failed" ? "error" : "cancelled");
             runRef.current = null;
             setRunningSession(null);
             setCompacting(false);
@@ -289,6 +293,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
 
     const remove = useCallback(async (sessionId: string) => {
         await deleteAgentThread(sessionId);
+        removeWork("session", sessionId);
         removedRef.current.add(sessionId);
         threadsRef.current = threadsRef.current.filter((item) => item.id !== sessionId);
         setThreads(threadsRef.current);

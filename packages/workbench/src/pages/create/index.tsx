@@ -24,6 +24,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
+import { clearWorkOutcome, removeWork } from "@workbench/stores/use-work-status-store";
 import { findGroupModel, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
 import { takeCreateDraft } from "@workbench/services/create/draft";
@@ -235,6 +236,7 @@ export default function CreatePage() {
         }
         touched.current = true;
         preview?.close();
+        clearWorkOutcome("session", sessionParam);
         setActiveSessionId(sessionParam);
         applySessionMode(sessionParam);
         // 侧栏切换对话时只按地址中的会话加载，不重新挑选最近记录。
@@ -320,7 +322,7 @@ export default function CreatePage() {
                 const note = completed
                     ? `用户已确认并完成了这次${label}生成，结果已写入创作记录${outputLabels.length ? `，生成结果编号：${outputLabels.join("、")}` : ""}。请继续执行规划中的后续步骤；${outputLabels.length ? "需要继续基于已有图片修改或生成视频时，请在 generate_image / generate_video 的 referenceIds 中传入对应编号" : "需要继续生成时直接创建新的待确认卡片"}。`
                     : `用户确认了这次${label}生成，但生成失败了${failureMessage ? `：${failureMessage}` : ""}。请向用户说明原因并给出可执行的下一步（调整参数、更换模型或重试）；需要重试时重新创建待确认卡片，不要声称已经生成。`;
-                void agent.continueGeneration(agentThread.id, note, { references: nextReferences });
+                void agent.continueGeneration(agentThread.id, note, { references: nextReferences, carryError: failed && !completed });
             }
         } catch (error) {
             console.error("[create-agent] confirm generation", error);
@@ -472,6 +474,7 @@ export default function CreatePage() {
     const openSession = (id: string) => {
         touched.current = true;
         preview?.close();
+        clearWorkOutcome("session", id);
         setActiveSessionId(id);
         applySessionMode(id);
         setSearchParams({ session: id }, { replace: true });
@@ -486,6 +489,7 @@ export default function CreatePage() {
             }
             remove(targets.map((log) => log.id));
             await agent.remove(id);
+            removeWork("session", id);
             if (activeSessionId === id) createSession();
         } catch (error) {
             console.error("[create] delete session", error);

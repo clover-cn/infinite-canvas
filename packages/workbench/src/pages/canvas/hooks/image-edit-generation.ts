@@ -8,7 +8,10 @@ import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
+import { getCanvasDeletionSignal, updateCanvasProjectNodes } from "@workbench/lib/canvas/canvas-background-runtime";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
+import { models } from "@workbench/services/api/models/runtime";
+import type { WorkOutcome } from "@workbench/stores/use-work-status-store";
 import { buildAngleLabel, buildAnglePrompt, buildGenerationConfig, isGenerationCanceled } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { buildImageGenerationMetadata, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
@@ -27,7 +30,7 @@ type ImageEditGeneration = {
     session: CanvasSession;
     getConfig: () => AiConfig;
     startGenerationRequest: (targetNodeId: string, originNodeId: string, runningId?: string, controller?: AbortController, parentSignal?: AbortSignal) => AbortController;
-    finishGenerationRequest: (targetNodeId: string, controller: AbortController) => boolean;
+    finishGenerationRequest: (targetNodeId: string, controller: AbortController, outcome?: WorkOutcome) => boolean;
     task: Pick<ReturnType<typeof useCanvasTasks>, "options">;
     applyImageResult: ApplyCanvasImageResult;
     setRunningNodeId: Dispatch<SetStateAction<string | null>>;
@@ -66,7 +69,9 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         const size = mask ? { width: node.width, height: node.height } : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
         const controller = new AbortController();
         const { signal } = controller;
-        const parent = AbortSignal.any([context.signal, session.signal, resource.signal]);
+        const parent = models.tasks
+            ? AbortSignal.any([context.signal, session.signal, resource.signal])
+            : AbortSignal.any([getCanvasDeletionSignal(session.projectId), resource.signal]);
         parent.throwIfAborted();
         const cancel = () => controller.abort(parent.reason);
         parent.addEventListener("abort", cancel, { once: true, signal });
@@ -75,9 +80,10 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         let canceled = false;
         let targetLost = false;
         let resultAccepted = false;
+        let workOutcome: WorkOutcome = "cancelled";
         const revision = session.getSnapshot().revision;
         const checkNodes = () => {
-            if (signal.aborted) return;
+            if (signal.aborted || session.signal.aborted) return;
             try {
                 const current = source(nodeId, context);
                 targetLost = created && session.getSnapshot().nodes.find((item) => item.id === childId)?.type !== CanvasNodeType.Image;
@@ -132,13 +138,15 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 }, () => { resultAccepted = true; });
                 if (!applied) throw new PluginError("PLUGIN_NOT_FOUND");
                 signal.throwIfAborted();
+                workOutcome = "success";
             }
         } catch (error) {
             console.error("[canvas] image edit generation", mask ? "mask" : "angle", nodeId, childId, error);
             canceled = signal.aborted || isGenerationCanceled(error);
-            if (generate && created && !resultAccepted && !canceled && !session.signal.aborted) {
+            if (generate && created && !resultAccepted && !canceled) {
+                workOutcome = "error";
                 const errorDetails = error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error);
-                session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+                updateCanvasProjectNodes(session.projectId, (nodes) => nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails } } : item));
             }
             throw error;
         } finally {
@@ -146,9 +154,9 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             unsubscribeRegistry();
             unsubscribeHistory();
             parent.removeEventListener("abort", cancel);
-            const current = started && generation.finishGenerationRequest(childId, controller);
+            const current = started && generation.finishGenerationRequest(childId, controller, workOutcome);
             if (current) {
-                generation.setRunningNodeId((value) => value === childId ? null : value);
+                if (!session.signal.aborted) generation.setRunningNodeId((value) => value === childId ? null : value);
                 if (canceled && !targetLost && !session.signal.aborted) {
                     const pending = session.getSnapshot().nodes.find((item) => item.id === childId);
                     if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined } } : item) }), { source: { kind: "system", id: "generation" }, history: false });

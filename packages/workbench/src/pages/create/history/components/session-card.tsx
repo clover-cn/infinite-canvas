@@ -4,6 +4,8 @@ import { Check, Pencil, Trash2, X } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import type { CreateSession } from "@workbench/services/create/logs";
+import { WorkStatusIndicator } from "@workbench/components/layout/work-status-indicator";
+import { clearWorkOutcome, useWorkStatus } from "@workbench/stores/use-work-status-store";
 
 export function SessionCard({ session, selected, onToggle, onRename, onDelete }: {
     session: CreateSession;
@@ -13,6 +15,7 @@ export function SessionCard({ session, selected, onToggle, onRename, onDelete }:
     onDelete: (session: CreateSession) => void;
 }) {
     const navigate = useNavigate();
+    const status = useWorkStatus("session", session.id);
     const [editing, setEditing] = useState(false);
     const [title, setTitle] = useState(session.title);
     const [saving, setSaving] = useState(false);
@@ -21,7 +24,11 @@ export function SessionCard({ session, selected, onToggle, onRename, onDelete }:
         if (!editing) setTitle(session.title);
     }, [session.title, editing]);
 
-    const open = () => { if (!editing) navigate(`/create?session=${encodeURIComponent(session.id)}`); };
+    const open = () => {
+        if (editing) return;
+        clearWorkOutcome("session", session.id);
+        navigate(`/create?session=${encodeURIComponent(session.id)}`);
+    };
     const startEditing = () => { setTitle(session.title || "新对话"); setEditing(true); };
     const cancel = () => { setTitle(session.title); setEditing(false); };
     const save = async () => {
@@ -51,7 +58,10 @@ export function SessionCard({ session, selected, onToggle, onRename, onDelete }:
                     onKeyDown={(event) => {
                         if (event.key === "Enter" && !event.nativeEvent.isComposing) void save();
                         if (event.key === "Escape") cancel();
-                    }} /> : <h2 className="truncate text-base font-semibold leading-snug sm:text-lg">{session.title || "新对话"}</h2>}
+                    }} /> : <div className="flex min-w-0 items-center gap-2">
+                        <WorkStatusIndicator status={status} />
+                        <h2 className="min-w-0 truncate text-base font-semibold leading-snug sm:text-lg">{session.title || "新对话"}</h2>
+                    </div>}
                 <p className="mt-2 hidden text-sm leading-6 text-muted-foreground sm:block">{session.count} 条记录</p>
             </div>
         </div>

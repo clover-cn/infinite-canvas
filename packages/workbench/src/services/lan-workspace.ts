@@ -1,4 +1,5 @@
 import type { ModelTask, ModelTaskTarget } from "@infinite-canvas/shared/model-http";
+import { applyWorkspaceRunStatus, syncWorkspaceRunStatuses } from "@workbench/stores/use-work-status-store";
 
 export type WorkspaceRun = Pick<ModelTask, "taskId" | "action" | "status" | "revision" | "target"> & { conversationId?: string; sessionId?: string };
 type WorkspaceStatus = { runs: WorkspaceRun[] };
@@ -39,12 +40,14 @@ function publish(next: WorkspaceStatus) {
 
 export function receiveWorkspaceRuns(runs: WorkspaceRun[]) {
     publish({ runs });
+    syncWorkspaceRunStatuses(runs);
 }
 
 export function receiveWorkspaceRun(run: WorkspaceRun) {
     const runs = status.runs.filter(({ taskId }) => taskId !== run.taskId);
     if (run.status === "running") runs.push(run);
     publish({ ...status, runs });
+    applyWorkspaceRunStatus(run);
 }
 
 export async function startWorkspaceTurn(id: string, signal: AbortSignal) {

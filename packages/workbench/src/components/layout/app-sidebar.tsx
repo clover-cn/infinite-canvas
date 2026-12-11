@@ -12,6 +12,8 @@ import type { CreateSession } from "@workbench/services/create/logs";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
+import { clearWorkOutcome, removeWork, useWorkStatusStore } from "@workbench/stores/use-work-status-store";
+import { WorkStatusIndicator } from "./work-status-indicator";
 import { canUseCanvas } from "@workbench/services/workbench-device";
 import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
 import { getLanSyncStatus, isWorkspaceSyncInProgress, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
@@ -41,6 +43,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const projects = useCanvasStore((state) => state.projects);
     const projectsHydrated = useCanvasStore((state) => state.hydrated);
     const projectsError = useCanvasStore((state) => state.loadError);
+    const workStatuses = useWorkStatusStore((state) => state.statuses);
     const activeSession = new URLSearchParams(search).get("session");
     const navigate = useNavigate();
     const renameSession = useCreateSessionStore((state) => state.renameSession);
@@ -113,6 +116,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         setBusy(true);
         try {
             await removeSession(deleteTarget.id);
+            removeWork("session", deleteTarget.id);
             toast.success("对话已删除", workbenchMessageOptions.success);
             if (activeSession === deleteTarget.id) navigate("/");
             setDeleteTarget(null);
@@ -154,9 +158,10 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
                 {syncingConversations || (readingConversations && !sessions.length) ? <SyncHistoryPlaceholder empty={!sessions.length} reading={!syncingConversations} /> : null}
                 {sessions.length ? sessions.slice(0, RECENT_LIMIT).map((session) => <div key={session.id} className="group relative">
                     <Link to={`/create?session=${encodeURIComponent(session.id)}`}
+                        onClick={() => clearWorkOutcome("session", session.id)}
                         className={cn("flex h-8 items-center gap-2 rounded-md px-2 pr-7 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
                             session.id === activeSession && "bg-foreground/[0.07] font-medium text-foreground")}>
-                        <MessageSquare className="size-3.5 shrink-0 opacity-55" />
+                        <WorkStatusIndicator status={workStatuses[`session:${session.id}`]} fallback={<MessageSquare className="size-3.5 shrink-0 opacity-55" />} />
                         <span className="min-w-0 flex-1 truncate">{session.title || "新对话"}</span>
                         <span className="shrink-0 text-[11px] tabular-nums opacity-45">{session.count}</span>
                     </Link>
@@ -179,8 +184,9 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
             {showCanvases && <Section title="画布历史" allTo="/canvas" createTo="/canvas?mode=new" createLabel="新建画布">
                 {syncingCanvases || (readingCanvases && !projects.length) ? <SyncHistoryPlaceholder empty={!projects.length} reading={!syncingCanvases} /> : null}
                 {projects.length ? projects.slice(0, RECENT_LIMIT).map((project) => <Link key={project.id} to={`/canvas/${encodeURIComponent(project.id)}`}
+                    onClick={() => clearWorkOutcome("canvas", project.id)}
                     className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground">
-                    <LayoutGrid className="size-3.5 shrink-0 opacity-55" />
+                    <WorkStatusIndicator status={workStatuses[`canvas:${project.id}`]} fallback={<LayoutGrid className="size-3.5 shrink-0 opacity-55" />} />
                     <span className="min-w-0 flex-1 truncate">{project.title || "未命名画布"}</span>
                 </Link>) : syncingCanvases || readingCanvases ? null : <Empty>{projectsError || (projectsHydrated ? "暂无画布" : "加载中…")}</Empty>}
             </Section>}

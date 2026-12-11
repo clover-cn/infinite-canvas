@@ -5,6 +5,8 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { CreateSession } from "@workbench/services/create/logs";
+import { WorkStatusIndicator } from "@workbench/components/layout/work-status-indicator";
+import { clearWorkOutcome, useWorkStatusStore } from "@workbench/stores/use-work-status-store";
 
 export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete, className }: {
     sessions: CreateSession[];
@@ -17,6 +19,7 @@ export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const trigger = useRef<HTMLButtonElement | null>(null);
     const target = sessions.find((session) => session.id === deleteId);
+    const workStatuses = useWorkStatusStore((state) => state.statuses);
 
     return (
         <TooltipProvider>
@@ -39,9 +42,13 @@ export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete
                                     "flex h-11 w-full items-center gap-2 rounded-lg px-3 pr-9 text-left text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
                                     session.id === activeId && "bg-foreground/[0.07] text-foreground",
                                 )}
-                                onClick={() => onSelect(session.id)}
+                                onClick={() => {
+                                    clearWorkOutcome("session", session.id);
+                                    onSelect(session.id);
+                                }}
                             >
                                 {session.id === activeId ? <span className="absolute inset-y-3 left-0 w-0.5 rounded-full bg-foreground" /> : null}
+                                <WorkStatusIndicator status={workStatuses[`session:${session.id}`]} />
                                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{session.title || "新对话"}</span>
                                 <span className="text-[11px] tabular-nums text-muted-foreground group-hover:invisible group-focus-within:invisible">{session.count}</span>
                             </button>

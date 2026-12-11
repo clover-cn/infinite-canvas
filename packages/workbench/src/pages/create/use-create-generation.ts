@@ -13,6 +13,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { announceLanGeneration } from "@workbench/services/lan-workspace";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
 import { registerMediaAsset } from "@workbench/stores/use-asset-store";
+import { bindRecordSession, finishWork, startWork, type WorkOutcome } from "@workbench/stores/use-work-status-store";
 import { boolConfig, channelWrites, getModelConfigIssue, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { clampVideoSeconds } from "@workbench/lib/media-size";
 import { normalizeVideoResolutionValue, normalizeVideoSizeValue } from "@workbench/components/video-settings-panel";
@@ -100,10 +101,15 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
 
     async function runImageLog(log: ImageLog, submit: ((slotId: string, signal: AbortSignal | undefined) => Promise<string>) | undefined, onStarted?: () => void) {
         const signal = pageSignal.current.signal;
-        startSession(log.sessionId || "");
+        const sessionId = log.sessionId || "";
+        const workKey = `image:${log.id}`;
+        bindRecordSession(log.id, sessionId);
+        startSession(sessionId);
+        startWork("session", sessionId, workKey);
         const finishRun = submit ? announceLanGeneration("image", { page: "image", recordId: log.id }, log.sessionId) : undefined;
         if (submit) records.upsert(log);
         submittingRecords.add(log.id);
+        let workOutcome: WorkOutcome = "cancelled";
         try {
             try {
                 if (submit) {
@@ -126,12 +132,15 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                         toast.error("暂时无法读取图片生成记录，请稍后重试。", workbenchMessageOptions.error);
                         return;
                     }
+                    workOutcome = "error";
                     const error = "生成记录尚未确认，尚未请求生成。请检查存储后重试。";
                     records.update(log.id, (current) => current.kind === "image" ? { ...current, status: "failed", slots: current.slots.map((slot) => ({ ...slot, error: slot.error || error })) } : current);
                     toast.error(error, workbenchMessageOptions.error);
                 }
                 return;
             }
+            let slotFailed = false;
+            let slotSucceeded = false;
             await Promise.allSettled(log.slots.map(async (slot) => {
                 if (slot.error || log.images.some((image) => image.id === slot.id)) return;
                 const started = performance.now();
@@ -143,8 +152,10 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                         ? await submit(slot.id, observation)
                         : modelAssetUrl(((await models.tasks!.wait(slot.id, { signal, target: { page: "image", recordId: log.id } })).result as ModelAsset[])[0]);
                     outcome = { image: await prepareImageResult(slot.id, url, started, observation) };
+                    slotSucceeded = true;
                 } catch (error) {
                     if (log.tasks && signal.aborted) return;
+                    slotFailed = true;
                     const text = error instanceof ModelExecutionError ? error.message : "图片生成未完成，请检查生成设置后重试。";
                     if (log.tasks && error instanceof ModelExecutionError && error.code === "MODEL_UNAVAILABLE") {
                         records.update(log.id, (current) => current.kind === "image" ? applyImageOutcome(current, slot.id, { error: text }, current.durationMs) : current);
@@ -155,24 +166,30 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 const durationMs = Date.now() - log.createdAt;
                 try {
                     if (!await updateGenerationRecord<ImageLog>("image", log.id, log.generationId, (row) => applyImageOutcome(row, slot.id, outcome, durationMs))) {
-                        records.remove([log.id]);
+                        if (!signal.aborted) records.remove([log.id]);
                         return;
                     }
-                    await syncLog(log);
+                    if (!signal.aborted) await syncLog(log);
                 } catch (error) {
                     console.error("[create] save image result", error);
-                    records.update(log.id, (current) => current.kind === "image" ? applyImageOutcome(current, slot.id, { error: "生成结果尚未保存，请重新生成。" }, durationMs) : current);
+                    slotFailed = true;
+                    if (!signal.aborted) records.update(log.id, (current) => current.kind === "image" ? applyImageOutcome(current, slot.id, { error: "生成结果尚未保存，请重新生成。" }, durationMs) : current);
                 }
             }));
+            if (log.tasks && signal.aborted) return;
+            const stored = await readImageLog(log.id).catch(() => null);
+            const hasFailed = slotFailed || Boolean(stored && (stored.failCount > 0 || !stored.images.length));
+            const hasSucceeded = slotSucceeded || Boolean(stored?.images.length);
+            workOutcome = hasFailed ? "error" : hasSucceeded ? "success" : "error";
             if (signal.aborted) return;
             if (!log.tasks) {
-                const stored = await readImageLog(log.id).catch(() => null);
                 if (stored?.images.length) toast.success("图片已生成", workbenchMessageOptions.success);
                 else toast.error("图片生成未完成。", workbenchMessageOptions.error);
             }
         } finally {
             submittingRecords.delete(log.id);
-            finishSession(log.sessionId || "");
+            finishSession(sessionId);
+            finishWork("session", sessionId, workKey, workOutcome);
             finishRun?.();
         }
     }
@@ -199,53 +216,67 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
     }
 
     async function pollVideoLog(log: VideoLog, justSubmitted = false, immediate?: VideoGenerationResult) {
-        const signal = pageSignal.current.signal;
-        if ((!immediate && (signal.aborted || !(log.taskId && models.tasks || log.task))) || activeVideoLogs.current.has(log.id) || savingVideoResults.has(log.id)) return false;
+        const uiSignal = pageSignal.current.signal;
+        const observeSignal = log.taskId && models.tasks ? uiSignal : undefined;
+        if ((!immediate && (observeSignal?.aborted || !(log.taskId && models.tasks || log.task))) || activeVideoLogs.current.has(log.id) || savingVideoResults.has(log.id)) return false;
         if (hasUnverifiedVideoTask(log)) return false;
+        const sessionId = log.sessionId || "";
+        const workKey = `video:${log.id}`;
+        bindRecordSession(log.id, sessionId);
         activeVideoLogs.current.add(log.id);
-        startSession(log.sessionId || "");
+        startSession(sessionId);
+        startWork("session", sessionId, workKey);
         let received = false;
+        let workOutcome: WorkOutcome = "cancelled";
         try {
             let delivery: VideoDelivery;
             try {
                 const result = immediate ?? (log.taskId
-                    ? await waitForLocalVideo(log.taskId, { signal, resume: !justSubmitted, target: { page: "video", recordId: log.id } })
+                    ? await waitForLocalVideo(log.taskId, { signal: observeSignal, resume: !justSubmitted, target: { page: "video", recordId: log.id } })
                     : await waitForVideoGenerationTask(async () => {
                         await channelWrites.flush();
                         const next = buildVideoConfig({ ...useConfigStore.getState().config, ...log.config }, log.task!.model);
                         if (await videoChannelFingerprint(next, log.task!.model, log.generationId) !== log.task!.channelFingerprint) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
                         return next;
-                    }, log.task!, { signal }));
+                    }, log.task!, { signal: observeSignal }));
                 savingVideoResults.add(log.id);
                 received = true;
                 delivery = makeVideoDelivery(log, { status: "success", video: await prepareVideoResult(log.generationId, result, log.createdAt) });
             } catch (error) {
-                if (signal.aborted && !received) return false;
+                if (observeSignal?.aborted && !received) return false;
                 const pending = Boolean(log.task && !isVideoTaskFailed(error)) || Boolean(log.taskId && (received || isLocalVideoPending(error)));
                 const detail = error instanceof ModelExecutionError ? error.message : "视频生成未完成，请检查生成设置后重试。";
                 delivery = makeVideoDelivery(log, pending ? { status: "waiting", error: detail } : { status: "failed", error: detail });
             }
             const persisted = await deliverVideo(log, delivery);
-            if (!persisted) return false;
+            if (!persisted) {
+                workOutcome = "error";
+                return false;
+            }
             const { change } = delivery;
             if (change.status === "success") {
+                workOutcome = "success";
                 await registerMediaAsset({
                     kind: "video", storageKey: change.video.storageKey, url: change.video.url,
                     width: change.video.width, height: change.video.height, bytes: change.video.bytes, mimeType: change.video.mimeType,
                     title: log.title || "生成视频", source: "创作", metadata: { ...aiMediaMetadata({ kind: "video", ...change.video }, change.video.id), source: "create-page", prompt: log.prompt, recordId: log.id },
                 }).catch((error) => console.error("[assets] register generated video", error));
-                toast.success("视频已生成", workbenchMessageOptions.success);
+                if (!uiSignal.aborted) toast.success("视频已生成", workbenchMessageOptions.success);
+            } else if (change.status !== "submitted") {
+                workOutcome = "error";
+                if (!uiSignal.aborted) toast.error(change.error, workbenchMessageOptions.error);
             }
-            else if (change.status !== "submitted") toast.error(change.error, workbenchMessageOptions.error);
             return true;
         } catch (error) {
             console.error("[create] save video result", error);
-            toast.error("视频生成记录未能保存，请重新打开页面查看。", workbenchMessageOptions.error);
+            workOutcome = "error";
+            if (!uiSignal.aborted) toast.error("视频生成记录未能保存，请重新打开页面查看。", workbenchMessageOptions.error);
             return false;
         } finally {
             activeVideoLogs.current.delete(log.id);
             if (received) savingVideoResults.delete(log.id);
-            if (!signal.aborted) finishSession(log.sessionId || "");
+            finishWork("session", sessionId, workKey, workOutcome);
+            if (!uiSignal.aborted) finishSession(sessionId);
         }
     }
 
@@ -253,12 +284,12 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         try {
             const accepted = await saveVideoChange(delivery);
             unconfirmed.current.delete(log.id);
-            await syncLog(log);
+            if (!pageSignal.current.signal.aborted) await syncLog(log);
             return accepted;
         } catch (error) {
             console.error("[create] save video receipt", error);
             unconfirmed.current.set(log.id, delivery);
-            records.update(log.id, (current) => current.kind === "video" ? { ...current, error: "视频生成记录尚未确认，请重试保存。" } : current);
+            if (!pageSignal.current.signal.aborted) records.update(log.id, (current) => current.kind === "video" ? { ...current, error: "视频生成记录尚未确认，请重试保存。" } : current);
             return false;
         }
     }
@@ -273,15 +304,20 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         if (generating.current) return;
         const requestConfig = buildVideoConfig({ ...activeConfig, size: activeConfig.videoSize }, model);
         const log = buildVideoLog(options.prompt, model, requestConfig, options.references, options.sessionId);
+        const sessionId = log.sessionId || "";
+        const submitWorkKey = `video-submit:${log.id}`;
+        bindRecordSession(log.id, sessionId);
         options.onLog?.(log);
         const finishRun = announceLanGeneration("video", { page: "video", recordId: log.id }, log.sessionId);
         generating.current = true;
-        startSession(log.sessionId || "");
+        startSession(sessionId);
+        startWork("session", sessionId, submitWorkKey);
         const signal = models.tasks ? pageSignal.current.signal : undefined;
         const taskId = models.tasks ? log.id : undefined;
         log.taskId = taskId;
         records.upsert(log);
         submittingRecords.add(log.id);
+        let submitOutcome: WorkOutcome = "cancelled";
         try {
             await storage.videoRecords.setItem(log.id, serializeLog(log));
             notifyCreateSessionsChanged();
@@ -293,21 +329,23 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 task = await createVideoGenerationTask(requestConfig, options.prompt, options.references, { signal, taskId, target: { page: "video", recordId: log.id } });
             } catch (error) {
                 if (signal?.aborted) return;
+                submitOutcome = "error";
                 const pending = models.tasks && isLocalVideoPending(error);
                 const detail = error instanceof ModelExecutionError ? error.message : "视频生成未完成，请检查生成设置后重试。";
                 await deliverVideo(log, makeVideoDelivery(log, pending ? { status: "waiting", error: detail } : { status: "failed", error: detail }));
-                toast.error(detail, workbenchMessageOptions.error);
+                if (!pageSignal.current.signal.aborted) toast.error(detail, workbenchMessageOptions.error);
                 return;
             }
             if (!taskId && !task.result) {
                 const remote = { id: task.id, model: task.model, scriptId: task.scriptId, script: task.script, channelFingerprint: fingerprint! };
                 await deliverVideo(log, makeVideoDelivery(log, { status: "submitted", task: remote }));
                 log.task = remote;
-                records.update(log.id, (current) => current.kind === "video" ? { ...current, task: remote } : current);
+                if (!pageSignal.current.signal.aborted) records.update(log.id, (current) => current.kind === "video" ? { ...current, task: remote } : current);
             }
             if (!task.result) submittingRecords.delete(log.id);
             await pollVideoLog(log, true, task.result);
         } catch (error) {
+            submitOutcome = "error";
             if (!pageSignal.current.signal.aborted) {
                 console.error("[create] save video submission", error);
                 records.update(log.id, (current) => current.kind === "video" ? { ...current, status: "failed", error: "生成记录尚未确认，请重新生成。" } : current);
@@ -316,7 +354,8 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         } finally {
             generating.current = false;
             submittingRecords.delete(log.id);
-            finishSession(log.sessionId || "");
+            finishSession(sessionId);
+            finishWork("session", sessionId, submitWorkKey, submitOutcome);
             finishRun();
         }
     }
@@ -330,44 +369,53 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         }
         if (generating.current) return;
         const log = buildAudioLog(options.prompt, model, activeConfig, options.sessionId);
+        const sessionId = log.sessionId || "";
+        const workKey = `audio:${log.id}`;
+        bindRecordSession(log.id, sessionId);
         if (models.tasks) log.taskId = log.generationId;
         options.onLog?.(log);
         const finishRun = announceLanGeneration("audio", { page: "audio", recordId: log.id }, log.sessionId);
         generating.current = true;
-        startSession(log.sessionId || "");
+        startSession(sessionId);
+        startWork("session", sessionId, workKey);
         records.upsert(log);
         submittingRecords.add(log.id);
-        const signal = pageSignal.current.signal;
+        const uiSignal = pageSignal.current.signal;
+        const requestSignal = models.tasks ? uiSignal : undefined;
+        let workOutcome: WorkOutcome = "cancelled";
         try {
             await storage.audioRecords.setItem(log.id, serializeLog(log));
             notifyCreateSessionsChanged();
             options.onStarted?.();
             const result = await requestAudioGeneration({ ...activeConfig, model }, options.prompt, {
-                signal, ...(log.taskId && { taskId: log.taskId, target: { page: "audio", recordId: log.id } }),
+                signal: requestSignal, ...(log.taskId && { taskId: log.taskId, target: { page: "audio", recordId: log.id } }),
             });
             const audio = await prepareAudioResult(log.generationId, result);
             await saveAudioChange(log.id, log.generationId, Date.now() - log.createdAt, { status: "success", audio });
-            await syncLog(log);
+            if (!uiSignal.aborted) await syncLog(log);
+            workOutcome = "success";
             await registerMediaAsset({
                 kind: "audio", storageKey: audio.storageKey, url: audio.url,
                 width: audio.width, height: audio.height, bytes: audio.bytes, mimeType: audio.mimeType,
                 title: log.title || "生成音频", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
             }).catch((error) => console.error("[assets] register generated audio", error));
-            if (!signal.aborted) toast.success("音频已生成", workbenchMessageOptions.success);
+            if (!uiSignal.aborted) toast.success("音频已生成", workbenchMessageOptions.success);
         } catch (error) {
-            if (signal.aborted) return;
+            if (requestSignal?.aborted) return;
+            workOutcome = "error";
             const detail = error instanceof ModelExecutionError ? error.message : "音频生成未完成，请检查生成设置后重试。";
             try {
                 await saveAudioChange(log.id, log.generationId, Date.now() - log.createdAt, { status: "failed", error: detail });
-                await syncLog(log);
+                if (!uiSignal.aborted) await syncLog(log);
             } catch (saveError) {
                 console.error("[create] save audio result", saveError);
             }
-            toast.error(detail, workbenchMessageOptions.error);
+            if (!uiSignal.aborted) toast.error(detail, workbenchMessageOptions.error);
         } finally {
             generating.current = false;
             submittingRecords.delete(log.id);
-            finishSession(log.sessionId || "");
+            finishSession(sessionId);
+            finishWork("session", sessionId, workKey, workOutcome);
             finishRun();
         }
     }

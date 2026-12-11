@@ -8,6 +8,8 @@ import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use
 import { useCanvasUiStore } from "@workbench/stores/canvas/use-canvas-ui-store";
 import { useProjectExport } from "@workbench/hooks/use-project-export";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
+import { WorkStatusIndicator } from "@workbench/components/layout/work-status-indicator";
+import { clearWorkOutcome, useWorkStatus } from "@workbench/stores/use-work-status-store";
 
 export function CanvasProjectCard({ project, sharedWorkspaceName }: { project: CanvasProject; sharedWorkspaceName?: string }) {
     const exportProjects = useProjectExport();
@@ -23,10 +25,12 @@ export function CanvasProjectCard({ project, sharedWorkspaceName }: { project: C
     const toggleSelected = useCanvasUiStore((state) => state.toggleSelectedProjectId);
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const deletionStatus = useCanvasStore((state) => state.projectDeletions[project.id]);
+    const workStatus = useWorkStatus("canvas", project.id);
     const editing = editingId === project.id && !deletionStatus;
     const titleEdit = useRef<{ title: string; pending: boolean } | null>(editing ? { title: editingTitle, pending: false } : null);
     const selected = selectedIds.includes(project.id);
     const open = () => {
+        clearWorkOutcome("canvas", project.id);
         navigate(`/canvas/${project.id}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`);
     };
     const beginTitleEditing = () => {
@@ -77,7 +81,10 @@ export function CanvasProjectCard({ project, sharedWorkspaceName }: { project: C
                             open();
                         }}
                     >
-                        <h2 className="truncate text-xl font-semibold">{project.title}</h2>
+                        <div className="flex min-w-0 items-center gap-2">
+                            <WorkStatusIndicator status={workStatus} />
+                            <h2 className="min-w-0 truncate text-xl font-semibold">{project.title}</h2>
+                        </div>
                         {sharedWorkspaceName && (
                             <p className="mt-1.5 inline-flex items-center rounded-md bg-black/5 px-2 py-0.5 text-xs text-stone-600 dark:bg-white/10 dark:text-stone-300">
                                 协作 · {sharedWorkspaceName}
