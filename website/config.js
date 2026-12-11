@@ -30,8 +30,7 @@ window.INFINITE_CANVAS_SITE_CONFIG = Object.assign(
     releaseChannel: 'stable',
     webAppUrl: 'http://canvas.webpv.cn/',
     harmonyStoreUrl: 'https://appgallery.huawei.com/',
-    fallbackVersion: '1.0.0',
-    cliCommand: 'npx -y @clover-cn/infinite-canvas@latest serve --open'
+    fallbackVersion: '1.0.0'
   },
   window.INFINITE_CANVAS_SITE_CONFIG || {}
 );

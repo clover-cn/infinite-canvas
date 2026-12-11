@@ -11,8 +11,7 @@
     releaseChannel: channel === 'preview' ? 'preview' : 'stable',
     webAppUrl: externalConfig.webAppUrl || 'http://canvas.webpv.cn/',
     harmonyStoreUrl: externalConfig.harmonyStoreUrl || 'https://appgallery.huawei.com/',
-    fallbackVersion: externalConfig.fallbackVersion || '1.0.0',
-    cliCommand: externalConfig.cliCommand || 'npx -y @clover-cn/infinite-canvas@latest serve --open'
+    fallbackVersion: externalConfig.fallbackVersion || '1.0.0'
   };
 
   // 绑定外部链接配置
@@ -873,7 +872,7 @@
     personal: {
       step1Tag: '明文仅驻留本机',
       step1Title: '你的设备 · 本地存储',
-      step1Desc: 'Web 持久化在浏览器 IndexedDB，CLI / 桌面版保存在本机工作区目录（~/.infinite-canvas/workspace），移动端写入应用私有目录；模型请求由设备或本机服务直接发起。',
+      step1Desc: 'Web 持久化在浏览器 IndexedDB，桌面版保存在本机工作区目录，移动端写入应用私有目录；模型请求由设备或本机服务直接发起。',
       step2Tag: 'OPAQUE RFC 9807',
       step2Title: '零知识认证 + Tink 分块加密',
       step2Desc: '基于 OPAQUE 协议登录，明文密码永不离设备；媒体素材使用 Tink AES-GCM-HKDF Streaming（1 MiB 密文分块，单素材默认上限 200 MiB）流式加解密，多端同账号免配对自动接续。',
@@ -935,17 +934,17 @@
     local: {
       step1Tag: '无需注册登录',
       step1Title: '纯本地离线 · 零账号门槛',
-      step1Desc: '不登录任何云账号即可使用全部核心功能。纯 Web 数据存在浏览器，CLI 与桌面版完整落在你指定的本机目录，模型凭据只留在本机工作区。',
+      step1Desc: '不登录任何云账号即可使用全部核心功能。纯 Web 数据存在浏览器，桌面版完整落在你指定的本机目录，模型凭据只留在本机工作区。',
       step2Tag: '局域网 HTTPS',
       step2Title: '本机一键共享 · 证书指纹配对',
-      step2Desc: '在 CLI 或桌面版开启「局域网工作区」共享，同 Wi-Fi 下的 Android、鸿蒙、桌面与独立 Web 可通过扫码或配对码 + 证书指纹直连双向同步。',
+      step2Desc: '在桌面版开启「局域网工作区」共享，同 Wi-Fi 下的 Android、鸿蒙、桌面与独立 Web 可通过扫码或配对码 + 证书指纹直连双向同步。',
       step3Tag: '三方互斥与合并',
       step3Title: '断线独立保存 · 重连三方合并',
       step3Desc: '局域网共享、局域网同步与云端同步实时三方互斥，杜绝套娃冲突。断网时各设备独立编辑保存，重连后基于共同版本基线执行三方合并。',
       specs: [
         '零云端账号 · 零公网中转流量',
         '局域网 HTTPS 证书指纹校验 + 设备随时撤销',
-        '支持 CLI / 桌面版 MCP 连接 Codex 与 Claude Code',
+        '支持桌面版 MCP 连接 Codex 与 Claude Code',
         '局域网共享与云端同步自动互斥保护'
       ],
       syncTitle: '局域网已配对设备间双向同步',
@@ -1012,7 +1011,7 @@
   renderPrivacyMode('personal');
 
   /* ---------- 8. 全端下载中心（智能聚焦工作台 + 动态接入云服务 /v1/releases） ---------- */
-  const PLATFORMS = ['desktop', 'web', 'android', 'harmony', 'cli'];
+  const PLATFORMS = ['desktop', 'web', 'android', 'harmony'];
 
   function detectRecommendedPlatform() {
     const ua = navigator.userAgent || '';
@@ -1032,12 +1031,12 @@
     desktop: {
       name: '桌面端',
       shortName: '桌面端',
-      subtitle: 'Windows / macOS Electron 桌面工作台',
-      desc: '以独立桌面窗口运行完整的本地工作台，内置本地模型服务与工作区目录锁，支持一键开启局域网 HTTPS 共享，并与 CLI 共用 ~/.infinite-canvas/workspace 工作区。',
+      subtitle: 'Windows 桌面工作台',
+      desc: '以独立桌面窗口运行完整的本地工作台，内置本地模型服务与工作区目录锁，支持一键开启局域网 HTTPS 共享。',
       bullets: [
         '自带本地服务，模型密钥保存在本机且不暴露给网页层',
         '支持 MCP 接入 Codex、Claude Code 等外部 Agent 操作画布',
-        '与 CLI 无缝共用工作区和已安装插件，支持云端与局域网同步'
+        '与桌面版无缝共用工作区和已安装插件，支持云端与局域网同步'
       ],
       icon: '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>'
     },
@@ -1045,10 +1044,9 @@
       name: 'Web 工作台',
       shortName: 'Web',
       subtitle: '免安装网页版 · 打开浏览器即可创作',
-      desc: '打开浏览器即刻进入画布与创作页，数据默认持久化在浏览器 IndexedDB，并支持 OPAQUE 云端账号同步与可选本机代理转发。',
+      desc: '打开浏览器即刻进入画布与创作页，并支持 OPAQUE 云端账号同步。',
       bullets: [
         '免安装即开即用，支持桌面浏览器与移动平板触控操作',
-        '更新发布后根据 buildId 温和提示刷新，不打断未保存内容',
         '支持多端同账号云端协同与协作工作区，换设备也能无缝接续'
       ],
       icon: '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>'
@@ -1057,11 +1055,10 @@
       name: 'Android 客户端',
       shortName: 'Android',
       subtitle: '官方签名 APK · 原生磁盘流式加解密',
-      desc: '内嵌离线工作台与原生网络桥接，手机端默认进入创作 Agent、平板端保留完整画布。自更新时由原生校验 SHA-256、包名、签名与版本代码后再调起安装。',
+      desc: '针对 Android 原生网络流、安全存储与系统文件选择器深度适配，手机专注创作对话、平板畅享触控画布。',
       bullets: [
-        '原生 HTTPS 请求模型与提示词，突破浏览器跨域限制',
         '1 MiB 分块原生磁盘流式加解密，轻松同步 200 MiB 高清视频',
-        '支持扫码加入局域网主机或兑换 24 小时云端协作码'
+        '与 Web、Android、桌面端同账号实时接续个人与协作工作区'
       ],
       icon: '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2.5"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>'
     },
@@ -1076,18 +1073,6 @@
         '与 Web、Android、桌面端同账号实时接续个人与协作工作区'
       ],
       icon: '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"></circle><path d="M5 12h14"></path><circle cx="12" cy="12" r="2.2" fill="currentColor"></circle></svg>'
-    },
-    cli: {
-      name: 'CLI 本地版',
-      shortName: 'CLI',
-      subtitle: 'Node.js 22+ 一行命令启动 · 开发者与 MCP 首选',
-      desc: '一条命令在本机启动完整工作台服务（默认端口 17371），作品与密钥完整保存在本机目录，可作为局域网共享主机并通过 MCP 开放给 Codex、Claude Code。',
-      bullets: [
-        '支持 --data-dir 指定独立工作区，附带命令行插件管理',
-        '内置 MCP 服务端，让外部 AI 编程助手直接读写当前聚焦画布',
-        '仅限本机个人使用，原生支持局域网同步与 OPAQUE 云端协同'
-      ],
-      icon: '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>'
     }
   };
 
@@ -1098,8 +1083,7 @@
       desktop: { version: SITE_CONFIG.fallbackVersion, source: 'fallback', downloadUrl: '', changelog: '' },
       web: { version: SITE_CONFIG.fallbackVersion, source: 'fallback', buildId: '', changelog: '' },
       android: { version: SITE_CONFIG.fallbackVersion, source: 'fallback', versionCode: null, apkUrl: '', sha256: '', changelog: '' },
-      harmony: { version: SITE_CONFIG.fallbackVersion, source: 'fallback', versionCode: null, changelog: '' },
-      cli: { version: SITE_CONFIG.fallbackVersion, source: 'fallback', downloadUrl: '', changelog: '' }
+      harmony: { version: SITE_CONFIG.fallbackVersion, source: 'fallback', versionCode: null, changelog: '' }
     };
   }
 
@@ -1147,7 +1131,7 @@
   }
 
   function computeHeadlineVersion() {
-    for (const p of ['web', 'desktop', 'android', 'harmony', 'cli']) {
+    for (const p of ['web', 'desktop', 'android', 'harmony']) {
       if (releaseState[p]?.source === 'cloud' && releaseState[p].version) {
         return releaseState[p].version;
       }
@@ -1169,7 +1153,7 @@
       box.innerHTML = `
         <div class="space-y-1">
           <div class="text-xs font-semibold text-ink">获取桌面端</div>
-          <p class="text-xs text-muted leading-relaxed">${hasUrl ? '支持 Windows 与 macOS，点击下方获取官方桌面端安装包。' : '支持 Windows 与 macOS，当前渠道暂未开放直链安装包，可先使用 Web 工作台或 CLI 本地版。'}</p>
+          <p class="text-xs text-muted leading-relaxed">${hasUrl ? '支持 Windows，点击下方获取官方桌面端安装包。' : '支持 Windows，当前渠道暂未开放直链安装包，可先使用 Web 工作台。'}</p>
         </div>
         ${hasUrl ? `
           <a href="${escapeHtml(rel.downloadUrl)}" target="_blank" rel="noopener noreferrer" class="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-full bg-ink text-white text-xs font-medium hover:bg-neutral-800 transition-colors shadow-sm">
@@ -1181,10 +1165,6 @@
             <span>当前渠道暂未发布安装包</span>
           </button>
         `}
-        <div class="pt-2 border-t border-hairline flex items-center justify-between text-[11.5px] text-muted">
-          <span>工作区目录</span>
-          <code class="font-mono text-ink">~/.infinite-canvas/workspace</code>
-        </div>
       `;
       return;
     }
@@ -1266,27 +1246,6 @@
       `;
       return;
     }
-
-    // CLI 本地版
-    box.innerHTML = `
-      <div class="space-y-1">
-        <div class="text-xs font-semibold text-ink">一条命令启动本机工作台</div>
-        <p class="text-xs text-muted leading-relaxed">需要 Node.js 22+，启动后默认打开 <code class="font-mono text-ink">localhost:17371</code>。</p>
-      </div>
-      <div class="p-2.5 pl-3.5 rounded-2xl bg-ink text-white flex items-center justify-between gap-2">
-        <code class="text-[11.5px] font-mono text-white/95 truncate">$ ${escapeHtml(SITE_CONFIG.cliCommand)}</code>
-        <button id="copyCliCmdBtn" type="button" class="shrink-0 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-medium transition-colors">复制</button>
-      </div>
-      <div class="pt-2 border-t border-hairline flex items-center justify-between text-[11.5px] text-muted gap-2">
-        <span>Codex / Claude Code 集成</span>
-        ${rel.downloadUrl
-          ? `<a href="${escapeHtml(rel.downloadUrl)}" target="_blank" rel="noopener noreferrer" class="font-medium text-ink underline underline-offset-4 hover:text-muted">查看版本说明</a>`
-          : `<span class="font-medium text-ink">内置 MCP 服务 · 开箱即用</span>`}
-      </div>
-    `;
-    document.getElementById('copyCliCmdBtn').addEventListener('click', () => {
-      copyText(SITE_CONFIG.cliCommand, '已复制 CLI 启动命令');
-    });
   }
 
   function renderDownloadSection() {
@@ -1345,7 +1304,7 @@
             <span class="text-xs font-semibold ${active ? 'text-ink' : 'text-muted'}">${itemMeta.shortName}</span>
             <span class="font-mono text-[10.5px] ${active ? 'text-ink' : 'text-subtle'}">${releasesLoading ? '…' : 'v' + escapeHtml(itemRel.version)}</span>
           </div>
-          <div class="text-[10.5px] text-subtle mt-0.5 truncate">${releasesLoading ? '获取中' : itemRel.source === 'cloud' ? '云服务已发布' : (p === 'web' ? '即开即用' : p === 'harmony' ? 'AppGallery' : p === 'cli' ? 'Node 22+' : '待发布')}</div>
+          <div class="text-[10.5px] text-subtle mt-0.5 truncate">${releasesLoading ? '获取中' : itemRel.source === 'cloud' ? '云服务已发布' : (p === 'web' ? '即开即用' : p === 'harmony' ? 'AppGallery' : '待发布')}</div>
         </button>
       `;
     }).join('');
@@ -1389,13 +1348,13 @@
       <div>
         <div class="flex items-center gap-2 mb-2">
           <span class="px-2.5 py-0.5 rounded-full bg-ink text-white text-xs font-mono font-medium">最新进展</span>
-          <span class="text-xs text-subtle">五端同步与云协同升级</span>
+          <span class="text-xs text-subtle">多端同步与云协同升级</span>
         </div>
         <ul class="space-y-1.5 text-[13px] text-muted list-disc pl-4">
-          <li>云端协同全面升级为 OPAQUE 零知识账号登录，同账号五端免配对自动接续同步。</li>
+          <li>云端协同全面升级为 OPAQUE 零知识账号登录，同账号多端免配对自动接续同步。</li>
           <li>新增「独立协作工作区」与 24 小时一次性协同码（支持移动端扫码与 PC 输入），撤销成员即时轮换密钥。</li>
           <li>云端协同默认使用云服务本地磁盘存储与自签限时链接（可选私有 S3），SSE 长连接实时推送。</li>
-          <li>CLI 与桌面版接入云服务版本检测，支持局域网 HTTPS 双向同步与 MCP 外部 Agent 连接。</li>
+          <li>桌面版接入云服务版本检测，支持局域网 HTTPS 双向同步与 MCP 外部 Agent 连接。</li>
         </ul>
       </div>
       <div class="pt-4 border-t border-hairline">
