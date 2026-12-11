@@ -81,18 +81,22 @@ class RequestTicket {
   private chunk: ArrayBuffer | undefined = undefined;
   private acknowledge: (() => void) | undefined = undefined;
   private session: rcp.Session | undefined = undefined;
+  private rcpRequest: rcp.Request | undefined = undefined;
+  private ownSession: boolean = false;
   private finished: boolean = false;
   private failed: boolean = false;
   private cancelled: boolean = false;
   private request: RequestDescriptor;
   private media: NativeMedia;
+  private getSharedSession: () => rcp.Session;
   private remove: () => void;
 
   private started: boolean = false;
 
-  constructor(request: RequestDescriptor, media: NativeMedia, remove: () => void) {
+  constructor(request: RequestDescriptor, media: NativeMedia, getSharedSession: () => rcp.Session, remove: () => void) {
     this.request = request;
     this.media = media;
+    this.getSharedSession = getSharedSession;
     this.remove = remove;
   }
 
@@ -129,7 +133,10 @@ class RequestTicket {
   cancel(): void {
     this.cancelled = true;
     this.end(true);
-    this.session?.cancel();
+    if (this.session) {
+      if (this.ownSession) this.session.cancel();
+      else if (this.rcpRequest) this.session.cancel(this.rcpRequest);
+    }
   }
 
   private sendHead(): void {
@@ -262,16 +269,33 @@ class RequestTicket {
         return;
       }
       const transfer: rcp.TransferConfiguration = { autoRedirect: false };
-      // SSE 的心跳无法延长 RCP 的传输总时限，单独配置长连接和空闲超时。
-      if (syncEvents) transfer.timeout = { transferMs: 30 * 60 * 1000, inactivityMs: 75 * 1000 };
+      const largeTransfer = this.request.purpose === 'cloud-asset' ||
+        this.request.purpose === 'object-upload' ||
+        Boolean(this.request.destination) ||
+        Boolean(this.request.parts);
+      // SSE 心跳与大素材弱网传输都会超过 RCP 默认 60 秒总时限，按场景配置连接、总时限与空闲超时。
+      if (syncEvents) {
+        transfer.timeout = { transferMs: 30 * 60 * 1000, inactivityMs: 75 * 1000 };
+      } else if (largeTransfer) {
+        transfer.timeout = { connectMs: 30 * 1000, transferMs: 30 * 60 * 1000, inactivityMs: 60 * 1000 };
+      } else {
+        transfer.timeout = { connectMs: 30 * 1000, transferMs: 60 * 1000 };
+      }
       const configuration: rcp.Configuration = { transfer };
       if (lan) {
         const host = url.URL.parseURL(this.request.url).hostname;
         const fingerprint = this.request.lanFingerprint ?? '';
         configuration.security = { remoteValidation: (value: rcp.ValidationContext) => verifySyncCertificate(host, fingerprint, value) };
       }
-      if (!this.request.destination && this.request.purpose !== 'object-upload' && this.request.purpose !== 'usage' && this.request.purpose !== 'feedback' && this.request.purpose !== 'cloud-asset' &&
-        (!lan || syncEvents) && deviceInfo.sdkApiVersion >= 20) {
+      const useStream = !this.request.destination &&
+        this.request.purpose !== 'object-upload' &&
+        this.request.purpose !== 'usage' &&
+        this.request.purpose !== 'feedback' &&
+        this.request.purpose !== 'cloud-asset' &&
+        (this.request.purpose !== 'cloud-sync' || syncEvents) &&
+        (!lan || syncEvents) &&
+        deviceInfo.sdkApiVersion >= 20;
+      if (useStream) {
         configuration.tracing = {
           httpEventsHandler: {
             onStatusCodeReceive: (status: number) => {
@@ -286,10 +310,15 @@ class RequestTicket {
           }
         };
       }
-      const session = rcp.createSession({ requestConfiguration: configuration });
+      // 常规 HTTPS 请求复用常驻 RCP Session，避免每次同步请求重复进行 TCP/TLS 握手。
+      const reusable = !lan && !useStream;
+      const session = reusable ? this.getSharedSession() : rcp.createSession({ requestConfiguration: configuration });
       this.session = session;
+      this.ownSession = !reusable;
       try {
         const request = new rcp.Request(this.request.url, method, headers, content);
+        if (reusable) request.configuration = configuration;
+        this.rcpRequest = request;
         const destination = this.request.destination;
         if (destination) {
           download = this.media.temporary();
@@ -322,8 +351,11 @@ class RequestTicket {
         }
         this.end(false);
       } finally {
+        const shouldClose = this.ownSession;
+        this.rcpRequest = undefined;
         this.session = undefined;
-        session.close();
+        this.ownSession = false;
+        if (shouldClose) session.close();
       }
     } catch {
       this.end(true);
@@ -338,6 +370,14 @@ class RequestTicket {
 export class NativeHttp {
   private tickets: Map<string, RequestTicket> = new Map<string, RequestTicket>();
   private media: NativeMedia | undefined = undefined;
+  private sharedSession: rcp.Session | undefined = undefined;
+
+  private getSharedSession = (): rcp.Session => {
+    if (!this.sharedSession) {
+      this.sharedSession = rcp.createSession({ requestConfiguration: { transfer: { autoRedirect: false } } });
+    }
+    return this.sharedSession;
+  };
 
   attachMedia(media: NativeMedia): void {
     this.media = media;
@@ -383,7 +423,7 @@ export class NativeHttp {
             request.method === 'HEAD' && !parts && !destination ||
             (request.method === 'POST' || request.method === 'PUT') && !destination);
       if (!supported) return false;
-      this.tickets.set(request.id, new RequestTicket(request, media, () => { this.tickets.delete(request.id); }));
+      this.tickets.set(request.id, new RequestTicket(request, media, this.getSharedSession, () => { this.tickets.delete(request.id); }));
       return true;
     } catch {
       return false;
@@ -400,6 +440,11 @@ export class NativeHttp {
 
   close(): void {
     for (const id of this.tickets.keys()) this.cancel(id);
+    const shared = this.sharedSession;
+    this.sharedSession = undefined;
+    try { shared?.close(); } catch {
+      // 会话可能已关闭，忽略重复释放异常。
+    }
   }
 
   load(request: WebResourceRequest, path: string): WebResourceResponse {
