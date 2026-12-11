@@ -17,6 +17,7 @@ type WorkStatusStore = {
 };
 
 const runtimes = new Map<string, WorkRuntime>();
+const viewedTargets = new Map<string, number>();
 const recordSessions = new Map<string, string>();
 const remoteTargets = new Map<string, { kind: WorkKind; id: string }>();
 
@@ -88,10 +89,24 @@ export function finishWork(kind: WorkKind, id: string, taskKey: string, outcome:
     if (outcome === "error") runtime.hadError = true;
     else if (outcome === "success") runtime.hadSuccess = true;
     if (runtime.active.size > 0) return;
-    const finalStatus: WorkIndicatorStatus | undefined = runtime.hadError ? "error" : runtime.hadSuccess ? "success" : undefined;
+    const viewing = (viewedTargets.get(key) ?? 0) > 0;
+    const finalStatus: WorkIndicatorStatus | undefined = viewing ? undefined : runtime.hadError ? "error" : runtime.hadSuccess ? "success" : undefined;
     runtimes.delete(key);
     if (finalStatus) setStatus(key, finalStatus);
     else if (useWorkStatusStore.getState().statuses[key] === "running") setStatus(key, undefined);
+}
+
+/** 标记用户当前正停留在指定对话或画布内：进入时清除已有结果圆点，停留期间作业完成不再弹出圆点。 */
+export function enterWorkTarget(kind: WorkKind, id: string): () => void {
+    if (!id) return () => {};
+    const key = keyOf(kind, id);
+    viewedTargets.set(key, (viewedTargets.get(key) ?? 0) + 1);
+    clearWorkOutcome(kind, id);
+    return () => {
+        const next = (viewedTargets.get(key) ?? 0) - 1;
+        if (next > 0) viewedTargets.set(key, next);
+        else viewedTargets.delete(key);
+    };
 }
 
 /** 释放本地观察占位（如本地服务端模式切页交由服务端事件接管）。 */

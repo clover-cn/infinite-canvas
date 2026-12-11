@@ -24,7 +24,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
-import { clearWorkOutcome, removeWork } from "@workbench/stores/use-work-status-store";
+import { clearWorkOutcome, enterWorkTarget, removeWork } from "@workbench/stores/use-work-status-store";
 import { findGroupModel, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
 import { takeCreateDraft } from "@workbench/services/create/draft";
@@ -132,6 +132,8 @@ export default function CreatePage() {
             if (target) setType(target.kind);
         }
     }, [agent.threads, logs]);
+
+    useEffect(() => enterWorkTarget("session", activeSessionId), [activeSessionId]);
 
     useLayoutEffect(() => {
         const controller = new AbortController();

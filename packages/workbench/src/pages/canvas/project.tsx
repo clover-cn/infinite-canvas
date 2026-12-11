@@ -86,7 +86,7 @@ import { type ConnectionHandle, type ContextMenuState, type SelectionBox, type V
 import { pasteSystemClipboard } from "./clipboard";
 import { getLanSyncStatus } from "@workbench/services/storage/lan-sync";
 import { registerActiveCanvasSession } from "@workbench/lib/canvas/canvas-background-runtime";
-import { clearWorkOutcome, getRunningCanvasNodeIds } from "@workbench/stores/use-work-status-store";
+import { enterWorkTarget, getRunningCanvasNodeIds } from "@workbench/stores/use-work-status-store";
 
 // Register built-in nodes in the shared registry once when the module loads.
 registerBuiltinNodes();
@@ -137,12 +137,12 @@ export default function CanvasPage() {
         if (shouldResetInterrupted && nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
         const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
         const unregisterSession = registerActiveCanvasSession(session);
-        clearWorkOutcome("canvas", projectId);
+        const leaveWorkTarget = enterWorkTarget("canvas", projectId);
         const unsubscribe = useCanvasStore.subscribe((state) => {
             if (state.projectDeletions[projectId]) void session.close().catch((error) => console.error("画布退出保存失败", error));
         });
         setOpened({ project: restored, session, reloadVersion });
-        return () => { unregisterSession(); unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
+        return () => { leaveWorkTarget(); unregisterSession(); unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
     }, [deletionStatus, exists, hydrated, navigate, projectId, reloadVersion]);
     if (deletionStatus) return (
         <main className="flex h-full flex-col items-center justify-center gap-4 bg-background text-foreground">
