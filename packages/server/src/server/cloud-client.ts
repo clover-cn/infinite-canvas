@@ -356,6 +356,7 @@ export class CloudSyncClient {
     private activeWorkspace?: CloudWorkspaceStatus;
     private keyRing?: WorkspaceKeyRing;
     private sharedProjects: Record<string, string[]> = {};
+    private sharedWrites = Promise.resolve();
     private hasLegacyPairing = false;
     private phase: CloudPhase = "idle";
     private syncStage?: CloudSyncStage;
@@ -426,10 +427,6 @@ export class CloudSyncClient {
         this.emit();
     }
 
-    private async persistSharedProjects() {
-        await this.storage.save("privateConfig", sharedProjectsKey, this.sharedProjects, syncClientId);
-    }
-
     private allSharedProjectIds() {
         const ids = new Set<string>();
         for (const list of Object.values(this.sharedProjects)) {
@@ -438,12 +435,24 @@ export class CloudSyncClient {
         return ids;
     }
 
-    private addSharedProject(accountId: string, workspaceId: string, projectId: string) {
-        const key = scopeKey(accountId, workspaceId);
-        const list = this.sharedProjects[key] ?? [];
-        if (list.includes(projectId)) return false;
-        this.sharedProjects = { ...this.sharedProjects, [key]: [...list, projectId] };
-        return true;
+    /** 手动复制和下载共用归属表，落盘成功后才允许画布出现在本地扫描中。 */
+    private registerSharedProject(accountId: string, workspaceId: string, projectId: string) {
+        const write = this.sharedWrites.then(async () => {
+            const key = scopeKey(accountId, workspaceId);
+            const list = this.sharedProjects[key] ?? [];
+            if (list.includes(projectId)) return false;
+            const next = { ...this.sharedProjects, [key]: [...list, projectId] };
+            try {
+                await this.storage.save("privateConfig", sharedProjectsKey, next, syncClientId);
+            } catch (error) {
+                logger.warn("保存协作画布归属失败", { error });
+                throw new Error("无法保存协作画布归属，请检查工作区后重试。");
+            }
+            this.sharedProjects = next;
+            return true;
+        });
+        this.sharedWrites = write.then(() => {}, () => {});
+        return write;
     }
 
     private async callPublic<T>(route: string, method: "GET" | "POST", input?: unknown, signal?: AbortSignal): Promise<T> {
@@ -981,6 +990,7 @@ export class CloudSyncClient {
     /** 将个人画布复制为独立共享副本加入协作工作区，原个人画布与个人空间数据完全保留不动。 */
     async copyProjectToWorkspace(projectId: string, workspaceId: string) {
         if (!this.session) throw new Error("请先登录云端协同账号。");
+        const accountId = this.session.account.id;
         const target = this.workspaces.find((item) => item.id === workspaceId);
         if (!target || target.kind !== "shared") throw new Error("请选择有效的协作工作区。");
         const row = await this.storage.read<CanvasDocument>("projects", projectId);
@@ -993,10 +1003,9 @@ export class CloudSyncClient {
             createdAt: now,
             updatedAt: now,
         });
+        await this.registerSharedProject(accountId, workspaceId, newId);
+        if (this.session?.account.id !== accountId) throw new Error("账号已切换，请重新复制画布。");
         await this.storage.save("projects", newId, clone, "cloud-copy");
-        if (this.addSharedProject(this.session.account.id, workspaceId, newId)) {
-            await this.persistSharedProjects();
-        }
         if (this.activeWorkspaceId === workspaceId) {
             this.scheduleSync();
         }
@@ -1273,11 +1282,10 @@ export class CloudSyncClient {
         if (workspace.kind === "shared") {
             const allowed = new Set(this.sharedProjects[scopeKey(accountId, workspace.id)] ?? []);
             for (const row of await this.storage.list("projects")) {
-                if (row.value !== null && allowed.has(row.key)) add("projects", row.key, row.value);
+                if (allowed.has(row.key) && (row.value !== null || row.deletedAt)) add("projects", row.key, row.value);
             }
             return entries;
         }
-        const excludedProjects = this.allSharedProjectIds();
         for (const collection of lanSyncCollections) {
             const name = lanStorageCollection(collection);
             const singleton = lanSingletonKeys[collection];
@@ -1285,9 +1293,11 @@ export class CloudSyncClient {
                 const row = await this.storage.read(name, singleton);
                 if (row && row.value !== null) add(collection, singleton, row.value);
             } else {
-                for (const row of await this.storage.list(name)) {
-                    if (row.value === null && collection !== "chats") continue;
-                    if (collection === "projects" && excludedProjects.has(row.key)) continue;
+                const rows = await this.storage.list(name);
+                const excludedProjects = collection === "projects" ? this.allSharedProjectIds() : undefined;
+                for (const row of rows) {
+                    if (row.value === null && collection !== "chats" && !(collection === "projects" && row.deletedAt)) continue;
+                    if (excludedProjects?.has(row.key)) continue;
                     add(collection, row.key, row.value);
                 }
             }
@@ -1386,7 +1396,8 @@ export class CloudSyncClient {
             decipher.setAuthTag(tag);
             const plain = Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
             const value = JSON.parse(plain) as Entry;
-            if (!lanSyncCollectionSchema.safeParse(value.collection).success || typeof value.key !== "string" || slotFor(value.collection, value.key) !== slot) {
+            if (!value || typeof value !== "object" || !("value" in value) || !lanSyncCollectionSchema.safeParse(value.collection).success ||
+                typeof value.key !== "string" || slotFor(value.collection, value.key) !== slot) {
                 throw new Error("云端记录完整性验证失败。");
             }
             if (workspace.kind === "shared" && value.collection !== "projects") {
@@ -1423,7 +1434,11 @@ export class CloudSyncClient {
         let sharedListDirty = false;
         const route = `/workspaces/${workspaceId}/records`;
         const entries = new Map<string, Entry>();
-        for (const entry of local.values()) entries.set(slotFor(entry.collection, entry.key), entry);
+        for (const entry of local.values()) {
+            const slot = slotFor(entry.collection, entry.key);
+            if (entry.collection === "projects" && entry.value === null && !baselines[slot]) continue;
+            entries.set(slot, entry);
+        }
         for (const [slot, baseline] of Object.entries(baselines)) {
             if (!allowedCollections.includes(baseline.collection)) continue;
             if (!entries.has(slot)) entries.set(slot, { collection: baseline.collection, key: baseline.key, value: null });
@@ -1464,6 +1479,10 @@ export class CloudSyncClient {
             const { collection } = entry;
             if (!allowedCollections.includes(collection)) throw new Error("云端记录类型不属于当前工作区。");
             const baseline = baselines[slot];
+            // 归属缺失或文件暂时缺失都不能充当删除意图。
+            if (collection === "projects" && baseline?.value != null && !local.has(JSON.stringify([collection, entry.key]))) {
+                throw new Error("画布归属或本地文件缺失，已暂停此画布同步，请检查工作区。");
+            }
             const deletedChat = collection === "chats" && local.get(JSON.stringify([collection, entry.key]))?.value === null;
             if ((!deletedChat || remote) && remote?.revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) return;
             if (this.phase === "syncing" && this.syncStage !== collection) this.publish("syncing", undefined, collection);
@@ -1484,7 +1503,8 @@ export class CloudSyncClient {
             await syncFiles(collection, received.value, "pull");
             signal.throwIfAborted();
             if (workspace.kind === "shared" && collection === "projects" && received.value !== null) {
-                if (this.addSharedProject(session.account.id, workspaceId, entry.key)) sharedListDirty = true;
+                if (await this.registerSharedProject(session.account.id, workspaceId, entry.key)) sharedListDirty = true;
+                signal.throwIfAborted();
             }
             const { needsPush } = await this.storage.applyLanSyncRecord(collection, entry.key, entry.value, received.value, syncClientId, true);
             baselines[slot] = received;
@@ -1573,10 +1593,7 @@ export class CloudSyncClient {
             if (deferred) throw deferred;
             return partial;
         } finally {
-            if (sharedListDirty) {
-                await this.persistSharedProjects().catch(() => {});
-                this.emit();
-            }
+            if (sharedListDirty) this.emit();
             if (baselineDirty) {
                 await this.storage.save("privateConfig", baseStorageKey, baselines, syncClientId).catch((error) => {
                     logger.warn("保存云端协同同步基线失败", { error });
