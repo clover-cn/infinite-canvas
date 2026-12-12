@@ -41,9 +41,10 @@
 - [更新日志](/docs/progress/changelog)
 - [待测试](/docs/progress/pending-test)
 - [TODO](/docs/progress/todo)
+- [云端与局域网同步巡检](/docs/progress/sync-review)
 
 ## 说明
 
 - 推荐使用 CLI 本地版：作品、渠道凭据保存在启动时选定的目录，外部 Agent 通过 MCP 操作画布。
 - 纯 Web 版为静态站点：作品与 API Key 保存在当前浏览器，由浏览器直接请求模型服务，不支持外部 Agent 连接。
-- 两种模式都不提供云同步，跨设备可自行配置 WebDAV 同步插件。
+- Web 与 CLI 默认分别使用浏览器和工作区目录保存数据。云端同步需配置云服务并连接工作区，局域网同步需配对设备。WebDAV 同步插件独立配置。
