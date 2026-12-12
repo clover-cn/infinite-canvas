@@ -29,7 +29,6 @@
 ## 商务合作
 
 - [开源协议](/docs/business/license)
-- [商务合作](/docs/business/business)
 
 ## 支持与安全
 
