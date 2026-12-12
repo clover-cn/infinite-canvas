@@ -34,8 +34,8 @@ export function videoMetadata(video: UploadedFile, aiContentId?: string): Canvas
     return { ...aiMediaMetadata({ kind: "video", ...video }, aiContentId), content: video.url, storageKey: video.storageKey, status: "success", naturalWidth: video.width, naturalHeight: video.height, bytes: video.bytes, mimeType: video.mimeType || "video/mp4", durationMs: video.durationMs };
 }
 
-export function audioMetadata(audio: UploadedFile): CanvasNodeMetadata {
-    return { content: audio.url, storageKey: audio.storageKey, status: "success", bytes: audio.bytes, mimeType: audio.mimeType || "audio/mpeg", durationMs: audio.durationMs };
+export function audioMetadata(audio: UploadedFile, aiContentId?: string): CanvasNodeMetadata {
+    return { ...aiMediaMetadata({ kind: "audio", ...audio }, aiContentId), content: audio.url, storageKey: audio.storageKey, status: "success", bytes: audio.bytes, mimeType: audio.mimeType || "audio/mpeg", durationMs: audio.durationMs };
 }
 
 export function canvasMediaReferences(kind: CanvasMediaReference["kind"], items: readonly { storageKey?: string; url?: string; dataUrl?: string }[]): CanvasMediaReference[] {

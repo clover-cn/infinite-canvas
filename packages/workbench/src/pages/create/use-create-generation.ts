@@ -426,7 +426,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             await registerMediaAsset({
                 kind: "audio", storageKey: audio.storageKey, url: audio.url,
                 width: audio.width, height: audio.height, bytes: audio.bytes, mimeType: audio.mimeType,
-                title: log.title || "生成音频", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
+                title: log.title || "生成音频", source: "创作", metadata: { ...aiMediaMetadata({ kind: "audio", ...audio }, audio.id), source: "create-page", prompt: log.prompt, recordId: log.id },
             }).catch((error) => console.error("[assets] register generated audio", error));
             if (!uiSignal.aborted) toast.success("音频已生成", workbenchMessageOptions.success);
         } catch (error) {

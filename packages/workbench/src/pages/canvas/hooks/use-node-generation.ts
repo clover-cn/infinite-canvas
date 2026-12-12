@@ -290,7 +290,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         const result = await requestAudioGeneration(requestConfig, prompt, options, audios);
         await commitCanvasBackgroundMedia(projectId, { input: result }, signal, (audio) => applyResult(nodeId, "audio", signal, (nodes) =>
             nodes.map((node) => node.id === nodeId && node.type === CanvasNodeType.Audio
-                ? { ...node, metadata: { ...node.metadata, ...audioMetadata(audio), prompt, ...buildAudioGenerationMetadata(config) } } : node), options.taskId),
+                ? { ...node, metadata: { ...node.metadata, ...audioMetadata(audio, options.taskId ?? nanoid()), prompt, ...buildAudioGenerationMetadata(config) } } : node), options.taskId),
             mediaReceipt(nodeId, signal, options.taskId, onAccepted));
     }, [projectId, task.options, applyResult, mediaReceipt]);
 
@@ -811,6 +811,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 controller.signal.throwIfAborted();
                 if (node.type === CanvasNodeType.Text) {
                     if (!context) throw new PluginError("PLUGIN_OPERATION_FAILED");
+                    const textId = node.metadata?.primaryTextId ?? nanoid();
                     const options = task.options(node.id, node.id, controller.signal);
                     let streamed = "";
                     const answer = await requestImageQuestion(
@@ -823,7 +824,12 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                         },
                         options,
                     );
-                    applyResult(node.id, "text", controller.signal, (prev) => prev.map((item) => (item.id === node.id ? { ...item, type: CanvasNodeType.Text, metadata: { ...item.metadata, content: answer || streamed, prompt, status: NODE_STATUS_SUCCESS } } : item)), options.taskId);
+                    const content = answer || streamed;
+                    applyResult(node.id, "text", controller.signal, (prev) => prev.map((item) => {
+                        if (item.id !== node.id) return item;
+                        const texts = [{ id: textId, status: NODE_STATUS_SUCCESS, content }, ...(item.metadata?.texts ?? []).filter((text) => text.id !== textId)];
+                        return { ...item, metadata: { ...item.metadata, content, prompt, status: NODE_STATUS_SUCCESS, primaryTextId: textId, texts } };
+                    }), options.taskId);
                     workOutcome = "success";
                     return;
                 }

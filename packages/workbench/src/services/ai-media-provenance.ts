@@ -9,7 +9,7 @@ type NodeWithMedia = { readonly metadata?: Slot & { readonly images?: readonly (
 type AssetWithMedia = { readonly kind: string; readonly metadata?: Readonly<Record<string, unknown>>; readonly data: { readonly storageKey?: string; readonly dataUrl?: string; readonly url?: string; readonly content?: string } };
 
 function resourceKey(media: Resource) {
-    if (media.kind !== "image" && media.kind !== "video") return;
+    if (media.kind !== "image" && media.kind !== "video" && media.kind !== "audio") return;
     if (media.storageKey) return `${media.kind}:key:${media.storageKey}`;
     // 外部模型可能只返回远程 URL；临时预览地址不是原件标识。
     if (media.url && /^https?:\/\//i.test(media.url)) return `${media.kind}:url:${media.url}`;
@@ -50,7 +50,7 @@ export function assetAiContentId(asset: AssetWithMedia, expected?: Resource): st
 }
 
 type Output = { id?: string; storageKey?: string };
-type HistoryEntry = { kind?: string; generationId?: string; slots?: Output[]; images?: Output[]; status?: string; video?: Output };
+type HistoryEntry = { kind?: string; generationId?: string; slots?: Output[]; images?: Output[]; status?: string; video?: Output; audio?: Output };
 type HistoryIndex = { current?: Promise<Map<string, string>>; listeners: Set<() => void> };
 const history = new WeakMap<StorageCollection, HistoryIndex>();
 
@@ -70,8 +70,12 @@ function historyIndex(collection: StorageCollection) {
     return state;
 }
 
-export function observeAiOutputHistory(kind: "image" | "video", listener: () => void) {
-    const index = historyIndex(kind === "image" ? storage.imageRecords : storage.videoRecords);
+function outputRecords(kind: "image" | "video" | "audio") {
+    return kind === "image" ? storage.imageRecords : kind === "audio" ? storage.audioRecords : storage.videoRecords;
+}
+
+export function observeAiOutputHistory(kind: "image" | "video" | "audio", listener: () => void) {
+    const index = historyIndex(outputRecords(kind));
     index.listeners.add(listener);
     return () => { index.listeners.delete(listener); };
 }
@@ -79,8 +83,8 @@ export function observeAiOutputHistory(kind: "image" | "video", listener: () => 
 /** 只核对生成记录里的实际输出，绝不把参考素材、可变远程地址或提示词当作原件证据。 */
 export async function resolveStoredAiContentId(media: Resource, signal?: AbortSignal): Promise<string | undefined> {
     signal?.throwIfAborted();
-    if (!media.storageKey || (media.kind !== "image" && media.kind !== "video")) return;
-    const collection = media.kind === "image" ? storage.imageRecords : storage.videoRecords;
+    if (!media.storageKey || (media.kind !== "image" && media.kind !== "video" && media.kind !== "audio")) return;
+    const collection = outputRecords(media.kind);
     const index = historyIndex(collection);
     // 同一批预览共用一次读取；读取期间发生同步/删除时不采用旧结果。
     for (;;) {
@@ -88,7 +92,8 @@ export async function resolveStoredAiContentId(media: Resource, signal?: AbortSi
             const outputs = new Map<string, string>();
             await collection.iterate<HistoryEntry, void>((row) => {
                 if (row.kind !== media.kind) return;
-                const actual = row.kind === "image" ? (row.images ?? []) : row.status === "success" && row.video ? [row.video] : [];
+                const output = row.kind === "audio" ? row.audio : row.video;
+                const actual = row.kind === "image" ? (row.images ?? []) : row.status === "success" && output ? [output] : [];
                 for (const item of actual) {
                     if (item.storageKey && validId(item.id) && (row.kind === "image" ? row.slots?.some((slot) => slot.id === item.id) : row.generationId === item.id)) outputs.set(item.storageKey, item.id);
                 }

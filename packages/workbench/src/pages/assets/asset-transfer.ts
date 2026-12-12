@@ -37,7 +37,7 @@ export async function exportAssets(assets: Asset[], filename: string, signal?: A
     signal?.throwIfAborted();
     await checkGeneratedBatch(async () => {
         for (const asset of assets) {
-            if (asset.kind !== "image" && asset.kind !== "video") continue;
+            if (asset.kind === "text") continue;
             if (assetAiContentId(asset) || await resolveStoredAiContentId({ kind: asset.kind, storageKey: asset.data.storageKey }, signal)) return true;
         }
         return false;
@@ -108,7 +108,7 @@ export async function importAssetPackage(file: File, signal?: AbortSignal): Prom
         const [ref] = assetResources(asset);
         const result = serializeAsset(asset);
         if (ref && result.kind !== "text") result.data = { ...result.data, storageKey: keys.get(archiveResourceId(ref))! };
-        if (ref && (result.kind === "image" || result.kind === "video")) {
+        if (ref && result.kind !== "text") {
             const id = assetAiContentId(asset);
             if (id) result.metadata = { ...result.metadata, ...aiMediaMetadata({ kind: result.kind, storageKey: result.data.storageKey }, id) };
         }

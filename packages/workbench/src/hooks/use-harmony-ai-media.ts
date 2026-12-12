@@ -11,7 +11,7 @@ export function useHarmonyAiMedia(media: Media | undefined, directId?: string): 
     const key = media?.storageKey;
     const [match, setMatch] = useState<{ kind: string; key: string }>();
     useEffect(() => {
-        if (!enabled || directId || !key || (kind !== "image" && kind !== "video")) return;
+        if (!enabled || directId || !key || (kind !== "image" && kind !== "video" && kind !== "audio")) return;
         const controller = new AbortController();
         let version = 0;
         const refresh = () => {
@@ -26,5 +26,5 @@ export function useHarmonyAiMedia(media: Media | undefined, directId?: string): 
         refresh();
         return () => { controller.abort(); unsubscribe(); };
     }, [enabled, directId, kind, key]);
-    return enabled && (kind === "image" || kind === "video") && (!!directId || (!!key && match?.kind === kind && match.key === key));
+    return enabled && (kind === "image" || kind === "video" || kind === "audio") && (!!directId || (!!key && match?.kind === kind && match.key === key));
 }

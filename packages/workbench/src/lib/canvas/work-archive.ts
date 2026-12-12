@@ -97,7 +97,7 @@ async function prepare(archive: WorkArchive, operation: "import" | "copy", signa
                 const original = entry.document.nodes[i];
                 const kind = original.metadata?.mediaKind ?? original.type;
                 const rebind = async (mediaKind: string, oldKey: string | undefined, target?: { storageKey?: string; aiGenerated?: { id: string; resource: string } }, slotId?: string) => {
-                    if (!oldKey || !target?.storageKey || (mediaKind !== "image" && mediaKind !== "video")) return;
+                    if (!oldKey || !target?.storageKey || (mediaKind !== "image" && mediaKind !== "video" && mediaKind !== "audio")) return;
                     const source = { kind: mediaKind, storageKey: oldKey };
                     const id = canvasAiContentId(original, source, slotId) ?? (operation === "copy" && requiresGeneratedExport() ? await resolveStoredAiContentId(source, signal) : undefined);
                     if (id) Object.assign(target, aiMediaMetadata({ kind: mediaKind, storageKey: target.storageKey }, id));

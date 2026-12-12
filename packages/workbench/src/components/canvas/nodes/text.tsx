@@ -8,6 +8,7 @@ import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { CanvasResourceMentionTextarea } from "../canvas-resource-mention-textarea";
 import { CanvasNodeBatchFrame } from "../canvas-node-batch-frame";
 import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
+import { requiresGeneratedExport } from "@workbench/services/workbench-device";
 
 type TextSlot = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["texts"]>[number];
 
@@ -21,7 +22,8 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
     const content = primary?.content || node.metadata?.content || "";
     const fontSize = node.metadata?.fontSize || 14;
     const textStyle: CSSProperties = { fontSize, lineHeight: `${Math.round(fontSize * 1.65)}px`, color: theme.node.text, boxSizing: "border-box" };
-    const padding = texts.length > 1 ? "px-4 pb-4 pt-14" : "p-4";
+    const marked = requiresGeneratedExport() && primary?.status === "success" && Boolean(primary.content);
+    const padding = marked ? "px-4 pb-4" : texts.length > 1 ? "px-4 pb-4 pt-14" : "p-4";
     const references = buildNodeMentionReferences(node, ctx.getNodes(), ctx.getConnections(), ctx.scope);
 
     useEffect(() => {
@@ -55,8 +57,9 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
     </div>;
 
     return <CanvasNodeBatchFrame batchCount={texts.length} expanded={expanded}>
+        {marked && <span className="pointer-events-none absolute left-4 top-3 z-10 text-xs" style={{ color: theme.node.muted }}>AI生成</span>}
         {expanded ? texts.filter((text) => text.id !== primaryId).map((text, index) => <ExpandedTextCard key={text.id} ctx={ctx} text={text} index={index} onSetPrimary={() => selectPrimary(text.id)} />) : null}
-        <div className="flex h-full w-full flex-col overflow-hidden rounded-3xl" onDoubleClick={(event) => { event.stopPropagation(); setEditing(true); }}>
+        <div className="flex h-full w-full flex-col overflow-hidden rounded-3xl" style={{ paddingTop: marked ? (texts.length > 1 ? 56 : 36) : undefined }} onDoubleClick={(event) => { event.stopPropagation(); setEditing(true); }}>
             {editing ? <CanvasResourceMentionTextarea
                 ref={textarea}
                 className={`thin-scrollbar m-0 block h-full w-full resize-none appearance-none overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent font-mono outline-none select-text ${padding}`}
@@ -83,7 +86,8 @@ function ExpandedTextCard({ ctx, text, index, onSetPrimary }: { ctx: CanvasNodeC
     const x = (slot % columns) * (node.width + 18);
     const y = (Math.floor(slot / columns) - rows + 1) * (node.height + 18);
     return <div className="absolute z-20 overflow-hidden rounded-3xl border shadow-[0_18px_50px_rgba(28,25,23,.14)]" style={{ left: x, top: y, width: node.width, height: node.height, background: theme.node.panel, borderColor: theme.node.stroke, "--batch-from-x": `${-x}px`, "--batch-from-y": `${-y}px`, "--batch-from-rotate": `${4 + index * 2}deg`, animation: `canvas-batch-child-in 320ms ${index * 35}ms cubic-bezier(.2,.85,.18,1) both` } as CSSProperties} onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-        {text.content ? <><div className="thin-scrollbar h-full overflow-y-auto whitespace-pre-wrap break-words px-4 pb-4 pt-14 font-mono text-sm leading-6" style={{ color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>{text.content}</div>
+        {requiresGeneratedExport() && text.status === "success" && text.content && <span className="pointer-events-none absolute left-4 top-4 text-xs" style={{ color: theme.node.muted }}>AI生成</span>}
+        {text.content ? <><div className="thin-scrollbar mt-14 h-[calc(100%-3.5rem)] overflow-y-auto whitespace-pre-wrap break-words px-4 pb-4 font-mono text-sm leading-6" style={{ color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>{text.content}</div>
             <button type="button" className="pointer-events-none absolute right-2.5 top-2.5 flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium opacity-0 transition duration-150 hover:bg-black/5 group-hover/node:pointer-events-auto group-hover/node:opacity-100 dark:hover:bg-white/10" style={{ color: theme.node.text }} onClick={(event) => { event.stopPropagation(); onSetPrimary(); }}><Star className="size-3.5" style={{ color: theme.node.activeStroke }} />设为主文本</button></>
             : <TextSlotStatus ctx={ctx} text={text} />}
     </div>;

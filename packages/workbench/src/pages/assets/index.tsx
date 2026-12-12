@@ -528,7 +528,7 @@ function AssetCard({ asset, selecting, selected, onSelect, onOpen, menuItems, on
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const [failedCover, setFailedCover] = useState<string>();
     const cover = assetCoverUrl(asset);
-    const marked = useHarmonyAiMedia(asset.kind === "image" || asset.kind === "video" ? { kind: asset.kind, storageKey: asset.data.storageKey } : undefined, assetAiContentId(asset));
+    const marked = useHarmonyAiMedia(asset.kind !== "text" ? { kind: asset.kind, storageKey: asset.data.storageKey } : undefined, assetAiContentId(asset));
     const activate = selecting ? onSelect : onOpen;
     const badge = selecting ? <button type="button" className={`asset-select-badge${selected ? " is-selected" : ""}`} aria-label={selected ? "取消选择" : "选择资产"} aria-pressed={selected}
         onClick={(event) => { event.stopPropagation(); onSelect(); }}>{selected && <Check aria-hidden className="size-3.5" />}</button> : null;
@@ -571,7 +571,7 @@ function AssetCard({ asset, selecting, selected, onSelect, onOpen, menuItems, on
 }
 
 function AssetDetailDialog({ asset, onClose, onCopy, onDownload }: { asset: Asset | null; onClose: () => void; onCopy: (asset: Asset) => void; onDownload: (asset: Asset) => void }) {
-    const marked = useHarmonyAiMedia(asset && (asset.kind === "image" || asset.kind === "video") ? { kind: asset.kind, storageKey: asset.data.storageKey } : undefined, asset ? assetAiContentId(asset) : undefined);
+    const marked = useHarmonyAiMedia(asset && asset.kind !== "text" ? { kind: asset.kind, storageKey: asset.data.storageKey } : undefined, asset ? assetAiContentId(asset) : undefined);
     const [originalUrl, setOriginalUrl] = useState<string>();
     const [originalError, setOriginalError] = useState(false);
     useEffect(() => {
@@ -622,7 +622,7 @@ function AssetDetailDialog({ asset, onClose, onCopy, onDownload }: { asset: Asse
                     <Dialog.Title className="shrink-0 wrap-anywhere pr-8 text-base font-semibold">{asset.title}{marked ? " · AI生成" : ""}</Dialog.Title>
                     {asset.kind === "audio" ? (
                         <div className="rounded-lg border border-border bg-muted/50 p-2 text-foreground">
-                            <MediaPlayer key={asset.id} source={{ kind: "audio", storageKey: asset.data.storageKey, url: asset.data.url }} className="block w-full rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" />
+                            <MediaPlayer key={asset.id} source={{ kind: "audio", aiGenerated: marked, storageKey: asset.data.storageKey, url: asset.data.url }} className="block w-full rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" />
                         </div>
                     ) : <div className={`flex min-h-0 items-center justify-center overflow-hidden rounded-lg border border-stone-200 dark:border-stone-800 ${video ? "relative w-full self-center" : "flex-1"} ${asset.kind === "text" ? "bg-background" : "bg-stone-950"}`}
                         style={video ? { aspectRatio: ratio, maxWidth: `min(100%, ${520 * ratio}px, ${58 * ratio}dvh)` } : undefined}>

@@ -41,7 +41,7 @@ async function resultMetadata(session: CanvasSession, task: ModelTask, signal: A
     const asset = task.result;
     if (!asset || typeof asset === "string" || Array.isArray(asset) || asset.collection !== "media" || !asset.key) throw new ModelExecutionError("MODEL_RESULT_MISSING");
     const media = await uploadMediaFile(modelAssetUrl(asset), task.action, signal);
-    return task.action === "video" ? videoMetadata(media, task.taskId) : audioMetadata(media);
+    return task.action === "video" ? videoMetadata(media, task.taskId) : audioMetadata(media, task.taskId);
 }
 
 function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNodeMetadata, keep: boolean) {
@@ -56,6 +56,11 @@ function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNo
     const success = patch.status === "success" || slots.some((item) => item.status === "success");
     const status = tasks?.length && !keep ? "loading" : success ? "success" : "error";
     const metadata: CanvasNodeMetadata = { ...meta, ...(!binding.slotId ? patch : {}), images, texts, tasks, status, errorDetails: status === "error" ? patch.errorDetails : undefined };
+    if (!binding.slotId && node.type === CanvasNodeType.Text && patch.status === "success" && patch.content) {
+        const id = meta.primaryTextId ?? binding.taskId;
+        metadata.primaryTextId = id;
+        metadata.texts = [{ id, content: patch.content, status: "success" }, ...(texts ?? []).filter((text) => text.id !== id)];
+    }
     if (binding.slotId && primary) {
         metadata.content = primary.content;
         const image = images?.find((item) => item.id === primary.id);

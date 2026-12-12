@@ -109,7 +109,7 @@ function assetNode(asset: Asset) {
     if (item.kind === "text") return { nodeType: "text" as const, title: item.title, metadata: { content: item.content, status: "success" } };
     if (item.kind === "image") return { nodeType: "image" as const, title: item.title, ...fitNodeSize(item.width, item.height), metadata: imageMetadata(item, assetAiContentId(asset, item)) };
     if (item.kind === "video") return { nodeType: "video" as const, title: item.title, ...fitNodeSize(item.width || 640, item.height || 360, 420, 420), metadata: videoMetadata(item, assetAiContentId(asset, item)) };
-    return { nodeType: "audio" as const, title: item.title, metadata: audioMetadata(item) };
+    return { nodeType: "audio" as const, title: item.title, metadata: audioMetadata(item, assetAiContentId(asset, item)) };
 }
 
 /** 读取长边不超过 1024 的图片，供模型查看，不写入对话记录。 */

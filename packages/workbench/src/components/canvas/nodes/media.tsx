@@ -54,7 +54,7 @@ export function MediaContent({ ctx }: CanvasNodeContentProps) {
         <div className="flex h-full w-full flex-col justify-center gap-3 px-4" style={{ background: theme.node.fill, color: theme.node.text }}>
             <div className="flex min-w-0 items-center gap-2 text-sm opacity-70">
                 <Music2 className="size-4 shrink-0" />
-                <span className="truncate">音频</span>
+                <span className="truncate">{marked ? "音频·AI生成" : "音频"}</span>
             </div>
             <MediaPlayer source={source} read={ctx.media.read} canvas={canvas} className="w-full" />
         </div>

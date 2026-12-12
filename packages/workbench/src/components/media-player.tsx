@@ -26,7 +26,7 @@ export function readVideoPlayhead(element: HTMLVideoElement | null, projectId: s
 
 export function MediaPlayer({ source, read, canvas, className, assetPreview }: { source: Source; assetPreview?: { coverUrl: string; onDimensions: (width: number, height: number) => void }; read?: (key: string | undefined, url: string | undefined, signal: AbortSignal) => Promise<Blob>; canvas?: CanvasSource; className?: string }) {
     const { kind, storageKey, url, signal: parentSignal } = source;
-    const marked = kind === "video" && source.aiGenerated && requiresGeneratedExport();
+    const marked = source.aiGenerated && requiresGeneratedExport();
     const video = useRef<HTMLVideoElement>(null);
     const audio = useRef<HTMLAudioElement>(null);
     const current = useRef<((notify?: boolean) => void) | null>(null);
@@ -133,7 +133,7 @@ export function MediaPlayer({ source, read, canvas, className, assetPreview }: {
     return <>
         {kind === "video" ? <video ref={video} controls controlsList={marked ? "nodownload nofullscreen" : undefined} disablePictureInPicture={marked || undefined} onContextMenu={marked ? (event) => event.preventDefault() : undefined} playsInline preload="none" poster={poster} onLoadedMetadata={assetPreview ? ({ currentTarget }) => {
             if (currentTarget.videoWidth && currentTarget.videoHeight) assetPreview.onDimensions(currentTarget.videoWidth, currentTarget.videoHeight);
-        } : undefined} className={cn(className, phase !== "ready" && "hidden")} data-canvas-video={canvas?.nodeId} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom /> : <audio ref={audio} controls preload="none" className={cn(className, phase !== "ready" && "hidden")} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom />}
+        } : undefined} className={cn(className, phase !== "ready" && "hidden")} data-canvas-video={canvas?.nodeId} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom /> : <audio ref={audio} controls controlsList={marked ? "nodownload" : undefined} onContextMenu={marked ? (event) => event.preventDefault() : undefined} preload="none" className={cn(className, phase !== "ready" && "hidden")} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom />}
         {phase !== "ready" ? <button type="button" data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom className={cn(className, "relative flex min-h-9 items-center justify-center bg-transparent bg-contain bg-center bg-no-repeat text-sm", assetPreview ? "absolute inset-0 bg-stone-900 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white" : "hover:opacity-75")} style={poster && !assetPreview ? { backgroundImage: `url("${poster}")` } : undefined} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => {
             event.stopPropagation();
             if (phase === "loading") current.current?.();
