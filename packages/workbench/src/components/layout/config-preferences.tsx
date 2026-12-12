@@ -1,6 +1,6 @@
 import { readDebugImageLabelOption, writeDebugImageLabelOption } from "@workbench/services/harmony-generated-download";
 import { requiresGeneratedExport } from "@workbench/services/workbench-device";
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
@@ -107,15 +107,16 @@ export function ConfigPreferences() {
         </section>
         <section aria-labelledby={`${sectionId}-options`} className="mb-8">
             <h3 id={`${sectionId}-options`} className="mb-1 text-sm font-semibold">生成可选项</h3>
-            <p className="mb-4 text-sm leading-[22px] text-(--channel-tertiary)">决定创作页和画布参数弹窗里出现哪些选项；具体使用哪一个仍在参数弹窗里选择。点击标签即可添加或移除，至少保留一个。</p>
+            <p className="mb-4 text-sm leading-[22px] text-(--channel-tertiary)">点击标签可启用或停用创作页和画布中的生成选项，每组至少启用一项。只有手动新增的选项可以删除。</p>
             <div className={`${styles.channels} grid gap-x-8 gap-y-6 md:grid-cols-2`}>
                 {(Object.keys(generationOptionCatalog) as GenerationOptionCategory[]).map((category) => <OptionCategoryEditor
                     key={category}
-                    label={generationOptionCatalog[category].label}
+                    category={category}
                     options={options[category]}
                     namePlaceholder={category === "quality" ? "中文名（如 超高）" : "名称（可选）"}
                     valuePlaceholder={optionValuePlaceholder(category)}
                     onToggle={(value) => toggleOption(category, value)}
+                    onDelete={(value) => updateOptions(category, options[category].filter((option) => option.value !== value))}
                     onAdd={(value, label) => addOption(category, value, label)}
                     onRestore={() => updateOptions(category, options[category].map((option) => ({ ...option, enabled: true })))}
                 />)}
@@ -155,15 +156,18 @@ function optionValuePlaceholder(category: GenerationOptionCategory) {
     } as Record<GenerationOptionCategory, string>)[category];
 }
 
-function OptionCategoryEditor({ label, options, namePlaceholder, valuePlaceholder, onToggle, onAdd, onRestore }: {
-    label: string;
+function OptionCategoryEditor({ category, options, namePlaceholder, valuePlaceholder, onToggle, onDelete, onAdd, onRestore }: {
+    category: GenerationOptionCategory;
     options: { value: string; label: string; enabled: boolean }[];
     namePlaceholder: string;
     valuePlaceholder: string;
     onToggle: (value: string) => void;
+    onDelete: (value: string) => void;
     onAdd: (value: string, label: string) => void;
     onRestore: () => void;
 }) {
+    const { label, options: builtins } = generationOptionCatalog[category];
+    const addButton = useRef<HTMLButtonElement>(null);
     const [adding, setAdding] = useState(false);
     const [name, setName] = useState("");
     const [value, setValue] = useState("");
@@ -180,26 +184,37 @@ function OptionCategoryEditor({ label, options, namePlaceholder, valuePlaceholde
         <div className="mb-2 flex items-center justify-between gap-2">
             <span className="min-w-0 truncate text-sm font-medium">{label}<span className="ml-1.5 text-xs font-normal text-(--channel-tertiary)">{enabled}/{options.length}</span></span>
             <div className="flex shrink-0 items-center gap-1">
-                <Button type="button" variant="ghost" size="xs" onClick={() => setAdding((current) => !current)}>{adding ? "取消" : "新增"}</Button>
+                <Button ref={addButton} type="button" variant="ghost" size="xs" onClick={() => setAdding((current) => !current)}>{adding ? "取消" : "新增"}</Button>
                 <Button type="button" variant="ghost" size="xs" disabled={enabled === options.length} onClick={onRestore}>恢复全部</Button>
             </div>
         </div>
         <div className="flex flex-wrap gap-1.5">
-            {options.map((option) => <button
-                key={option.value}
-                type="button"
-                aria-pressed={option.enabled}
-                disabled={option.enabled && enabled <= 1}
-                title={option.enabled ? enabled <= 1 ? "至少保留一个可选项" : "点击移除" : "点击添加"}
-                className={cn(
-                    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs transition disabled:cursor-not-allowed disabled:opacity-60",
+            {options.map((option) => {
+                const custom = !builtins.some((item) => item.value === option.value);
+                const last = option.enabled && enabled === 1;
+                const hint = "请先启用本组其他选项";
+                return <div key={option.value} className={cn(
+                    "inline-flex h-7 max-w-full items-center rounded-full border text-xs transition",
                     option.enabled ? "border-foreground/25 bg-muted text-foreground" : "border-dashed text-muted-foreground hover:border-foreground/30 hover:text-foreground",
-                )}
-                onClick={() => onToggle(option.value)}
-            >
-                {option.enabled ? <Check className="size-3" aria-hidden="true" /> : null}
-                {option.label}
-            </button>)}
+                )}>
+                    <button type="button" aria-pressed={option.enabled} disabled={last}
+                        title={last ? hint : option.enabled ? "点击停用" : "点击启用"}
+                        className={cn("inline-flex h-full min-w-0 items-center gap-1 rounded-full pl-2.5 disabled:cursor-not-allowed disabled:opacity-60", custom ? "pr-0.5" : "pr-2.5")}
+                        onClick={() => onToggle(option.value)}>
+                        {option.enabled && <Check className="size-3 shrink-0" aria-hidden />}
+                        <span className="truncate">{option.label}</span>
+                    </button>
+                    {custom && <button type="button" disabled={last} aria-label={`删除${label}选项「${option.label}」`}
+                        title={last ? hint : `删除「${option.label}」`}
+                        className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground enabled:hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={() => {
+                            onDelete(option.value);
+                            addButton.current?.focus({ preventScroll: true });
+                        }}>
+                        <X className="size-3.5" aria-hidden />
+                    </button>}
+                </div>;
+            })}
         </div>
         {adding ? <form className="mt-2 flex flex-wrap items-center gap-1.5" onSubmit={submit}>
             <Input className="h-8 w-32" aria-label={`${label}选项名称`} placeholder={namePlaceholder} value={name} onChange={(event) => setName(event.target.value)} />
