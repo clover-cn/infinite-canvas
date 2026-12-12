@@ -932,6 +932,35 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
     });
 }
 
+test("生成脚本保留完整上游错误，过滤凭据和无关响应字段", async () => {
+    const error = { code: "400", message: "Param Incorrect", param: "Unknown voice: alloy. Available voices: [冰糖, Mia]", type: "", extra: { request_id: "abc" } };
+    const host: ScriptHost = {
+        mapUrl: (url) => url,
+        toPublicUrl: async () => assert.fail(),
+        toDataUrl: async () => assert.fail(),
+        toBlob: async () => assert.fail(),
+        request: async () => Response.json({ error: { ...error, api_key: "secret", debug: "test-key", accessToken: "secret" }, unrelated: "忽略" }, { status: 400 }),
+    };
+    const providerError = { ...error, api_key: "***", debug: "***", accessToken: "***" };
+    for (const capability of ["image", "video", "audio"] as const) {
+        const script = { id: "mock", name: "模拟", capability, description: "", source: 'async function main({ utils }) { return utils.http.post("/mock", {}); }' };
+        const run: ModelRun = {
+            action: capability,
+            config: { model: "mock", baseUrl: root, apiKey: "test-key", systemPrompt: "", reasoningEffort: "auto" },
+            call: { scriptId: script.id, script: script.source },
+            scripts: { scripts: [script], pluginScripts: [], removedBuiltinIds: [] },
+            prompt: "测试",
+            options: {},
+        };
+        const message = error.message + " · " + error.param;
+        await assert.rejects(executeModel(run, host), { message, providerError });
+        if (capability === "video") {
+            const state = await executeModel({ ...run, action: "video-query", taskId: "task" }, { ...host, request: async () => Response.json({ error }) });
+            assert.deepEqual(state, { status: "failed", message, providerError: error });
+        }
+    }
+});
+
 test("音频执行入口校验脚本能力、原生占位符大小和日志脱敏", async () => {
     const clone = builtinCallScripts.find((script) => script.id === "mimo-voiceclone")!;
     const speech = builtinCallScripts.find((script) => script.id === "openai-audio")!;

@@ -62,14 +62,14 @@ export function audioReferenceError(script: CallScript, count: number) {
 
 /** detail 为模型服务返回的错误说明，有则直接展示，否则展示错误码文案。 */
 export class ModelExecutionError extends Error {
-    constructor(public code: ModelErrorCode, public detail?: string) { super(detail ?? modelErrorMessages[code]); }
+    constructor(public code: ModelErrorCode, public detail?: string, public providerError?: unknown) { super(detail ?? modelErrorMessages[code]); }
 }
 
 export type ModelMediaInput = { url?: string; storageKey?: string };
 export const modelResourceSchema = z.object({ collection: z.enum(["images", "media"]), key: z.string() });
 export type ModelResource = z.infer<typeof modelResourceSchema>;
 export type ModelAsset = ModelResource & { mimeType: string };
-export type ModelStreamEvent<T> = { type: "text"; text: string } | { type: "result"; result: T } | { type: "upstream"; upstream: ModelCallUpstream[] } | { type: "error"; code: ModelErrorCode; message?: string };
+export type ModelStreamEvent<T> = { type: "text"; text: string } | { type: "result"; result: T } | { type: "upstream"; upstream: ModelCallUpstream[] } | { type: "error"; code: ModelErrorCode; message?: string; providerError?: unknown };
 
 export function modelAssetUrl(asset: ModelAsset) {
     return `/api/assets/${asset.collection}/${encodeURIComponent(asset.key)}`;
@@ -151,6 +151,7 @@ export type ModelTask = {
     result?: ModelAsset[] | ModelAsset | string;
     code?: ModelErrorCode;
     message?: string;
+    providerError?: unknown;
     /** 提交阶段实际发给模型服务的请求，供调用统计排查。 */
     upstream?: ModelCallUpstream[];
 };

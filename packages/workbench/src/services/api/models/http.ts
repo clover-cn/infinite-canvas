@@ -99,7 +99,7 @@ const tasks: NonNullable<ModelAdapter["tasks"]> = {
             if (snapshot.status === "completed") return snapshot;
             if (snapshot.status !== "running") {
                 if (snapshot.status === "failed" || snapshot.status === "interrupted" || snapshot.status === "cancelled") onTerminalFailure?.(snapshot);
-                throw new ModelExecutionError(snapshot.code!, snapshot.message);
+                throw new ModelExecutionError(snapshot.code!, snapshot.message, snapshot.providerError);
             }
             snapshot = await waitForChange(snapshot, signal);
         }
@@ -163,7 +163,7 @@ export function createHttpModels(): ModelAdapter {
                     // 等本地服务完成提交，调用记录才能带上实际请求；提交失败时与网页模式一样直接报错。
                     while (submitted.status === "running" && !submitted.upstream) submitted = await waitForChange(submitted, options?.signal);
                     reportUpstream(submitted);
-                    if (submitted.status === "failed") throw new ModelExecutionError(submitted.code!, submitted.message);
+                    if (submitted.status === "failed") throw new ModelExecutionError(submitted.code!, submitted.message, submitted.providerError);
                     return { id: taskId } as T;
                 }
                 const snapshot = await tasks.wait(taskId, {
@@ -183,7 +183,7 @@ export function createHttpModels(): ModelAdapter {
             let result: T;
             const parser = createParser({ onEvent: ({ data }) => {
                 const event = JSON.parse(data) as ModelStreamEvent<T>;
-                if (event.type === "error") throw Object.hasOwn(modelErrorMessages, event.code) ? new ModelExecutionError(event.code, event.message) : new ModelExecutionError("MODEL_FAILED");
+                if (event.type === "error") throw Object.hasOwn(modelErrorMessages, event.code) ? new ModelExecutionError(event.code, event.message, event.providerError) : new ModelExecutionError("MODEL_FAILED");
                 if (event.type === "text") options?.onEvent?.(event);
                 if (event.type === "upstream") event.upstream.forEach((entry) => options?.onUpstream?.(entry));
                 if (event.type === "result") { completed = true; result = event.result; }

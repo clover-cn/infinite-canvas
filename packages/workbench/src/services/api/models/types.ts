@@ -13,7 +13,7 @@ type ModelTaskWaitOptions = {
 export type VideoGenerationResult = { blob?: Blob; url?: string; mimeType?: string };
 export type VideoGenerationTask = VideoTaskIdentity & { result?: VideoGenerationResult };
 export type VideoTaskSubmission = { id: string } | { result: VideoGenerationResult };
-export type VideoGenerationTaskState = { status: "pending" } | { status: "completed"; result: VideoGenerationResult } | { status: "failed"; error: string };
+export type VideoGenerationTaskState = { status: "pending" } | { status: "completed"; result: VideoGenerationResult } | { status: "failed"; error: string; providerError?: unknown };
 
 /**
  * 页面使用的模型执行接口。取消信号、回调和媒体对象由各实现处理。

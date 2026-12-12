@@ -25,16 +25,48 @@ export type ModelResults = {
     audio: Blob | string;
     text: string;
     video: { id: string } | { result: VideoScriptResult };
-    "video-query": { status: "pending" } | { status: "completed"; result: VideoScriptResult } | { status: "failed"; message?: string };
+    "video-query": { status: "pending" } | { status: "completed"; result: VideoScriptResult } | { status: "failed"; message?: string; providerError?: unknown };
 };
 
 /** 读取服务提供的错误说明；纯文本响应直接作为说明，HTML 错误页不展示。 */
 export function getModelErrorMessage(data: unknown): string | undefined {
     if (typeof data === "string") return data && !data.startsWith("<") ? data : undefined;
     if (!data || typeof data !== "object") return undefined;
-    const payload = data as { error?: { message?: unknown } | string; message?: unknown };
+    const payload = data as { error?: { message?: unknown; param?: unknown } | string; message?: unknown };
     const message = typeof payload.error === "string" ? payload.error : payload.error?.message ?? payload.message;
-    return typeof message === "string" && message ? message : undefined;
+    const param = typeof payload.error === "object" ? payload.error?.param : undefined;
+    const text = typeof message === "string" ? message : "";
+    return typeof param === "string" && param.trim() && !text.includes(param) ? [text, param].filter(Boolean).join(" · ") : text || undefined;
+}
+
+/** 只提取服务返回的错误字段，不转发请求配置、凭据或响应中的其他数据。 */
+function providerFailure(data: unknown, apiKey?: string) {
+    if (data instanceof ArrayBuffer) {
+        const text = new TextDecoder().decode(data);
+        data = text.trimStart().startsWith("{") ? text : undefined;
+    }
+    if (typeof data === "string" && data.trimStart().startsWith("{")) {
+        try { data = JSON.parse(data); } catch { /* 保留纯文本错误 */ }
+    }
+    const raw = data && typeof data === "object" && "error" in data ? data.error : undefined;
+    const redact = (value: string) => {
+        const text = apiKey ? value.replaceAll(apiKey, "***") : value;
+        return text.replace(/Bearer\s+[^\s",]+/gi, "Bearer ***")
+            .replace(/([?&](?:api[_-]?key|token|signature)=)[^&\s]+/gi, "$1***")
+            .replace(/data:[^,\s]+;base64,[A-Za-z0-9+/=_-]+/gi, "[媒体数据]");
+    };
+    const clean = (value: unknown): unknown => {
+        if (typeof value === "string") {
+            return redact(value);
+        }
+        if (Array.isArray(value)) return value.map(clean);
+        if (!value || typeof value !== "object") return value;
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+            redact(key), /^(?:authorization|cookie|set-cookie|headers|request|stack|key|password|b64_json)$|api[_-]?key|secret|token$/i.test(key) ? "***" : clean(item),
+        ]));
+    };
+    const message = getModelErrorMessage(data);
+    return { message: message && redact(message), providerError: clean(raw) };
 }
 
 function isAbort(error: unknown) {
@@ -42,7 +74,7 @@ function isAbort(error: unknown) {
 }
 
 /** 尽量展示上游原始报错：服务错误说明 > 纯文本响应 > 请求失败原因；都拿不到时才用错误码的固定文案。 */
-export function toModelError(error: unknown, proxied?: ScriptHost["proxied"]) {
+export function toModelError(error: unknown, proxied?: ScriptHost["proxied"], apiKey?: string) {
     if (error instanceof ModelExecutionError || isAbort(error)) return error;
     if (axios.isAxiosError(error) && !error.response && error.code === "ERR_NETWORK" && error.config?.url && proxied?.(error.config.url)) return new ModelExecutionError("MODEL_PROXY");
     const response = axios.isAxiosError(error) ? error.response : error instanceof Error ? error.cause as { status?: number; data?: unknown } | undefined : undefined;
@@ -60,7 +92,8 @@ export function toModelError(error: unknown, proxied?: ScriptHost["proxied"]) {
     else if (status === 503) code = "MODEL_BUSY";
     else if (networkCode === "ECONNABORTED" || networkCode === "ETIMEDOUT") code = "MODEL_TIMEOUT";
     else if (axios.isAxiosError(error) && !error.response) code = "MODEL_NETWORK";
-    return new ModelExecutionError(code, getModelErrorMessage(response?.data) ?? (axios.isAxiosError(error) ? error.message : undefined));
+    const { message: detail, providerError } = providerFailure(response?.data, apiKey);
+    return new ModelExecutionError(code, detail ?? (axios.isAxiosError(error) ? error.message : undefined), providerError);
 }
 
 export function assertCallScript(saved: SavedCallScripts, call: ModelRun["call"], capability: ModelCapability) {
@@ -99,9 +132,9 @@ export async function executeModel<A extends ModelAction>(run: ModelRun & { acti
         }, host);
     } catch (error) {
         if (action === "video-query" && axios.isAxiosError(error) && error.response?.status === 200 && error.response.data?.error) {
-            return { status: "failed", message: getModelErrorMessage(error.response.data) } as ModelResults[A];
+            return { status: "failed", ...providerFailure(error.response.data, run.config.apiKey) } as ModelResults[A];
         }
-        throw toModelError(error, host.proxied);
+        throw toModelError(error, host.proxied, run.config.apiKey);
     }
     signal?.throwIfAborted();
     return await normalizeResult(action, result, run, host) as ModelResults[A];
@@ -131,7 +164,7 @@ async function normalizeResult(action: ModelAction, result: unknown, run: ModelR
     }
     const state = result as { status?: string; result?: unknown };
     if (state?.status === "pending") return { status: "pending" };
-    if (state?.status === "failed") return { status: "failed", message: getModelErrorMessage(state) };
+    if (state?.status === "failed") return { status: "failed", ...providerFailure(state, run.config.apiKey) };
     if (state?.status === "completed") return { status: "completed", result: videoPluginResult(state.result) };
     throw new ModelExecutionError("MODEL_RESULT_MISSING");
 }

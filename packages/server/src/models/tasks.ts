@@ -11,11 +11,11 @@ type TaskRecord = { snapshot: ModelTask; fingerprint: string; remote?: RemoteVid
 type Worker = { controller: AbortController; started: Promise<void>; done: Promise<void> };
 
 /** 页面展示用的错误码与模型服务说明。 */
-export function modelErrorInfo(error: unknown): { code: ModelErrorCode; message?: string } {
+export function modelErrorInfo(error: unknown): { code: ModelErrorCode; message?: string; providerError?: unknown } {
     const mapped = toModelError(error);
-    const { code, detail } = mapped instanceof ModelExecutionError ? mapped : new ModelExecutionError("MODEL_FAILED");
+    const { code, detail, providerError } = mapped instanceof ModelExecutionError ? mapped : new ModelExecutionError("MODEL_FAILED");
     logger.warn("Model execution failed", { name: error instanceof Error ? error.name : "Error", code });
-    return { code, message: detail };
+    return { code, message: detail, providerError };
 }
 
 export class ModelTasks {
@@ -126,9 +126,9 @@ export class ModelTasks {
                     if (this.closing && record.remote) return;
                     await save(this.closing ? { status: "interrupted", code: "MODEL_TASK_INTERRUPTED" } : { status: "cancelled", code: "MODEL_TASK_CANCELLED" });
                 } else {
-                    const { code, message } = modelErrorInfo(error);
+                    const { code, message, providerError } = modelErrorInfo(error);
                     const pauseCode = code === "MODEL_VIDEO_CONNECTION_CHANGED" || code === "MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED" ? code : "MODEL_TASK_PAUSED";
-                    await save(record.remote && code !== "MODEL_TASK_FAILED" ? { status: "paused", code: pauseCode, message: undefined } : { status: "failed", code, message, ...(request && { upstream }) });
+                    await save(record.remote && code !== "MODEL_TASK_FAILED" ? { status: "paused", code: pauseCode, message: undefined } : { status: "failed", code, message, providerError, ...(request && { upstream }) });
                 }
             }
         };

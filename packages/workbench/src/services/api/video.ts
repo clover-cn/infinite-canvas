@@ -33,7 +33,7 @@ export async function waitForVideoGenerationTask(config: AiConfig | (() => Promi
         const state = await pollVideoGenerationTask(current, task, options);
         if (state.status === "completed") return state.result;
         if (state.status === "failed") {
-            const error = new Error(state.error);
+            const error = new ModelExecutionError("MODEL_TASK_FAILED", state.error, state.providerError);
             error.name = "VideoTaskFailed";
             throw error;
         }

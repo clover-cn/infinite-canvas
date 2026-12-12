@@ -83,7 +83,7 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
         if (!remote) throw new ModelExecutionError("MODEL_TASK_MISSING");
         const state = await runModel({ ...run, action: "video-query", call: remote.call, taskId: remote.upstreamId }, host);
         if (state.status === "pending") return { pending: true } as const;
-        if (state.status === "failed") throw new ModelExecutionError("MODEL_TASK_FAILED", state.message);
+        if (state.status === "failed") throw new ModelExecutionError("MODEL_TASK_FAILED", state.message, state.providerError);
         const [file] = await saveMedia([state.result.blob || state.result.url!], "media", "video");
         return file;
     }
