@@ -1160,10 +1160,24 @@ async function transferMedia(base: StorageAdapter, connection: LanConnection, en
                 continue;
             }
             check(response);
-            if (!native) await destination.setItem(target.key, await response.blob());
-            else if (response.headers.get("x-canvas-native-stored") !== "1") {
-                await destination.setItem(target.key, await response.blob());
-            } else await response.body?.cancel();
+            if (native && response.headers.get("x-canvas-native-stored") === "1") {
+                await response.body?.cancel();
+            } else {
+                // 原件按完整文件拉取。错误落盘的空文件或片段会让后续对账误判为原件已齐。
+                if (response.status !== 200 || !response.body || response.headers.has("content-range")) {
+                    await response.body?.cancel().catch(() => {});
+                    complete = false;
+                    continue;
+                }
+                const file = await response.blob();
+                const length = response.headers.get("content-length");
+                const encoding = response.headers.get("content-encoding");
+                if (!file.size || (length !== null && (!encoding || encoding === "identity") && file.size !== Number(length))) {
+                    complete = false;
+                    continue;
+                }
+                await destination.setItem(target.key, file);
+            }
         }
         seen.add(id);
     }
@@ -1255,7 +1269,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         notify(entry.collection, entry.key);
     }
 
-    // 自动保存可能与另一个标签页的同步写入同时提交。对画布做同事务读/三方合并/写入。
+    // 自动保存可能与另一个标签页的同步写入同时提交。画布、资产库在同一事务内读、合并、写入。
     async function applyIncoming(entry: Entry, result: LanSyncRow, signal: AbortSignal, cloud = false) {
         const { collection, key } = entry;
         const cloudChat = cloud && collection === "chats";
@@ -1270,6 +1284,9 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         };
         if (collection === "projects" && base.projects.updateDocument) {
             await base.projects.updateDocument(key, (raw) => merge(raw) as CanvasDocument | null);
+            if (changed) notify(collection, key);
+        } else if (collection === "library" && base.updateAssetLibrary) {
+            await base.updateAssetLibrary(merge);
             if (changed) notify(collection, key);
         } else {
             const value = merge(await read(collection, key));
@@ -1306,7 +1323,8 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 const key = lanSingletonKeys[collection]!;
                 const value = await read(collection, key);
                 if (value !== null) add(collection, key, value);
-            } else if (collection === "chats" && options?.excludeSharedProjects) {
+            } else if (collection === "chats") {
+                // 会话正常删除会保留空记录，局域网和云端都要把它与本机记录缺失区分开。
                 for (const { id, thread } of await base.chats.syncRecords()) add(collection, id, thread);
             } else {
                 await base[collection].iterate<unknown, void>((value, key) => {
@@ -1369,6 +1387,12 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         const ids = new Set([...local.keys(), ...byId.keys(), ...bases.map((key) => key.slice(prefix.length))]);
         const media = new Set<string>();
         let incomplete = false;
+        let missingRecords = false;
+        const missingProjects = new Set<string>();
+        const missingParent = (value: unknown) => {
+            const projectId = (value as { projectId?: string } | null)?.projectId;
+            return projectId && missingProjects.has(projectId);
+        };
         for (const collection of syncCollections) {
             for (const id of ids) {
                 signal.throwIfAborted();
@@ -1377,6 +1401,14 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 const entry = local.get(id) ?? { collection, key, value: null };
                 const baseline = await directory.getItem<LanBaseline>(prefix + id);
                 const host = byId.get(id);
+                // 正常删除会留下带版本的空记录；主机文件缺失不是删除指令。
+                if (baseline?.value != null && (!host || (collection === "chats" && !local.has(id)))) {
+                    missingRecords = true;
+                    if (collection === "projects") missingProjects.add(key);
+                    continue;
+                }
+                // 主机找不到父画布时，上传关联会话可能被当作删除；新会话也留到画布恢复后再接收。
+                if (collection === "chats" && (missingParent(entry.value) || missingParent(baseline?.value))) continue;
                 const changed = !sameLanRecord(collection, baseline?.value ?? null, entry.value);
                 if (!changed && !baseline?.missingMedia && (baseline?.revision ?? "") === (host?.revision ?? "")) continue;
                 let uploaded = true;
@@ -1394,6 +1426,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                     const response = await request(connection, recordPath(entry), { signal });
                     received = await check(response).json();
                 } else received = { ...entry, value: null, revision: "" };
+                if (collection === "chats" && missingParent(received.value)) continue;
                 if (baseline?.missingMedia && !changed) uploaded = await transferMedia(base, connection, received, "push", signal, media);
                 const downloaded = await transferMedia(base, connection, received, "pull", signal, media);
                 const complete = downloaded && (uploaded || !sameLanRecord(collection, entry.value, received.value));
@@ -1407,6 +1440,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             }
         }
         if (incomplete) return lanMissingMediaMessage;
+        if (missingRecords) return "部分同步记录文件缺失，已保留现有副本。请检查工作区后重新连接。";
     }
 
     async function reconcileCloud(connection: CloudWorkspaceConnection, client: NonNullable<typeof cloudWorkspaceClient>, signal: AbortSignal) {
@@ -1433,6 +1467,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         const failedFiles = new Map<string, Error>();
         let sharedListDirty = false;
         let firstFailure: string | undefined;
+        let missingChats = false;
         const failedSlots = new Set<string>();
         const checkedProjects = new Set<string>();
         const skippedKey = prefix + "phone-skipped";
@@ -1470,6 +1505,10 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             if (!entry && skipped?.[slot]) return;
             const baseline = await directory.getItem<LanSyncRow>(prefix + slot);
             if (baseline && !allowedCollections.includes(baseline.collection)) return;
+            if (baseline?.collection === "chats" && baseline.value != null && !entry) {
+                missingChats = true;
+                return;
+            }
             if (baseline && manifest.get(slot) === baseline.revision && sameLanRecord(baseline.collection, entry?.value ?? null, baseline.value)) return;
             return { slot, entry, baseline };
         }
@@ -1610,6 +1649,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 await directory.setItem(skippedKey, skipped);
             }
             if (firstFailure) return `部分记录尚未同步，本机副本已保留。${firstFailure}`;
+            if (missingChats) return "部分本机会话记录缺失，未向云端发送删除。请检查本机存储后重新连接。";
         } finally {
             if (sharedListDirty) {
                 if (!signal.aborted) publish(status.phase, status.error);
@@ -1760,6 +1800,8 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         imageRecords: wrapped(base.imageRecords, "imageRecords"),
         videoRecords: wrapped(base.videoRecords, "videoRecords"),
         audioRecords: wrapped(base.audioRecords, "audioRecords"),
+        ...(base.updateAssetLibrary && { updateAssetLibrary: (update: (current: unknown) => unknown) =>
+            localWrite(() => base.updateAssetLibrary!(update), { collection: "library", key: "state" }) }),
         editAssetLibrary: (edits) => localWrite(() => base.editAssetLibrary(edits), { collection: "library", key: "state" }),
         installArchive: (install, preferences) => localWrite(() => base.installArchive(install, preferences)),
     };

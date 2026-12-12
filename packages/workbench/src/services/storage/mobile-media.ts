@@ -48,8 +48,10 @@ export async function importNativeMedia(collection: MediaCollection, key: string
     if (!response.ok) throw new StorageError("STORAGE_UNAVAILABLE");
 }
 
-export async function removeNativeMedia(collection: MediaCollection, key?: string) {
-    const response = await fetch(key === undefined ? root + collection : nativeMediaUrl(collection, key), { method: "DELETE" });
+export async function removeNativeMedia(collection: MediaCollection, key: string) {
+    // 空键和点段会被 URL 或原生路由折叠为集合路径。只有显式 clear 才能删除整库。
+    if (typeof key !== "string" || !key.trim() || key === "." || key === "..") throw new StorageError("STORAGE_INVALID");
+    const response = await fetch(nativeMediaUrl(collection, key), { method: "DELETE" });
     if (!response.ok) throw new StorageError("STORAGE_UNAVAILABLE");
 }
 
@@ -72,7 +74,8 @@ export function createMobileMediaCollection(collection: MediaCollection, legacy:
             await legacy.removeItem(key);
         },
         async clear() {
-            await removeNativeMedia(collection);
+            const response = await fetch(root + collection, { method: "DELETE" });
+            if (!response.ok) throw new StorageError("STORAGE_UNAVAILABLE");
             await legacy.clear();
         },
         async iterate<T, R>(iterator: (value: T, key: string, index: number) => R) {

@@ -38,14 +38,29 @@ export function createBrowserStorage(): StorageAdapter {
 
     async function writeWork(key: string, value: unknown, operation: "create" | "save" | { expected: Parameters<typeof canCompareWorkSync>[1]; updatedAt: string }) {
         const work = serializeStandaloneWork(key, value);
-        const existing = await works.getItem<StoredWork>(key);
-        if (existing && operation === "create") return sameWorkOwner(existing, work) && existing.title === work.title;
-        if (typeof operation === "object") {
-            const current = existing ? storedWorkSyncRecord(key, businessWork(existing), existing.updatedAt) : null;
-            if (!canCompareWorkSync(current, operation.expected, { id: key, work, updatedAt: operation.updatedAt })) return false;
-        } else if (existing && !sameWorkOwner(existing, work)) throw new StorageError("STORAGE_INVALID");
-        await works.setItem(key, { ...work, updatedAt: typeof operation === "object" ? operation.updatedAt : nextRecordUpdatedAt(existing?.updatedAt) });
-        return true;
+        return browserStorageTransaction([browserStores.works], "readwrite", async (tx) => {
+            const store = tx.objectStore(browserStores.works);
+            const existing: StoredWork | undefined = await readIDBRequest(store.get(key));
+            if (existing && operation === "create") return sameWorkOwner(existing, work) && existing.title === work.title;
+            if (typeof operation === "object") {
+                const current = existing ? storedWorkSyncRecord(key, businessWork(existing), existing.updatedAt) : null;
+                if (!canCompareWorkSync(current, operation.expected, { id: key, work, updatedAt: operation.updatedAt })) return false;
+            } else if (existing && !sameWorkOwner(existing, work)) throw new StorageError("STORAGE_INVALID");
+            store.put({ ...work, updatedAt: typeof operation === "object" ? operation.updatedAt : nextRecordUpdatedAt(existing?.updatedAt) }, key);
+            return true;
+        });
+    }
+
+    function updateAssetLibrary(update: (current: unknown) => unknown) {
+        return browserStorageTransaction([browserStores.state], "readwrite", async (tx) => {
+            const store = tx.objectStore(browserStores.state);
+            const raw: string | undefined = await readIDBRequest(store.get(assetLibraryKey));
+            const current = raw == null ? null : JSON.parse(raw);
+            const next = update(current);
+            if (next === current) return;
+            if (next === null) store.delete(assetLibraryKey);
+            else store.put(JSON.stringify(next), assetLibraryKey);
+        });
     }
 
     return {
@@ -67,11 +82,11 @@ export function createBrowserStorage(): StorageAdapter {
             });
         },
         state,
+        updateAssetLibrary,
         async editAssetLibrary(edits) {
             const patch = assetLibraryEditsSchema.safeParse(structuredClone(edits));
             if (!patch.success) throw new StorageError("STORAGE_INVALID");
-            const raw = await state.getItem<string>(assetLibraryKey);
-            await state.setItem(assetLibraryKey, JSON.stringify(applyAssetEdits(raw === null ? null : JSON.parse(raw), patch.data)));
+            await updateAssetLibrary((current) => applyAssetEdits(current, patch.data));
         },
         projects: {
             getItem: projects.getItem.bind(projects), iterate: projects.iterate.bind(projects),
@@ -136,7 +151,7 @@ export function createBrowserStorage(): StorageAdapter {
         images, previews: app("previews"), media,
         imageRecords: app("imageRecords"), videoRecords: app("videoRecords"), audioRecords: app("audioRecords"),
         agentRecords: app("agentRecords") as StorageCollection,
-        chats: createBrowserChats(chats, projects),
+        chats: createBrowserChats(chats),
         installArchive: installBrowserArchive({ projects, works, chats, preferences, images, media, pluginFiles }),
         pluginFiles,
         pluginData,

@@ -1,6 +1,8 @@
 import type { StorageAdapter } from "@infinite-canvas/shared/storage";
 import { canCompareChatSync, chatSyncRecordSchema, ordinaryChatWrite, sameChatSyncRecord, storedChatSyncRecord, StorageError, type ChatSyncRecord } from "@infinite-canvas/shared/storage-data";
 import type { ArchiveThread } from "@infinite-canvas/shared/chat";
+import { browserStorageTransaction, readIDBRequest } from "@workbench/utils/indexed-db";
+import { browserStores } from "./browser-stores";
 
 type StoredChat = ArchiveThread | (ChatSyncRecord & { thread: null });
 
@@ -13,16 +15,25 @@ function readChat(id: string, stored: StoredChat): ChatSyncRecord {
     return storedChatSyncRecord({ key: id, value: stored });
 }
 
-export function createBrowserChats(rows: LocalForage, projects: LocalForage): StorageAdapter["chats"] {
+export function createBrowserChats(rows: LocalForage): StorageAdapter["chats"] {
     async function write(id: string, next: ChatSyncRecord | null, expected?: ChatSyncRecord | null) {
         if (next && (next.id !== id || !chatSyncRecordSchema.safeParse(next).success)) throw new StorageError("STORAGE_INVALID");
-        const stored = await rows.getItem<StoredChat>(id);
-        const current = stored ? readChat(id, stored) : null;
-        let accepted: ChatSyncRecord | null | false = false;
-        if (expected === undefined) accepted = ordinaryChatWrite(current, next);
-        else if (next && (!next.thread || (await projects.getItem<{ id: string }>(next.projectId))?.id === next.projectId) && canCompareChatSync(current, expected, next)) accepted = next;
-        if (accepted && (!current || !sameChatSyncRecord(current, accepted))) await rows.setItem(id, accepted.thread ?? accepted);
-        return accepted;
+        // 另一个标签页写入的删除标记不能在读取后、保存前被旧会话覆盖。
+        const stores = [browserStores.chats];
+        if (expected !== undefined && next?.thread) stores.push(browserStores.projects);
+        return browserStorageTransaction<ChatSyncRecord | null | false>(stores, "readwrite", async (tx) => {
+            const store = tx.objectStore(browserStores.chats);
+            const stored: StoredChat | undefined = await readIDBRequest(store.get(id));
+            const current = stored ? readChat(id, stored) : null;
+            let accepted: ChatSyncRecord | null | false = false;
+            if (expected === undefined) accepted = ordinaryChatWrite(current, next);
+            else if (next) {
+                if (next.thread && (await readIDBRequest(tx.objectStore(browserStores.projects).get(next.projectId)))?.id !== next.projectId) return false;
+                if (canCompareChatSync(current, expected, next)) accepted = next;
+            }
+            if (accepted && (!current || !sameChatSyncRecord(current, accepted))) store.put(accepted.thread ?? accepted, id);
+            return accepted;
+        });
     }
     async function syncRecords() {
         const entries: [string, StoredChat][] = [];

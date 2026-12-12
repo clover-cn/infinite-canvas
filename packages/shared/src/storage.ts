@@ -62,6 +62,8 @@ export interface StorageAdapter {
     };
     /** 作品包导入：先写入原件，再写入画布、作品与聊天记录。 */
     installArchive(install: ArchiveInstall, preferences?: ArchivePreferences): Promise<void>;
+    /** 浏览器和移动端在同一事务内读取、合并并保存资产库。 */
+    updateAssetLibrary?(update: (current: unknown) => unknown): Promise<void>;
     editAssetLibrary(edits: AssetLibraryEdits): Promise<void>;
     comparePluginSyncData(owner: string, domainId: string, expected: PluginSyncDomainSnapshot | null, next: PluginSyncDomainSnapshot): Promise<boolean>;
     pluginFiles(pluginId: string): StorageCollection;
