@@ -494,7 +494,7 @@ export async function readSyncStats(pool, hub) {
 }
 
 export function serveSync(app, { pool, settings, storage, hub, secret, serverSetup }) {
-    storage.mountRoutes(app, { pool, settings });
+    storage.mountRoutes(app, { pool, settings, transact });
 
     const router = express.Router();
     app.use("/v1/sync", router);
@@ -600,6 +600,13 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
 
         const detail = await transact(pool, async (db) => {
             const session = await authenticateSession(db, req);
+            // 同一账号的创建请求串行检查个人区唯一性和协作区名额，避免多端同时通过。
+            const ownerQuota = await db.query(
+                `SELECT COALESCE(workspace_bytes_override, $2::bigint) AS quota_bytes
+                 FROM cloud_accounts WHERE id = $1 AND NOT disabled FOR NO KEY UPDATE`,
+                [session.account_id, limits.workspaceBytes],
+            );
+            if (!ownerQuota.rows.length) throw new SyncError(403, "账号不存在或已被禁用。");
             if (kind === "personal") {
                 const existing = await db.query(
                     "SELECT id FROM cloud_workspaces WHERE owner_id = $1 AND kind = 'personal'",
@@ -629,10 +636,6 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             await db.query(
                 "INSERT INTO cloud_workspace_member_keys (workspace_id, account_id, epoch, wrapped_key) VALUES ($1, $2, 1, $3)",
                 [workspaceId, session.account_id, wrappedKey],
-            );
-            const ownerQuota = await db.query(
-                "SELECT COALESCE(workspace_bytes_override, $2::bigint) AS quota_bytes FROM cloud_accounts WHERE id = $1",
-                [session.account_id, limits.workspaceBytes],
             );
             return readWorkspaceDetail(db, { ...rows[0], role: "owner", quota_bytes: ownerQuota.rows[0]?.quota_bytes }, session.account_id);
         });

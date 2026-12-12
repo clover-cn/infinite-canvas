@@ -127,7 +127,7 @@ export function createSyncStorage(env, secret) {
             await rm(path.dirname(target), { recursive: false }).catch(() => {});
             await rm(path.dirname(path.dirname(target)), { recursive: false }).catch(() => {});
         },
-        mountRoutes(app, { pool, settings }) {
+        mountRoutes(app, { pool, settings, transact }) {
             let activeTransfers = 0;
             const transfersByObject = new Map();
 
@@ -224,12 +224,13 @@ export function createSyncStorage(env, secret) {
                 if (declared !== undefined && Number(declared) !== expectedSize) {
                     return void res.status(400).json({ error: "上传素材大小与签名不符。" });
                 }
-                const activeAsset = async () => {
-                    const { rows } = await pool.query(
+                const activeAsset = async (db) => {
+                    const { rows } = await (db ?? pool).query(
                         `SELECT a.ready FROM cloud_workspace_assets a
                          JOIN cloud_workspaces w ON w.id = a.workspace_id
                          WHERE a.id = $1 AND a.storage_workspace_id = $2 AND a.epoch = $3
-                           AND NOT a.obsolete AND a.lease_until > clock_timestamp()`,
+                           AND NOT a.obsolete AND a.lease_until > clock_timestamp()
+                         ${db ? "FOR UPDATE OF a" : ""}`,
                         [parsed.id, parsed.workspace, parsed.epoch],
                     );
                     return rows[0] ?? null;
@@ -237,8 +238,11 @@ export function createSyncStorage(env, secret) {
                 const before = await activeAsset();
                 if (!before) return void res.status(410).json({ error: "素材上传凭证已失效。" });
                 const target = objectFile(parsed.key);
-                const alreadyExists = await stat(target).then(() => true, () => false);
-                if (before.ready || alreadyExists) return void res.sendStatus(412);
+                const targetExists = () => stat(target).then(() => true, (error) => {
+                    if (error.code === "ENOENT") return false;
+                    throw error;
+                });
+                if (before.ready || await targetExists()) return void res.sendStatus(412);
 
                 await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
                 const temp = `${target}.${randomUUID()}.tmp`;
@@ -260,18 +264,17 @@ export function createSyncStorage(env, secret) {
                         await rm(temp, { force: true });
                         return void res.status(400).json({ error: "上传素材不完整。" });
                     }
-                    // 落盘前再次核验租约未过期且未被清理，阻止在途过期上传残留。
-                    const after = await activeAsset();
-                    if (!after) {
-                        await rm(temp, { force: true });
-                        return void res.status(410).json({ error: "素材上传凭证已失效。" });
-                    }
-                    if (await stat(target).then(() => true, () => false)) {
-                        await rm(temp, { force: true });
-                        return void res.sendStatus(412);
-                    }
-                    await rename(temp, target);
-                    res.sendStatus(200);
+                    // 仅在发布时锁定这份租约，避免并发上传相互覆盖，也让清理与落盘互斥。
+                    const status = await transact(pool, async (db) => {
+                        const after = await activeAsset(db);
+                        if (!after) return 410;
+                        if (after.ready || await targetExists()) return 412;
+                        await rename(temp, target);
+                        return 200;
+                    });
+                    if (status !== 200) await rm(temp, { force: true });
+                    if (status === 410) return void res.status(410).json({ error: "素材上传凭证已失效。" });
+                    res.sendStatus(status);
                 } catch (error) {
                     cloudLog("warn", "云端素材传输异常", {
                         requestId: res.locals.cloudRequestId,
