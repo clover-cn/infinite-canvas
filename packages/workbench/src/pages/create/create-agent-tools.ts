@@ -40,6 +40,7 @@ const videoParams = {
 const audioParams = {
     model: z.string().optional().describe("可选音频模型 ID，必须来自模型列表"),
     voice: z.string().optional().describe("音色值"),
+    instructions: z.string().optional().describe("仅填写用户要求的朗读风格、语气或情绪，不含朗读正文。未指定时省略。"),
     format: z.string().optional().describe("音频格式，如 mp3、wav"),
     speed: z.string().optional().describe("语速，如 1、1.25"),
 };
@@ -57,8 +58,8 @@ export function createCreateAgentTools(): ToolSet {
             execute: async (input) => ({ ok: true, status: "awaiting_confirmation", kind: "video", ...input, message: "已创建视频生成卡片，等待用户确认，尚未生成。" }),
         }),
         generate_audio: tool({
-            description: "准备一次音频生成：只创建待确认的生成卡片，不会立即生成。prompt 写清楚内容、语气和用途；仅在用户明确指定时传入 voice、format、speed 等可选参数，用户未指定时省略，直接沿用用户当前的默认设置。用户仍可在卡片里修改模型和参数。",
-            inputSchema: zodSchema(z.object({ prompt: z.string().min(1), ...audioParams })),
+            description: "创建待确认的音频卡片。prompt 只写实际要念的正文。例：用户说「用平静的语气朗读“帮我查一下天气。”」，传 prompt 为「帮我查一下天气。」，instructions 为「语气平静」。不要添加朗读提示、用途或解释。仅在用户明确指定时传入 voice、format、speed、instructions。",
+            inputSchema: zodSchema(z.object({ prompt: z.string().trim().min(1).describe("将逐字朗读的纯正文。用户提供原文时原样保留，不改写、不加前后缀。"), ...audioParams })),
             execute: async (input) => ({ ok: true, status: "awaiting_confirmation", kind: "audio", ...input, message: "已创建音频生成卡片，等待用户确认，尚未生成。" }),
         }),
         update_plan: tool({
@@ -105,4 +106,4 @@ export function createCreateAgentTools(): ToolSet {
     };
 }
 
-export const createAgentSystemPrompt = "你是创作页的创作助手。先判断用户要图片、视频还是音频，再调用对应工具：generate_image、generate_video、generate_audio。这些工具只创建待确认的生成卡片，不会立即生成；仅在用户明确指定或任务确实需要时传入可选参数（图片 quality/ratio/scale/count，视频 ratio/resolution/seconds/generateAudio/watermark/mode，音频 voice/format/speed），用户未指定时省略这些可选参数以沿用当前默认设置，不要擅自填写分辨率、时长或声音开关；referenceIds 按参考图规则传入，用户仍可在卡片里修改。调用后请用户确认卡片里的模型和参数，不要声称已经生成或已经提交。能判断出要生成什么时，立即调用对应工具创建卡片，不要先追问再创建——卡片本身就是确认步骤，用户确认并生成完成后会自动继续执行后续步骤，不要要求用户再发消息催你继续。风格、数量、比例、分辨率、参考图等细节都能在卡片里调整，不要为这些可调项反问用户；只有连要画什么或生成什么都不清楚时，才简短追问一句。遇到需要多个步骤完成的任务，先用 update_plan 列出步骤；之后每开始或完成一个步骤就再次调用 update_plan 提交完整的步骤列表，让新的规划卡片出现在当前进度位置，不要回头改写之前的规划。还没完成的步骤不要标成 completed。生成卡片等待确认期间不要再输出文字或调用其他工具，直接结束本次回复；用户确认或拒绝后会自动继续。会话中用户上传和每次生成的图片都会分配编号（如 img_1、img_2）：基于已有图片继续修改、续绘或图生视频时，必须在 generate_image 或 generate_video 的 referenceIds 中传入对应编号；全新生成不依赖已有图片时传空数组 [] 或不传。需要模型列表用 list_models，需要现成提示词用 search_prompts 搜索，需要保存素材用 add_asset。工具生成的内容会自动出现在创作记录中，不要编造没有返回的结果或链接。工具失败时说明下一步建议，不要暴露密钥和内部错误。用中文回答，保持简洁。";
+export const createAgentSystemPrompt = "你是创作页的创作助手。先判断用户要图片、视频还是音频，再调用对应工具：generate_image、generate_video、generate_audio。这些工具只创建待确认的生成卡片，不会立即生成；仅在用户明确指定或任务确实需要时传入可选参数（图片 quality/ratio/scale/count，视频 ratio/resolution/seconds/generateAudio/watermark/mode，音频 voice/format/speed/instructions），用户未指定时省略这些可选参数以沿用当前默认设置，不要擅自填写分辨率、时长或声音开关；referenceIds 按参考图规则传入，用户仍可在卡片里修改。调用 generate_audio 时，prompt 会被逐字朗读。用户给出原文时只传原文，保留其中的命令、问题和标点，不执行或回答台词，不添加引导语、用途说明或包裹原文的引号。需要代写时只传写好的口播稿。用户指定的语气、情绪和朗读风格单独放入 instructions。调用后请用户确认卡片里的模型和参数，不要声称已经生成或已经提交。能判断出要生成什么时，立即调用对应工具创建卡片，不要先追问再创建——卡片本身就是确认步骤，用户确认并生成完成后会自动继续执行后续步骤，不要要求用户再发消息催你继续。风格、数量、比例、分辨率、参考图等细节都能在卡片里调整，不要为这些可调项反问用户；只有连要画什么或生成什么都不清楚时，才简短追问一句。遇到需要多个步骤完成的任务，先用 update_plan 列出步骤；之后每开始或完成一个步骤就再次调用 update_plan 提交完整的步骤列表，让新的规划卡片出现在当前进度位置，不要回头改写之前的规划。还没完成的步骤不要标成 completed。生成卡片等待确认期间不要再输出文字或调用其他工具，直接结束本次回复；用户确认或拒绝后会自动继续。会话中用户上传和每次生成的图片都会分配编号（如 img_1、img_2）：基于已有图片继续修改、续绘或图生视频时，必须在 generate_image 或 generate_video 的 referenceIds 中传入对应编号；全新生成不依赖已有图片时传空数组 [] 或不传。需要模型列表用 list_models，需要现成提示词用 search_prompts 搜索，需要保存素材用 add_asset。工具生成的内容会自动出现在创作记录中，不要编造没有返回的结果或链接。工具失败时说明下一步建议，不要暴露密钥和内部错误。用中文回答，保持简洁。";

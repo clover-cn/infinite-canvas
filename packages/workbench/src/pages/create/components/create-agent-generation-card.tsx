@@ -79,6 +79,7 @@ function draftValues(kind: GenerationKind | null, input: unknown, config: AiConf
         if (typeof raw.voice === "string" && raw.voice) values.audioVoice = raw.voice;
         if (typeof raw.format === "string" && raw.format) values.audioFormat = raw.format;
         if (typeof raw.speed === "string" && raw.speed) values.audioSpeed = raw.speed;
+        if (typeof raw.instructions === "string" && raw.instructions.trim()) values.audioInstructions = raw.instructions.trim();
     }
     return values;
 }
