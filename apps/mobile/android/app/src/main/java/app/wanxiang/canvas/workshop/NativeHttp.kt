@@ -31,8 +31,17 @@ private val responseHeaders = mapOf("Cache-Control" to "no-store", "X-Content-Ty
 private val modelHeaders = setOf("accept", "content-type", "authorization", "api-key", "x-api-key", "x-goog-api-key",
     "anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access", "x-dashscope-async")
 private val syncHeaders = setOf("authorization", "content-type", "x-canvas-client-id")
-private val cloudSyncHeaders = setOf("authorization", "content-type", "x-canvas-epoch")
+private val cloudSyncHeaders = setOf("authorization", "content-type", "x-canvas-epoch", "x-canvas-reset-generation")
+private val recordPagePath = Regex("/v1/sync/workspaces/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/records/page$")
+private val recordPageQuery = Regex("after=[0-9a-f]{64}")
 private const val syncEventsPath = "/api/lan/sync/events"
+
+private fun validCloudSyncQuery(endpoint: URI, method: String): Boolean {
+    val query = endpoint.rawQuery ?: return true
+    // 兼容云服务部署子路径，仅允许记录清单携带单个原始游标。
+    return method == "GET" && endpoint.normalize() == endpoint && endpoint.rawPath == endpoint.path &&
+        recordPagePath.containsMatchIn(endpoint.rawPath) && recordPageQuery.matches(query)
+}
 
 private fun localSyncEndpoint(endpoint: URI): Boolean {
     val parts = endpoint.host?.split('.')?.map { it.toIntOrNull() ?: -1 } ?: return false
@@ -80,7 +89,8 @@ internal class NativeHttp(private val media: NativeMedia) {
     }
 
     private class Ticket(val endpoint: URI, val method: String, val headers: Map<String, String>,
-        val parts: List<BodyPart>, val destination: NativeMedia.Target?, val fingerprint: String?, val cipher: CloudCipher?) {
+        val parts: List<BodyPart>, val destination: NativeMedia.Target?, val fingerprint: String?, val cipher: CloudCipher?,
+        val cloudSync: Boolean) {
         val started = AtomicBoolean(false)
         val readingEvents = AtomicBoolean(false)
         @Volatile var connection: HttpsURLConnection? = null
@@ -122,7 +132,7 @@ internal class NativeHttp(private val media: NativeMedia) {
                     "object-upload" -> method == "PUT" && destination == null && (parts.singleOrNull() as? BodyPart.Media)?.base64 == false
                     "usage" -> method == "POST" && destination == null && body != null && endpoint.rawPath.endsWith("/v1/usage")
                     "feedback" -> method == "POST" && destination == null && body != null && endpoint.rawPath.endsWith("/v1/feedback")
-                    "cloud-sync" -> endpoint.rawPath.contains("/v1/sync/") && endpoint.rawQuery == null && destination == null &&
+                    "cloud-sync" -> endpoint.rawPath.contains("/v1/sync/") && validCloudSyncQuery(endpoint, method) && destination == null &&
                         parts.none { it is BodyPart.Media } && method in setOf("GET", "POST", "PUT", "DELETE") && (method != "GET" && method != "DELETE" || parts.isEmpty())
                     "cloud-asset" -> cipher != null &&
                         (endpoint.rawQuery?.contains("X-Amz-Signature=") == true ||
@@ -149,9 +159,14 @@ internal class NativeHttp(private val media: NativeMedia) {
                         "cloud-sync" -> name in cloudSyncHeaders
                         else -> name in modelHeaders
                     }
+                    if (allow && name == "x-canvas-reset-generation") {
+                        val value = field.get(1) as String
+                        val generation = value.toInt()
+                        require(name !in acceptedHeaders && generation >= 0 && generation.toString() == value)
+                    }
                     if (allow) acceptedHeaders[name] = field.getString(1)
                 }
-                tickets.putIfAbsent(id, Ticket(endpoint, method, acceptedHeaders, parts, destination, fingerprint, cipher)) == null
+                tickets.putIfAbsent(id, Ticket(endpoint, method, acceptedHeaders, parts, destination, fingerprint, cipher, purpose == "cloud-sync")) == null
             }
         } catch (_: Exception) { false }
         return "$id:${if (accepted) "ok" else "rejected"}"
@@ -277,6 +292,11 @@ internal class NativeHttp(private val media: NativeMedia) {
                 return WebResourceResponse(mimeType, encoding, status, "OK",
                     responseHeaders + ("X-Canvas-Native-Stream" to "1"), "".byteInputStream())
             }
+            val retryAfter = if (ticket.cloudSync && status == 429) connection.getHeaderField("Retry-After")?.takeIf {
+                val seconds = it.toIntOrNull()
+                seconds != null && seconds in 1..(Int.MAX_VALUE / 1000) && seconds.toString() == it
+            } else null
+            val headers = if (retryAfter == null) responseHeaders else responseHeaders + ("Retry-After" to retryAfter)
             val body = if (stream == null || status == 204 || status == 205) {
                 cancel(id)
                 null
@@ -289,7 +309,7 @@ internal class NativeHttp(private val media: NativeMedia) {
                     }
                 }
             }
-            return WebResourceResponse(mimeType, encoding, status, if (status < 300) "OK" else "Upstream Error", responseHeaders, body)
+            return WebResourceResponse(mimeType, encoding, status, if (status < 300) "OK" else "Upstream Error", headers, body)
         } catch (error: Exception) {
             cancel(id)
             return responseError(502, "Bad Gateway", if (ticket.fingerprint != null) syncNetworkError(error) else "1")
