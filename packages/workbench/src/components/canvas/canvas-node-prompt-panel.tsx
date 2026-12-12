@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowUp, LoaderCircle, Maximize2, Square } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
@@ -44,9 +44,11 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
         || Boolean(node.metadata?.texts?.some((text) => text.status === "loading"));
     const isBusy = isRunning || nodeLoading;
     const canStop = isRunning && ctx.commands.canExecute(nodeStop, { nodeId: node.id }, { scope: ctx.scope });
+    // 仅增删连线时节点本身可能不变，面板直接订阅连线以同步刷新参考栏。
+    const connections = useSyncExternalStore(ctx.subscribe, ctx.getConnections);
     const nodes = ctx.getNodes();
     const connectedNodes = ctx.getUpstream();
-    const mentionReferences = buildNodeMentionReferences(node, nodes, ctx.getConnections(), ctx.scope);
+    const mentionReferences = buildNodeMentionReferences(node, nodes, connections, ctx.scope);
     const globalConfig = useEffectiveConfig();
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
