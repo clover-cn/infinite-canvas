@@ -13,6 +13,7 @@ export const modelErrorMessages = {
     MODEL_REFERENCE_MISSING: "无法读取参考素材，请重新选择素材后重试。",
     MODEL_AUDIO_REFERENCE_UNSUPPORTED: "请选择支持声音克隆的音频模型，或断开参考音频。",
     MODEL_AUDIO_REFERENCE_REQUIRED: "请连接参考音频，或选择支持普通配音的模型。",
+    SCRIPT_MIMO_AUDIO_COUNT: "MiMo 声音克隆需要一段参考音频，请只保留一段。",
     MODEL_MOBILE_REFERENCE_UNAVAILABLE: "移动预览暂不支持需要上传文件或内嵌编码的参考素材，请用电脑端生成，或选择支持公开 HTTPS 引用的调用方式。",
     MODEL_FAILED: "本次生成未完成，请检查模型配置或稍后重试。",
     MODEL_AUTH: "鉴权失败，请检查 API Key、套餐权限或模型权限",
@@ -54,6 +55,7 @@ export type ModelErrorCode = keyof typeof modelErrorMessages;
 export function audioReferenceError(script: CallScript, count: number) {
     if (count && script.audioReference !== "required" && script.audioReference !== "optional") return "MODEL_AUDIO_REFERENCE_UNSUPPORTED";
     if (!count && script.audioReference === "required") return "MODEL_AUDIO_REFERENCE_REQUIRED";
+    if (script.id === "mimo-voiceclone" && count > 1) return "SCRIPT_MIMO_AUDIO_COUNT";
 }
 
 /** detail 为模型服务返回的错误说明，有则直接展示，否则展示错误码文案。 */

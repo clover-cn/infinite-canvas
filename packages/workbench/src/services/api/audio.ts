@@ -14,7 +14,12 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, o
     const result = await models.generateAudio({
         call: requestConfig, prompt,
         audios: audios.map(({ url, storageKey }) => ({ url, storageKey })),
-        options: { voice: audios.length ? "" : config.audioVoice, format: config.audioFormat, speed: config.audioSpeed, instructions: config.audioInstructions },
+        options: {
+            voice: audios.length ? "" : config.audioVoice,
+            format: script.id === "mimo-voiceclone" ? "wav" : config.audioFormat,
+            speed: config.audioSpeed,
+            instructions: config.audioInstructions,
+        },
     }, options);
     return typeof result === "string" || result.type.startsWith("audio/") ? result : new Blob([result], { type: audioMimeType(config.audioFormat) });
 }

@@ -279,12 +279,12 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         }
     }, [projectId, session, applyResult, setGenerationNodes]);
 
-    const completeAudioNodeTask = useCallback(async (nodeId: string, sourceId: string, config: AiConfig, prompt: string, signal: AbortSignal, onAccepted: () => void) => {
+    const completeAudioNodeTask = useCallback(async (nodeId: string, sourceId: string, config: AiConfig, prompt: string, audios: ReferenceAudio[], signal: AbortSignal, onAccepted: () => void) => {
         const request = getCanvasProjectRequests(projectId).get(nodeId);
         if (!request || request.controller.signal !== signal || readCanvasProjectNodes(projectId).find((node) => node.id === nodeId)?.type !== CanvasNodeType.Audio) throw new PluginError("PLUGIN_INACTIVE");
         request.mediaTarget = { type: CanvasNodeType.Audio, revision: getActiveCanvasSession(projectId)?.getSnapshot().revision ?? 0 };
         const options = task.options(nodeId, sourceId, signal);
-        const result = await requestAudioGeneration(config, prompt, options);
+        const result = await requestAudioGeneration(config, prompt, options, audios);
         await commitCanvasBackgroundMedia(projectId, { input: result }, signal, (audio) => applyResult(nodeId, "audio", signal, (nodes) =>
             nodes.map((node) => node.id === nodeId && node.type === CanvasNodeType.Audio
                 ? { ...node, metadata: { ...node.metadata, ...audioMetadata(audio), prompt, ...buildAudioGenerationMetadata(config) } } : node), options.taskId),
@@ -493,7 +493,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const sourceTextContent = sourceNode.type === CanvasNodeType.Text ? sourceNode.metadata?.content || "" : "";
             const editingTextNode = mode === "text" && Boolean(sourceTextContent);
             const sourceResource = readNodeResource(sourceNode, "execute", commandContext.scope);
-            const generationContext = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? `请根据要求修改以下文本。\n\n原文：\n${sourceTextContent}\n\n修改要求：\n${prompt}` : prompt, commandContext.scope);
+            const generationContext = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? `请根据要求修改以下文本。\n\n原文：\n${sourceTextContent}\n\n修改要求：\n${prompt}` : prompt, commandContext.scope, mode);
             const webVideoSubmissionId = mode === "video" && !models.tasks ? nanoid() : undefined;
             const target = sourceNode.type === mode ? sourceNode : createCanvasNode(mode, {
                 x: sourceNode.position.x + sourceNode.width + 96 + getNodeSpec(mode).width / 2,
@@ -626,7 +626,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 }
                 if (mode === "audio") {
                     begin(buildAudioGenerationMetadata(generationConfig));
-                    await completeAudioNodeTask(rootId, nodeId, generationConfig, effectivePrompt, controller.signal, () => { resultAccepted = true; });
+                    await completeAudioNodeTask(rootId, nodeId, generationConfig, effectivePrompt, generationContext.referenceAudios, controller.signal, () => { resultAccepted = true; });
                     workOutcome = "success";
                     return;
                 }
@@ -782,7 +782,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             }
 
-            const context = hasSavedImageMetadata ? null : buildNodeGenerationContext(node.id, nodesRef.current, connectionsRef.current, node.metadata?.composerContent ?? node.metadata?.prompt ?? "", commandContext.scope);
+            const context = hasSavedImageMetadata ? null : buildNodeGenerationContext(node.id, nodesRef.current, connectionsRef.current, node.metadata?.composerContent ?? node.metadata?.prompt ?? "", commandContext.scope, node.type);
             const prompt = savedImageMetadata?.prompt || context?.prompt || "";
             if (!prompt) {
                 toast.warning("找不到提示词，无法重试", workbenchMessageOptions.warning);
@@ -837,7 +837,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     return;
                 }
                 if (node.type === CanvasNodeType.Audio) {
-                    await completeAudioNodeTask(node.id, node.id, generationConfig, prompt, controller.signal, () => { resultAccepted = true; });
+                    await completeAudioNodeTask(node.id, node.id, generationConfig, prompt, context!.referenceAudios, controller.signal, () => { resultAccepted = true; });
                     workOutcome = "success";
                     return;
                 }

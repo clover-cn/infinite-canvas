@@ -7,7 +7,11 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { CanvasDialog } from "./canvas-dialog";
 
 import { ModelPicker } from "@workbench/components/model-picker";
-import { defaultConfig, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { defaultConfig, findGroupModel, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
+import { defaultCallScriptId } from "@workbench/lib/model-utils";
+import { audioReferenceError, modelErrorMessages, ModelExecutionError } from "@infinite-canvas/shared/model-http";
+import { parseComposerTokens } from "@infinite-canvas/shared/canvas/config-references";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { computeMediaSize, inferMediaScale } from "@workbench/lib/media-size";
 import { getNodeDefinition } from "@workbench/lib/canvas/node-registry";
@@ -60,8 +64,18 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
     const hasImageContent = mode === "image" && Boolean(node.metadata?.storageKey || node.metadata?.content);
     const canUseReferences = mentionReferences.some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
     const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
+    const audioCount = mode === "audio" ? mentionReferences.filter((item) => item.nodeId !== node.id && item.kind === "audio").length : 0;
+    const audioModel = mode === "audio" ? findGroupModel(config, config.model)?.model : undefined;
+    const scriptId = audioModel && (audioModel.scriptId ?? defaultCallScriptId(audioModel.name, "audio"));
+    const script = useCallScriptStore((state) => scriptId ? listCallScripts(state.scripts, state.removedBuiltinIds, state.pluginScripts).find((item) => item.id === scriptId) : undefined);
+    const audioIssue = script && audioReferenceError(script, audioCount);
+    const cloneMode = audioCount ? (scriptId === "mimo-voiceclone" ? "mimo" : "reference") : undefined;
+    const hasPrompt = mode === "audio" ? parseComposerTokens(prompt).some((token) => token.type === "text" && token.value.trim()) : Boolean(prompt);
+    const canSubmit = !audioIssue && (hasPrompt || canUseReferences);
+    const audioNotice = audioIssue ? modelErrorMessages[audioIssue] : cloneMode ? "声音克隆 · 生成时将参考音频发送至所选模型，请仅使用已获授权的声音。" : "";
+    const notice = audioNotice && <p role="status" className="mb-1 px-1 text-xs leading-5" style={{ color: theme.node.muted }}>{audioNotice}</p>;
     const [expanded, setExpanded] = useState(false);
-    const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); };
+    const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error), workbenchMessageOptions.error); };
     const onConfigChange = (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {
         const current = ctx.getNode(nodeId);
         if (!current) return;
@@ -88,7 +102,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
 
     const submit = () => {
         const text = prompt;
-        if ((!text && !canUseReferences) || isBusy) return;
+        if (!canSubmit || isBusy) return;
         void onGenerate(text).catch((error) => {
             if (!isNodeGenerationStopped(error)) report(error);
         });
@@ -110,6 +124,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
             onWheel={(event) => event.stopPropagation()}
         >
             <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={onStartReferenceSelection} />
+            {notice}
             <CanvasPromptChipInput
                 value={prompt}
                 references={mentionReferences}
@@ -117,7 +132,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                 onSubmit={submit}
                 className="thin-scrollbar h-40 w-full cursor-text resize-none rounded-xl px-3 py-2 text-sm leading-5 outline-none"
                 style={{ background: "transparent", color: theme.node.text }}
-                placeholder={promptPlaceholder}
+                placeholder={cloneMode ? "输入要用参考声音朗读的文案" : promptPlaceholder}
             />
 
             <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
@@ -147,7 +162,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                     ) : mode === "audio" ? (
                         <>
                             <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="audio" onMissingConfig={() => openConfigDialog(true)} className="max-w-[190px]" />
-                            <CanvasAudioSettingsPopover config={config} buttonClassName="!h-10 !max-w-[170px] !justify-start !rounded-full !px-3" onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
+                            <CanvasAudioSettingsPopover config={config} cloneMode={cloneMode} buttonClassName="!h-10 !max-w-[170px] !justify-start !rounded-full !px-3" onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
                         </>
                     ) : (
                         <>
@@ -159,7 +174,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                 <Button
                     type="button" variant={canStop ? "destructive" : isBusy ? "secondary" : "default"}
                     className="h-10 min-w-16 shrink-0 rounded-full px-3"
-                    disabled={isBusy ? !canStop : (!prompt && !canUseReferences)}
+                    disabled={isBusy ? !canStop : !canSubmit}
                     title={isBusy && !canStop ? "其他设备正在生成中" : undefined}
                     onClick={() => (canStop ? void ctx.commands.execute(nodeStop, { nodeId: node.id, confirm: true }, { scope: ctx.scope }).catch(report) : submit())}
                     aria-label={canStop ? "停止生成" : isBusy ? "其他设备正在生成中" : "生成"}
@@ -185,13 +200,14 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
             <CanvasDialog title="编辑提示词" open={expanded} width={760} onClose={() => setExpanded(false)}>
                 <div data-canvas-no-zoom className="pt-2" onWheelCapture={(event) => event.stopPropagation()}>
                     <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={(nodeId) => { setExpanded(false); onStartReferenceSelection?.(nodeId); }} />
+                    {notice}
                     <CanvasPromptChipInput
                         value={prompt}
                         references={mentionReferences}
                         onChange={updatePrompt}
                         className="thin-scrollbar h-[52dvh] min-h-80 w-full cursor-text overflow-y-auto rounded-xl border p-4 text-[15px] leading-6 outline-none"
                         style={{ background: "transparent", borderColor: theme.toolbar.border, color: theme.node.text }}
-                        placeholder={promptPlaceholder}
+                        placeholder={cloneMode ? "输入要用参考声音朗读的文案" : promptPlaceholder}
                     />
                 </div>
             </CanvasDialog>

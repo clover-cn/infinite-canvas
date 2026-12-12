@@ -1,4 +1,5 @@
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
+import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -42,9 +43,39 @@ type NodeGenerationGroupInput = {
 
 export type NodeGenerationInput = NodeGenerationResourceInput | NodeGenerationGroupInput;
 
-export function buildNodeGenerationContext(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], prompt: string, binding?: ScopeBinding): NodeGenerationContext {
+export function buildNodeGenerationContext(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], prompt: string, binding?: ScopeBinding, output?: string): NodeGenerationContext {
     const inputs = buildNodeGenerationInputs(nodeId, nodes, connections, "execute", binding);
     const tokens = parseComposerTokens(prompt);
+    if (output === "audio") {
+        const resources = flattenGenerationInputs(inputs);
+        const samples = resources.filter((item) => item.audio);
+        const texts = resources.filter((item) => item.text);
+        const upstream = new Set(connections.filter((edge) => edge.toNodeId === nodeId).map((edge) => edge.fromNodeId));
+        if (nodes.some((node) => node.type === CanvasNodeType.Audio && upstream.has(node.id) && !samples.some((sample) => sample.nodeId === node.id))) {
+            throw new ModelExecutionError("MODEL_REFERENCE_MISSING");
+        }
+        // 声音样本始终取自连线，文本引用在原位展开，避免朗读素材标签。
+        const byId = new Map(inputs.map((input) => [input.nodeId, input]));
+        const mentioned = new Set<string>();
+        const spoken = tokens.map((token) => {
+            if (token.type === "text") return token.value;
+            const input = byId.get(token.nodeId);
+            if (!input) return "";
+            return flattenGenerationInputs([input]).flatMap((item) => {
+                if (!item.text) return [];
+                mentioned.add(item.nodeId);
+                return [item.text];
+            }).join("\n");
+        }).join("");
+        const content = mentioned.size ? spoken : [spoken, ...texts.map((item) => item.text)].filter(Boolean).join("\n\n");
+        return {
+            prompt: content.trim(),
+            signal: AbortSignal.any([...texts, ...samples].map((item) => item.signal)),
+            referenceAudios: samples.map((item) => item.audio!),
+            referenceImages: [], referenceVideos: [],
+            textCount: texts.length, audioCount: samples.length, imageCount: 0, videoCount: 0,
+        };
+    }
     if (tokens.some((token) => token.type === "reference")) {
         return buildComposerGenerationContext(inputs, tokens);
     }

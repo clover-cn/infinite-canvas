@@ -12,13 +12,14 @@ import { useConfigStore, type AiConfig } from "@workbench/stores/use-config-stor
 export type CanvasAudioSettingKey = "audioVoice" | "audioFormat" | "audioSpeed" | "audioInstructions";
 
 type CanvasAudioSettingsPopoverProps = {
+    cloneMode?: "reference" | "mimo";
     config: AiConfig;
     onConfigChange: (key: CanvasAudioSettingKey, value: string) => void;
     buttonClassName?: string;
     placement?: "topLeft" | "top" | "topRight" | "bottomLeft" | "bottom" | "bottomRight";
 };
 
-export function CanvasAudioSettingsPopover({ config, onConfigChange, buttonClassName, placement = "topLeft" }: CanvasAudioSettingsPopoverProps) {
+export function CanvasAudioSettingsPopover({ config, cloneMode, onConfigChange, buttonClassName, placement = "topLeft" }: CanvasAudioSettingsPopoverProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const buttonRef = useRef<HTMLSpanElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
@@ -51,7 +52,7 @@ export function CanvasAudioSettingsPopover({ config, onConfigChange, buttonClass
         buttonRef.current?.querySelector("button")?.focus({ preventScroll: true });
         useConfigStore.getState().openConfigDialog(false, "builtin:preferences");
     };
-    const panel = open && buttonRect ? <AudioSettingsPortal buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} onConfigChange={onConfigChange} onCustomizeVoice={customizeVoice} /> : null;
+    const panel = open && buttonRect ? <AudioSettingsPortal buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} cloneMode={cloneMode} onConfigChange={onConfigChange} onCustomizeVoice={customizeVoice} /> : null;
 
     return (
         <>
@@ -59,7 +60,7 @@ export function CanvasAudioSettingsPopover({ config, onConfigChange, buttonClass
                 <Button type="button" size="sm" variant="ghost" aria-expanded={open} className={buttonClassName || "h-8 max-w-[170px] justify-start rounded-full px-2.5"} style={{ background: theme.node.fill, color: theme.node.text }} onClick={() => setOpen((current) => !current)}>
                     <Settings2 className="size-3.5" />
                     <span className="truncate">
-                        {audioVoiceLabel(config.audioVoice, config.generationOptions.audioVoice)} · {audioFormatLabel(config.audioFormat)} · {audioSpeedLabel(config.audioSpeed)}
+                        {cloneMode === "mimo" ? "声音克隆 · WAV" : `${cloneMode ? "声音克隆" : audioVoiceLabel(config.audioVoice, config.generationOptions.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`}
                     </span>
                 </Button>
             </span>
@@ -76,7 +77,9 @@ function AudioSettingsPortal({
     config,
     onConfigChange,
     onCustomizeVoice,
+    cloneMode,
 }: {
+    cloneMode: CanvasAudioSettingsPopoverProps["cloneMode"];
     onCustomizeVoice: () => void;
     buttonRect: DOMRect;
     panelRef: RefObject<HTMLDivElement | null>;
@@ -116,7 +119,7 @@ function AudioSettingsPortal({
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
         >
-            <AudioSettingsPanel config={config} onConfigChange={onConfigChange} onCustomizeVoice={onCustomizeVoice} theme={theme} className="space-y-4" />
+            <AudioSettingsPanel config={config} cloneMode={cloneMode} onConfigChange={onConfigChange} onCustomizeVoice={onCustomizeVoice} theme={theme} className="space-y-4" />
         </div>,
         document.body,
     );

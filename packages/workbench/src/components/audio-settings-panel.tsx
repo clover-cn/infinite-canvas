@@ -8,6 +8,7 @@ import type { AiConfig } from "@workbench/stores/use-config-store";
 type AudioSettingKey = "audioVoice" | "audioFormat" | "audioSpeed" | "audioInstructions";
 
 type AudioSettingsPanelProps = {
+    cloneMode?: "reference" | "mimo";
     config: AiConfig;
     onConfigChange: (key: AudioSettingKey, value: string) => void;
     theme: CanvasTheme;
@@ -16,7 +17,7 @@ type AudioSettingsPanelProps = {
     className?: string;
 };
 
-export function AudioSettingsPanel({ config, onConfigChange, theme, onCustomizeVoice, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: AudioSettingsPanelProps) {
+export function AudioSettingsPanel({ config, onConfigChange, theme, onCustomizeVoice, cloneMode, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: AudioSettingsPanelProps) {
     const voice = normalizeAudioVoiceValue(config.audioVoice);
     const format = normalizeAudioFormatValue(config.audioFormat);
     const speed = normalizeAudioSpeedValue(config.audioSpeed);
@@ -29,25 +30,30 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, onCustomizeV
         <div className={className} style={{ color: theme.node.text }} onMouseDown={(event) => event.stopPropagation()}>
             {showTitle ? <div className="text-lg font-semibold">音频设置</div> : null}
             <SettingGroup title="声音" color={theme.node.muted}>
-                <div className="grid grid-cols-3 gap-2.5">
+                {cloneMode ? <div className="text-sm">
+                    参考音频克隆
+                    <p className="mt-1 text-xs leading-5" style={{ color: theme.node.muted }}>
+                        {cloneMode === "mimo" ? "使用一段 MP3 或 WAV，Base64 编码后不超过 10 MB。" : "使用参考内容中的音频作为音色。"}
+                    </p>
+                </div> : <div className="grid grid-cols-3 gap-2.5">
                     {voiceList.map((item) => (
                         <OptionPill key={item.value} selected={voice === item.value} theme={theme} onClick={() => onConfigChange("audioVoice", item.value)}>
                             <span className="block truncate" title={item.label}>{item.label}</span>
                         </OptionPill>
                     ))}
                     {onCustomizeVoice && <OptionPill theme={theme} onClick={onCustomizeVoice}>自定义</OptionPill>}
-                </div>
+                </div>}
             </SettingGroup>
             <SettingGroup title="格式" color={theme.node.muted}>
-                <div className="grid grid-cols-3 gap-2.5">
+                {cloneMode === "mimo" ? <div className="text-sm">WAV</div> : <div className="grid grid-cols-3 gap-2.5">
                     {formatList.map((item) => (
                         <OptionPill key={item.value} selected={format === item.value} theme={theme} onClick={() => onConfigChange("audioFormat", item.value)}>
                             {item.label}
                         </OptionPill>
                     ))}
-                </div>
+                </div>}
             </SettingGroup>
-            <SettingGroup title="语速" color={theme.node.muted}>
+            {cloneMode !== "mimo" && <SettingGroup title="语速" color={theme.node.muted}>
                 <div className="grid grid-cols-4 gap-2.5">
                     {speedList.map((item) => (
                         <OptionPill key={item.value} selected={speed === item.value} theme={theme} onClick={() => onConfigChange("audioSpeed", item.value)}>
@@ -67,7 +73,7 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, onCustomizeV
                     onBlur={(event) => onConfigChange("audioSpeed", normalizeAudioSpeedValue(event.target.value))}
                     onMouseDown={(event) => event.stopPropagation()}
                 />
-            </SettingGroup>
+            </SettingGroup>}
             <SettingGroup title="声音指令" color={theme.node.muted}>
                 <textarea
                     value={config.audioInstructions || ""}
