@@ -422,7 +422,9 @@ export class FsStorage {
 
     saveLanAsset(collection: string, key: string, source: Readable, mime: string, clientId: string) {
         return this.commit(async () => {
-            if ((await this.read(collection, key))?.value) {
+            const existing = await this.openAsset(collection, key);
+            if (existing) {
+                await existing.handle.close();
                 source.resume();
                 return;
             }
@@ -444,7 +446,13 @@ export class FsStorage {
         if (!isBinary(collection)) throw new StorageError("STORAGE_INVALID");
         const record = await this.read<{ mime: string }>(collection, key);
         if (!record?.value) return null;
-        return { handle: await open(this.binaryPath(collection, key, record.value.mime), constants.O_RDONLY | constants.O_NOFOLLOW), mime: record.value.mime };
+        try {
+            return { handle: await open(this.binaryPath(collection, key, record.value.mime), constants.O_RDONLY | constants.O_NOFOLLOW), mime: record.value.mime };
+        } catch (error) {
+            // 索引仍在而原件已丢失时，允许同步重新下载并写入原件。
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+            throw error;
+        }
     }
 
     subscribe(listener: (event: StorageChange) => void) {

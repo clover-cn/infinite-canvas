@@ -18,6 +18,10 @@ import {
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
 import {
     appPreferencesKey,
+    lanMissingMediaMessage,
+    lanRecordTarget,
+    type LanBaseline,
+    type LanRecordTarget,
     lanMediaReferences,
     lanSingletonKeys,
     lanSyncCollections,
@@ -138,7 +142,7 @@ let current: Connection | undefined;
 let connectionIntent = 0;
 let controller: AbortController | undefined;
 let useStorage: StorageAdapter | undefined;
-let change: () => void = () => {};
+let change: (target?: LanRecordTarget) => void = () => {};
 let syncQueue = Promise.resolve();
 let activeCloudSync: AbortSignal | undefined;
 let reconnect: (() => void) | undefined;
@@ -862,10 +866,12 @@ async function watch(connection: LanConnection, signal: AbortSignal) {
             if (!response.body) throw new Error("LAN_EVENT_STREAM_UNAVAILABLE");
             const reader = response.body.getReader();
             const parser = createParser({ onEvent: ({ data }) => {
-                const event = JSON.parse(data) as { type: "ready"; runs: WorkspaceRun[] } | { type: "run"; run: WorkspaceRun } | { type: "record" };
+                const event = JSON.parse(data) as { type: "ready"; runs: WorkspaceRun[] } | { type: "run"; run: WorkspaceRun }
+                    | { type: "record"; collection?: string; key?: string } | { type: "asset" };
                 if (event.type === "ready") receiveWorkspaceRuns(event.runs);
                 else if (event.type === "run") receiveWorkspaceRun(event.run);
-                else change();
+                else if (event.type === "record") change(lanRecordTarget(event.collection, event.key));
+                else if (status.error === lanMissingMediaMessage) change();
             } });
             streaming = true;
             setLanRunTransport(async (path, body) => {
@@ -1126,6 +1132,7 @@ function recordPath({ collection, key }: Pick<Entry, "collection" | "key">) {
 function entryId({ collection, key }: Pick<Entry, "collection" | "key">) { return JSON.stringify([collection, key]); }
 
 async function transferMedia(base: StorageAdapter, connection: LanConnection, entry: Entry, direction: "push" | "pull", signal: AbortSignal, seen: Set<string>) {
+    let complete = true;
     for (const target of lanMediaReferences(entry.collection, entry.value)) {
         const id = JSON.stringify([direction, target.collection, target.key]);
         if (seen.has(id)) continue;
@@ -1134,8 +1141,12 @@ async function transferMedia(base: StorageAdapter, connection: LanConnection, en
         if (direction === "push") {
             const present = await request(connection, route, { method: "HEAD", signal });
             await present.body?.cancel().catch(() => {});
-            if (present.status === 404) await uploadMedia(destination, connection, target, route, signal);
-            else check(present);
+            if (present.status === 404) {
+                if (!await uploadMedia(destination, connection, target, route, signal)) {
+                    complete = false;
+                    continue;
+                }
+            } else check(present);
         } else {
             const native = isNativeWorkbench();
             if (native && await nativeMediaInfo(target.collection, target.key, signal) || await destination.getItem(target.key) !== null) {
@@ -1143,7 +1154,11 @@ async function transferMedia(base: StorageAdapter, connection: LanConnection, en
                 continue;
             }
             const response = await request(connection, route, { signal }, native ? { destination: target } : undefined);
-            if (response.status === 404) { await response.body?.cancel().catch(() => {}); continue; }
+            if (response.status === 404) {
+                await response.body?.cancel().catch(() => {});
+                complete = false;
+                continue;
+            }
             check(response);
             if (!native) await destination.setItem(target.key, await response.blob());
             else if (response.headers.get("x-canvas-native-stored") !== "1") {
@@ -1152,6 +1167,7 @@ async function transferMedia(base: StorageAdapter, connection: LanConnection, en
         }
         seen.add(id);
     }
+    return complete;
 }
 
 async function uploadMedia(storage: StorageCollection, connection: LanConnection, target: LanSyncMedia, route: string, signal: AbortSignal) {
@@ -1159,7 +1175,7 @@ async function uploadMedia(storage: StorageCollection, connection: LanConnection
     const native = isNativeWorkbench();
     let info = native ? await nativeMediaInfo(target.collection, target.key, signal) : null;
     const blob = info ? null : await storage.getItem<Blob>(target.key);
-    if (!info && !blob) return;
+    if (!info && !blob) return false;
     if (native && !info && blob) {
         await importNativeMedia(target.collection, target.key, blob, signal);
         info = await nativeMediaInfo(target.collection, target.key, signal);
@@ -1168,6 +1184,7 @@ async function uploadMedia(storage: StorageCollection, connection: LanConnection
     headers.set("content-type", info?.mimeType || blob?.type || "application/octet-stream");
     check(await request(connection, route, { method: "PUT", headers, signal, body: native ? undefined : blob },
         native ? { parts: [{ file: target }] } : undefined));
+    return true;
 }
 
 export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) {
@@ -1178,6 +1195,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
     let syncing = false;
     let cloudRetry: { signal: AbortSignal; at: number } | undefined;
     let pending = false;
+    let pendingTarget: LanRecordTarget | undefined;
     const incoming = new Map<LanSyncCollection, Set<(key: string | null) => void>>();
     const channelListeners = new Set<() => void>();
     incoming.set("channels", channelListeners);
@@ -1350,37 +1368,45 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         const byId = new Map(remote.map((row) => [entryId(row), row]));
         const ids = new Set([...local.keys(), ...byId.keys(), ...bases.map((key) => key.slice(prefix.length))]);
         const media = new Set<string>();
+        let incomplete = false;
         for (const collection of syncCollections) {
             for (const id of ids) {
                 signal.throwIfAborted();
                 const [domain, key] = JSON.parse(id) as [LanSyncCollection, string];
                 if (domain !== collection) continue;
                 const entry = local.get(id) ?? { collection, key, value: null };
-                const baseline = await directory.getItem<LanSyncRow>(prefix + id);
+                const baseline = await directory.getItem<LanBaseline>(prefix + id);
                 const host = byId.get(id);
                 const changed = !sameLanRecord(collection, baseline?.value ?? null, entry.value);
-                if (!changed && (baseline?.revision ?? "") === (host?.revision ?? "")) continue;
+                if (!changed && !baseline?.missingMedia && (baseline?.revision ?? "") === (host?.revision ?? "")) continue;
+                let uploaded = true;
                 let received: LanSyncRow;
                 if (changed) {
-                    await transferMedia(base, connection, entry, "push", signal, media);
+                    uploaded = await transferMedia(base, connection, entry, "push", signal, media);
                     const response = await request(connection, recordPath(entry), { method: "PUT", signal,
                         headers: { "content-type": "application/json" },
                         body: JSON.stringify({ base: baseline?.value ?? null, value: entry.value, clientId: connection.id }),
                     });
                     received = await check(response).json();
+                } else if (host && "value" in host) {
+                    received = host;
                 } else if (host) {
                     const response = await request(connection, recordPath(entry), { signal });
                     received = await check(response).json();
                 } else received = { ...entry, value: null, revision: "" };
-                await transferMedia(base, connection, received, "pull", signal, media);
+                if (baseline?.missingMedia && !changed) uploaded = await transferMedia(base, connection, received, "push", signal, media);
+                const downloaded = await transferMedia(base, connection, received, "pull", signal, media);
+                const complete = downloaded && (uploaded || !sameLanRecord(collection, entry.value, received.value));
+                if (!complete) incomplete = true;
                 await queue(async () => {
                     signal.throwIfAborted();
                     const merged = await applyIncoming(entry, received, signal);
-                    await directory.setItem(prefix + id, received);
-                    if (!sameLanRecord(collection, merged, received.value)) pending = true;
+                    await directory.setItem(prefix + id, complete ? received : { ...received, missingMedia: true });
+                    if (!sameLanRecord(collection, merged, received.value)) change();
                 });
             }
         }
+        if (incomplete) return lanMissingMediaMessage;
     }
 
     async function reconcileCloud(connection: CloudWorkspaceConnection, client: NonNullable<typeof cloudWorkspaceClient>, signal: AbortSignal) {
@@ -1543,13 +1569,16 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             const apply = () => connection.kind === "cloud" ? reconcileCloud(connection, session!, signal) : reconcile(connection, signal, only);
             return navigator.locks ? navigator.locks.request("infinite-canvas-lan-sync", { signal }, apply) : apply();
         });
-        syncQueue = run.catch(() => {});
+        syncQueue = run.then(() => {}, () => {});
         return run;
     }
 
-    syncConversation = (connection, signal, key) => synchronize(connection, signal, { collection: "agentRecords", key });
+    syncConversation = async (connection, signal, key) => {
+        if (await synchronize(connection, signal, { collection: "agentRecords", key })) change();
+    };
 
-    change = () => {
+    change = (target) => {
+        pendingTarget = !pending || (target && pendingTarget && entryId(target) === entryId(pendingTarget)) ? target : undefined;
         pending = true;
         if (syncing || !current || !controller || controller.signal.aborted) return;
         if (current.kind === "cloud" && !cloudWorkspaceClient) return;
@@ -1563,9 +1592,11 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                     await waitForReconnect(signal, cloudRetry.at - Date.now());
                     if (signal.aborted) return;
                 }
+                const only = connection.kind !== "cloud" && status.phase === "online" ? pendingTarget : undefined;
+                pendingTarget = undefined;
                 pending = false;
-                await synchronize(connection, signal);
-                if (!signal.aborted) publish("online");
+                const partial = await synchronize(connection, signal, only);
+                if (!signal.aborted) publish(partial ? "offline" : "online", partial || undefined);
             }
         };
         void run().catch(async (error) => {
@@ -1616,7 +1647,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 }
             }
             if (scope) relay(scope.collection, scope.key ?? null);
-            change();
+            change(current.kind === "cloud" ? undefined : lanRecordTarget(scope?.collection, scope?.key));
             return value;
         });
     }

@@ -44,6 +44,7 @@ export function createLanSyncApp(storage: FsStorage, access: LanAccess, runs: Wo
         const stop = storage.subscribe(({ collection, key, clientId }) => {
             const domain = recordCollection(collection === "privateChannels" ? "channels" : collection, key);
             if (domain) send({ type: "record", collection: domain, key, clientId });
+            else if (collection === "images" || collection === "media") send({ type: "asset" });
         });
         const stopRuns = runs.subscribe((run) => { if (run.target?.page !== "plugin") send({ type: "run", run }); });
         res.once("close", () => { stop(); stopRuns(); device.streams.delete(res); disconnect(); });

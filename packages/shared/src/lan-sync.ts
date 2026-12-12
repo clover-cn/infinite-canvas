@@ -25,6 +25,18 @@ export const lanSyncCollectionSchema = z.enum(lanSyncCollections);
 export type LanSyncCollection = z.infer<typeof lanSyncCollectionSchema>;
 export const lanSingletonKeys: Partial<Record<LanSyncCollection, string>> = { channels: "channels", appPreferences: "state", scripts: "state", library: "state" };
 export type LanSyncRow = { collection: LanSyncCollection; key: string; revision: string; value: unknown };
+/** 原件未齐的记录在下次对账时仍需检查，即使双方记录版本一致。 */
+export type LanBaseline = LanSyncRow & { missingMedia?: boolean };
+export const lanMissingMediaMessage = "部分原件暂时缺失，其他记录已同步。恢复原件后重新连接即可补传。";
+export type LanRecordTarget = Pick<LanSyncRow, "collection" | "key">;
+
+/** 对话依赖父画布，单例可能共用存储键，这两类变更仍按集合顺序完整对账。 */
+export function lanRecordTarget(collection?: string, key?: string): LanRecordTarget | undefined {
+    if (!key || typeof key !== "string" || collection === "chats") return;
+    const result = lanSyncCollectionSchema.safeParse(collection);
+    if (result.success && !lanSingletonKeys[result.data]) return { collection: result.data, key };
+}
+
 export type LanSyncMedia = { collection: "images" | "media"; key: string };
 export const lanSyncWriteSchema = z.object({ base: z.unknown(), value: z.unknown(), clientId: z.string().min(1) })
     .strict().refine((row) => row.base !== undefined && row.value !== undefined);

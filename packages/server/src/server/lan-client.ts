@@ -9,7 +9,7 @@ import tls from "node:tls";
 import { createParser } from "eventsource-parser";
 import {
     lanMediaReferences, lanSingletonKeys, lanSyncCollections, portableLanValue, sameLanRecord,
-    type LanSyncCollection, type LanSyncRow,
+    lanMissingMediaMessage, lanRecordTarget, type LanBaseline, type LanRecordTarget, type LanSyncCollection, type LanSyncRow,
 } from "@infinite-canvas/shared/lan-sync";
 import { lanStorageCollection, type FsStorage } from "../storage/fs-storage.js";
 import { logger } from "../utils/logger.js";
@@ -192,6 +192,7 @@ export class LanSyncClient {
     private controller?: AbortController;
     private syncing = false;
     private pending = false;
+    private pendingTarget?: LanRecordTarget;
     private syncQueue = Promise.resolve();
     private reconnect?: () => void;
     private readonly listeners = new Set<() => void>();
@@ -202,10 +203,11 @@ export class LanSyncClient {
         this.unwatch = storage.subscribe((event) => {
             if (event.clientId === syncClientId || !this.current) return;
             const collection = event.collection === "privateChannels" && event.key === "channels" ? "channels" : event.collection;
+            if ((collection === "images" || collection === "media") && this.error === lanMissingMediaMessage) this.scheduleSync();
             if (!isLanSyncCollection(collection)) return;
             const singleton = lanSingletonKeys[collection];
             if (singleton && event.key !== singleton) return;
-            this.scheduleSync();
+            this.scheduleSync(lanRecordTarget(collection, event.key));
         });
     }
 
@@ -343,9 +345,10 @@ export class LanSyncClient {
                 const parser = createParser({
                     onEvent: ({ data }) => {
                         try {
-                            const event = JSON.parse(data) as { type: string; clientId?: string };
+                            const event = JSON.parse(data) as { type: string; clientId?: string; collection?: string; key?: string };
                             if (event.type === "record" && event.clientId === connection.id) return;
-                            if (event.type === "record" || event.type === "ready") this.scheduleSync();
+                            if (event.type === "record") this.scheduleSync(lanRecordTarget(event.collection, event.key));
+                            if (event.type === "asset" && this.error === lanMissingMediaMessage) this.scheduleSync();
                         } catch { /* 忽略格式异常的事件 */ }
                     },
                 });
@@ -373,7 +376,9 @@ export class LanSyncClient {
         }
     }
 
-    private scheduleSync() {
+    private scheduleSync(target?: LanRecordTarget) {
+        // 同一键的连续保存合并处理，多键或重连时保留全量对账。
+        this.pendingTarget = !this.pending || (target && this.pendingTarget && entryId(target) === entryId(this.pendingTarget)) ? target : undefined;
         this.pending = true;
         if (this.syncing || !this.current || !this.controller || this.controller.signal.aborted) return;
         const connection = this.current;
@@ -381,9 +386,12 @@ export class LanSyncClient {
         this.syncing = true;
         const run = async () => {
             while (this.pending && !signal.aborted) {
+                const only = this.phase === "online" ? this.pendingTarget : undefined;
+                this.pendingTarget = undefined;
                 this.pending = false;
-                await this.enqueue(() => this.reconcile(connection, signal));
-                if (!signal.aborted) this.publish("online");
+                let incomplete = false;
+                await this.enqueue(async () => { incomplete = await this.reconcile(connection, signal, only); });
+                if (!signal.aborted) this.publish(incomplete ? "offline" : "online", incomplete ? lanMissingMediaMessage : undefined);
             }
         };
         void run().catch((error) => {
@@ -402,7 +410,7 @@ export class LanSyncClient {
             }
         }).finally(() => {
             this.syncing = false;
-            if (this.pending && !signal.aborted) this.scheduleSync();
+            if (this.pending) this.scheduleSync();
         });
     }
 
@@ -412,12 +420,17 @@ export class LanSyncClient {
         return run;
     }
 
-    private async localEntries() {
+    private async localEntries(only?: LanRecordTarget) {
         const entries = new Map<string, Entry>();
         const add = (collection: LanSyncCollection, key: string, value: unknown) => {
             const entry = { collection, key, value: portableLanValue(collection, key, value) };
             entries.set(entryId(entry), entry);
         };
+        if (only) {
+            const row = await this.storage.read(lanStorageCollection(only.collection), only.key);
+            add(only.collection, only.key, row?.value ?? null);
+            return entries;
+        }
         for (const collection of lanSyncCollections) {
             const name = lanStorageCollection(collection);
             const singleton = lanSingletonKeys[collection];
@@ -434,6 +447,7 @@ export class LanSyncClient {
     }
 
     private async transferMedia(connection: LanConnection, entry: Entry, direction: "push" | "pull", signal: AbortSignal, seen: Set<string>) {
+        let complete = true;
         for (const target of lanMediaReferences(entry.collection, entry.value)) {
             const id = JSON.stringify([direction, target.collection, target.key]);
             if (seen.has(id)) continue;
@@ -460,18 +474,24 @@ export class LanSyncClient {
                         } finally {
                             await asset.handle.close();
                         }
+                    } else {
+                        complete = false;
+                        continue;
                     }
                 } else {
                     checkResponse(head);
                 }
             } else {
-                if ((await this.storage.read(target.collection, target.key))?.value) {
+                const existing = await this.storage.openAsset(target.collection, target.key);
+                if (existing) {
+                    await existing.handle.close();
                     seen.add(id);
                     continue;
                 }
                 const res = await lanRequest(connection, route, { signal });
                 if (res.statusCode === 404) {
                     res.resume();
+                    complete = false;
                     continue;
                 }
                 checkResponse(res);
@@ -480,19 +500,27 @@ export class LanSyncClient {
             }
             seen.add(id);
         }
+        return complete;
     }
 
-    private async reconcile(connection: LanConnection, signal: AbortSignal) {
+    private async reconcile(connection: LanConnection, signal: AbortSignal, only?: LanRecordTarget) {
         const baseStorageKey = baselinePrefix + connection.workspace;
+        const readRemote = async (): Promise<ManifestRow[]> => {
+            const response = await lanRequest(connection, only ? recordPath(only) : "/records", { signal });
+            if (!only) return readJson<ManifestRow[]>(checkResponse(response));
+            if (response.statusCode === 404) { response.resume(); return []; }
+            return [await readJson<LanSyncRow>(checkResponse(response))];
+        };
         const [local, remote, savedBaselines] = await Promise.all([
-            this.localEntries(),
-            readJson<ManifestRow[]>(checkResponse(await lanRequest(connection, "/records", { signal }))),
-            this.storage.read<Record<string, LanSyncRow>>("privateConfig", baseStorageKey).then((row) => row?.value ?? {}),
+            this.localEntries(only),
+            readRemote(),
+            this.storage.read<Record<string, LanBaseline>>("privateConfig", baseStorageKey).then((row) => row?.value ?? {}),
         ]);
-        const baselines: Record<string, LanSyncRow> = { ...savedBaselines };
+        const baselines: Record<string, LanBaseline> = { ...savedBaselines };
+        let incomplete = false;
         let baselineDirty = false;
         const byId = new Map(remote.map((row) => [entryId(row), row]));
-        const ids = new Set([...local.keys(), ...byId.keys(), ...Object.keys(baselines)]);
+        const ids = only ? [entryId(only)] : new Set([...local.keys(), ...byId.keys(), ...Object.keys(baselines)]);
         const media = new Set<string>();
         try {
             for (const collection of lanSyncCollections) {
@@ -504,11 +532,12 @@ export class LanSyncClient {
                     const baseline = baselines[id];
                     const host = byId.get(id);
                     const changed = !sameLanRecord(collection, baseline?.value ?? null, entry.value);
-                    if (!changed && (baseline?.revision ?? "") === (host?.revision ?? "")) continue;
+                    if (!changed && !baseline?.missingMedia && (baseline?.revision ?? "") === (host?.revision ?? "")) continue;
+                    let uploaded = true;
                     let received: LanSyncRow;
                     if (changed) {
                         const pushValue = collection === "channels" && entry.value === null ? [] : entry.value;
-                        await this.transferMedia(connection, { ...entry, value: pushValue }, "push", signal, media);
+                        uploaded = await this.transferMedia(connection, { ...entry, value: pushValue }, "push", signal, media);
                         const res = checkResponse(await lanRequest(connection, recordPath(entry), {
                             method: "PUT",
                             signal,
@@ -516,26 +545,28 @@ export class LanSyncClient {
                             body: JSON.stringify({ base: baseline?.value ?? null, value: pushValue, clientId: connection.id }),
                         }));
                         received = await readJson<LanSyncRow>(res);
+                    } else if (host && "value" in host) {
+                        received = host;
                     } else if (host) {
                         const res = checkResponse(await lanRequest(connection, recordPath(entry), { signal }));
                         received = await readJson<LanSyncRow>(res);
                     } else {
                         received = { ...entry, value: null, revision: "" };
                     }
-                    await this.transferMedia(connection, received, "pull", signal, media);
+                    if (baseline?.missingMedia && !changed) uploaded = await this.transferMedia(connection, received, "push", signal, media);
+                    const downloaded = await this.transferMedia(connection, received, "pull", signal, media);
+                    const complete = downloaded && (uploaded || !sameLanRecord(collection, entry.value, received.value));
+                    if (!complete) incomplete = true;
                     signal.throwIfAborted();
                     const { needsPush } = await this.storage.applyLanSyncRecord(collection, key, entry.value, received.value, syncClientId);
-                    baselines[id] = received;
+                    baselines[id] = complete ? received : { ...received, missingMedia: true };
                     baselineDirty = true;
-                    if (needsPush) this.pending = true;
+                    if (needsPush) this.scheduleSync();
                 }
             }
+            return incomplete;
         } finally {
-            if (baselineDirty) {
-                await this.storage.save("privateConfig", baseStorageKey, baselines, syncClientId).catch((error) => {
-                    logger.warn("保存局域网同步基线失败", { error });
-                });
-            }
+            if (baselineDirty) await this.storage.save("privateConfig", baseStorageKey, baselines, syncClientId);
         }
     }
 }
