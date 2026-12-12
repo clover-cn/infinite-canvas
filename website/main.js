@@ -1025,7 +1025,7 @@
   let activePlatform = recommendedPlatform;
   let activeChannel = SITE_CONFIG.releaseChannel;
   let cloudConnected = false;
-  let releasesLoading = false;
+  let pendingPlatforms = new Set();
 
   const platformMeta = {
     desktop: {
@@ -1092,42 +1092,35 @@
     const nextState = createDefaultReleaseState();
     releaseState = nextState;
     cloudConnected = false;
-    releasesLoading = Boolean(SITE_CONFIG.cloudServiceUrl);
+    pendingPlatforms = new Set(SITE_CONFIG.cloudServiceUrl ? PLATFORMS : []);
     renderDownloadSection();
     renderChangelogModal();
-    if (!releasesLoading) return;
 
-    const results = await Promise.allSettled(
-      PLATFORMS.map(async (platform) => {
-        const url = `${SITE_CONFIG.cloudServiceUrl}/v1/releases/${platform}/${channel}`;
+    // 各平台独立展示，避免一个慢请求挡住其他平台的下载。
+    await Promise.all([...pendingPlatforms].map(async (platform) => {
+      const url = `${SITE_CONFIG.cloudServiceUrl}/v1/releases/${platform}/${channel}`;
+      let data;
+      try {
         const res = await fetch(url, { mode: 'cors', cache: 'no-cache' });
-        if (res.status === 204) return { platform, empty: true };
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        return { platform, data };
-      })
-    );
-
-    // 对照请求实例：同一个渠道也可能被用户来回选中多次。
-    if (releaseState !== nextState) return;
-    releasesLoading = false;
-    let anyCloudData = false;
-    results.forEach((result) => {
-      if (result.status !== 'fulfilled') return;
-      const { platform, data } = result.value;
-      if (!data || typeof data.version !== 'string') return;
-      anyCloudData = true;
-      releaseState[platform] = {
-        ...releaseState[platform],
-        ...data,
-        version: data.version.replace(/^v/, ''),
-        source: 'cloud'
-      };
-    });
-
-    cloudConnected = anyCloudData;
-    renderDownloadSection();
-    renderChangelogModal();
+        if (res.ok && res.status !== 204) data = await res.json();
+      } catch {
+        // 该平台继续使用默认信息。
+      }
+      // 对照请求实例：同一个渠道也可能被用户来回选中多次。
+      if (releaseState !== nextState) return;
+      pendingPlatforms.delete(platform);
+      if (data?.platform === platform && data.channel === channel && typeof data.version === 'string') {
+        cloudConnected = true;
+        releaseState[platform] = {
+          ...releaseState[platform],
+          ...data,
+          version: data.version.replace(/^v/, ''),
+          source: 'cloud'
+        };
+      }
+      renderDownloadSection(platform === activePlatform);
+      renderChangelogModal();
+    }));
   }
 
   function computeHeadlineVersion() {
@@ -1143,7 +1136,7 @@
     const box = document.getElementById('dlActionBox');
     const versionLabel = `v${rel.version}`;
 
-    if (releasesLoading && (platform === 'desktop' || platform === 'android')) {
+    if (pendingPlatforms.has(platform) && (platform === 'desktop' || platform === 'android')) {
       box.innerHTML = '<p class="text-xs text-muted" role="status">正在获取当前渠道的安装包信息…</p>';
       return;
     }
@@ -1248,7 +1241,8 @@
     }
   }
 
-  function renderDownloadSection() {
+  function renderDownloadSection(updateAction = true) {
+    const releasesLoading = !cloudConnected && pendingPlatforms.size > 0;
     const headlineVersion = computeHeadlineVersion();
     const channelLabel = activeChannel === 'preview' ? '预览版' : '正式版';
 
@@ -1279,7 +1273,7 @@
     document.getElementById('dlPlatformIcon').innerHTML = meta.icon;
     document.getElementById('dlPlatformTitle').textContent = meta.name;
     document.getElementById('dlPlatformSubtitle').textContent = meta.subtitle;
-    document.getElementById('dlPlatformVersionBadge').textContent = releasesLoading ? '获取中' : `v${rel.version}`;
+    document.getElementById('dlPlatformVersionBadge').textContent = pendingPlatforms.has(activePlatform) ? '获取中' : `v${rel.version}`;
     document.getElementById('dlRecommendedBadge').classList.toggle('hidden', activePlatform !== recommendedPlatform);
     document.getElementById('dlPlatformDesc').textContent = meta.desc;
     document.getElementById('dlPlatformBullets').innerHTML = meta.bullets
@@ -1291,7 +1285,7 @@
       `)
       .join('');
 
-    renderActionBox(activePlatform, rel);
+    if (updateAction) renderActionBox(activePlatform, rel);
 
     const strip = document.getElementById('platformOverviewStrip');
     strip.innerHTML = PLATFORMS.map((p) => {
@@ -1302,9 +1296,9 @@
         <button type="button" data-overview-platform="${p}" class="overview-slot px-3 py-2 rounded-2xl text-left transition-all border ${active ? 'bg-white border-[#D5D9E0] shadow-pill' : 'bg-transparent border-transparent hover:bg-white/80'}">
           <div class="flex items-center justify-between gap-1">
             <span class="text-xs font-semibold ${active ? 'text-ink' : 'text-muted'}">${itemMeta.shortName}</span>
-            <span class="font-mono text-[10.5px] ${active ? 'text-ink' : 'text-subtle'}">${releasesLoading ? '…' : 'v' + escapeHtml(itemRel.version)}</span>
+            <span class="font-mono text-[10.5px] ${active ? 'text-ink' : 'text-subtle'}">${pendingPlatforms.has(p) ? '…' : 'v' + escapeHtml(itemRel.version)}</span>
           </div>
-          <div class="text-[10.5px] text-subtle mt-0.5 truncate">${releasesLoading ? '获取中' : itemRel.source === 'cloud' ? '云服务已发布' : (p === 'web' ? '即开即用' : p === 'harmony' ? 'AppGallery' : '待发布')}</div>
+          <div class="text-[10.5px] text-subtle mt-0.5 truncate">${pendingPlatforms.has(p) ? '获取中' : itemRel.source === 'cloud' ? '云服务已发布' : (p === 'web' ? '即开即用' : p === 'harmony' ? 'AppGallery' : '待发布')}</div>
         </button>
       `;
     }).join('');
@@ -1320,7 +1314,7 @@
   function renderChangelogModal() {
     const badge = document.getElementById('changelogSourceBadge');
     const body = document.getElementById('changelogModalBody');
-    if (releasesLoading) {
+    if (pendingPlatforms.size && !PLATFORMS.some((p) => releaseState[p].changelog?.trim())) {
       badge.textContent = '正在获取';
       body.textContent = '正在获取当前渠道的版本说明…';
       return;
