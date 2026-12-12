@@ -108,9 +108,15 @@ async function main(params) {
 
 **audio**
 
+在音频脚本编辑器中设置「参考音频」。脚本元信息 `audioReference` 可选 `none`（默认，不支持）、`required`（必需）或 `optional`（普通配音和克隆都支持）。插件贡献的脚本使用相同字段。
+
+画布音频节点将连接的音频按连线顺序传入 `params.audios`，展开组后按源节点去重。文案从 `params.prompt` 读取，文本引用会展开，参考音频标签不会进入文案。即使只在文案中引用了文本，连接的音频仍会作为声音样本。通过 `utils.toDataUrl` 读取内联音频，或用 `utils.appendFile` 构建文件字段。移动端会延迟编码，判断大小时将去掉前缀的载荷传给 `utils.base64Length(payload)`。
+
+内置「MiMo 声音克隆」使用一段 MP3 或 WAV，Base64 编码后最多 10 MB。按[小米官方示例](https://github.com/XiaomiMiMo/MiMo-Skills/blob/main/skills/mimo-v2-5-tts/scripts/mimo_tts_voiceclone.py)将样本放入 `audio.voice`，声音指令作为可选的 `user` 消息，朗读文案作为 `assistant` 消息，返回 WAV。只使用已获授权的样本。IndexTTS 服务可按部署接口编写自定义脚本。已有云端音色 ID 可填入偏好设置中的自定义声音值，使用支持该音色的模型和普通配音脚本。
+
 | 字段 | 说明 |
 | --- | --- |
-| `voice` | 音色 |
+| `voice` | 普通配音的声音值或音色 ID，使用参考音频时为空字符串 |
 | `format` | 音频格式 |
 | `speed` | 语速 |
 | `instructions` | 朗读风格要求 |

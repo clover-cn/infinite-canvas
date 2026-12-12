@@ -17,7 +17,7 @@ export function pluginAiPrompt(directory: string) {
 - 修改文件后在「设置 → 插件」里点「重新加载本地插件」才会生效。
 
 二、可用的扩展点（point.id 与 value）
-1. builtin:call-scripts 模型调用脚本：{ name, description, capability: "image"|"video"|"text"|"audio", source, logo?, invertInDark? }，详见第四节。
+1. builtin:call-scripts 模型调用脚本：{ name, description, capability: "image"|"video"|"text"|"audio", source, logo?, invertInDark?, audioReference?: "none"|"required"|"optional" }，详见第五节。
 2. builtin:menus 菜单：{ id, locations: [...], transform({ ctx, canvas, target, items }) => 新列表 }。transform 必须是同步纯函数，返回新数组，可追加、隐藏（hidden: true）、重排。位置：canvas.projectMenu、canvas.toolbar、canvas.extensions（底栏扩展菜单，插件入口首选）、canvas.zoomControls、canvas.nodeToolbar、canvas.selectionToolbar、canvas.create、canvas.connectionCreate、canvas.nodeContext、canvas.connectionContext。target.location 标明位置，节点相关位置带 nodeId 或 nodeIds，创建与右键类位置带画布坐标 position。菜单项：{ id: "<插件名>:xxx", type: "action", title, icon?, description?, tooltip?, disabled?, danger?, run: async () => {} }、{ id, type: "separator" }、{ id, type: "content", title, Content }（Content 是 React 组件）。run 里用 canvas 操作画布（canvas.transact(ops)、canvas.getNodes()、canvas.getSelectedIds()）。
 3. builtin:node-tools 节点悬浮工具条按钮：{ resolve(ctx) => null 或 { title, label, icon, run, active?, danger?, disabled?, defaultVisible? } }。ctx 是节点上下文：ctx.node（id、type、title、position、width、height、metadata）、ctx.transact(ops)、ctx.updateMetadata(patch)、ctx.updateNode({ title, width, height })、ctx.getUpstream()、ctx.getDownstream()、ctx.getNodes()、ctx.models、ctx.storage。不适用的节点返回 null，例如只给文本节点：if (ctx.node.type !== "text") return null。icon 必须是 React 元素或字符串。
 4. builtin:node-resources 节点作为上游时输出的内容：{ resolve(node, slotId) => null 或 { kind: "text"|"image"|"video"|"audio", text?, url?, storageKey? } }，只对自己的自定义节点类型返回内容。
@@ -189,6 +189,7 @@ export default {
 - name 和 description 显示在「设置 → 插件」里。
 - 贡献的 id 必须以「<插件名>:」开头。
 - capability 取 image、video、text、audio 之一，一个脚本只对应一种用途；用户在「设置 → 渠道」里把该脚本绑定到同用途的模型后才会被调用。
+- 音频脚本用 audioReference 声明参考音频是否必需（required）、可选（optional）或不支持（none，默认）。克隆时从 params.audios 读取样本，params.prompt 是朗读文案，params.options.voice 为空字符串。
 - source 是脚本源码字符串，必须定义 async function main(params)；脚本在浏览器或本地服务中通过 new Function 执行，不能使用 import、require 和 Node 专有接口，只能用标准 JavaScript 和 params 提供的能力。
 - source 写在模板字符串里时，源码内不要出现反引号和 \${}；需要换行用 \\n 并注意转义，或改用普通字符串拼接。
 - 不要把密钥写进源码，密钥只从 params.apiKey 读取；请求用 utils 方法发送，会自动使用渠道代理和取消信号。

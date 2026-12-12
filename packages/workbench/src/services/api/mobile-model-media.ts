@@ -101,6 +101,11 @@ export function createMobileModelMedia(signal?: AbortSignal, binaryType?: "audio
 
     return {
         useReference,
+        base64Length(payload: string) {
+            // 原生端请求发送时才编码，脚本校验使用文件真实字节数。
+            const ref = inline.get(payload);
+            return ref ? Math.ceil(ref.info.bytes / 3) * 4 : payload.length;
+        },
         async appendFile(form: FormData, field: string, source: string | Blob, filename: string) {
             const token = marker();
             multipart.set(token, { reference: await get(source), filename });

@@ -48,6 +48,7 @@ export type ScriptHost = {
     appendFile?: (form: FormData, field: string, source: string | Blob, filename: string) => Promise<void>;
     storeAudioUrl?: (url: string) => Promise<string>;
     toDataUrl: (source: string | Blob) => Promise<string>;
+    base64Length?: (payload: string) => number;
     toPublicUrl: (source: string | Blob) => Promise<string>;
     runTextAgent?: (protocol: string, settings?: Record<string, unknown>) => Promise<unknown>;
     /** 请求地址是否经过本地代理，用于提示代理无法连接。 */
@@ -275,6 +276,7 @@ export async function runScript<T = unknown>(args: ScriptArgs, host: ScriptHost)
                 form.append(field, await (host.toReferenceBlob ?? host.toBlob)(source), filename);
             }),
             toDataUrl: host.toDataUrl,
+            base64Length: host.base64Length ?? ((payload: string) => payload.length),
             toPublicUrl: host.toPublicUrl,
             markdownImages: async (source: string) => {
                 const { lexer, walkTokens } = await import("marked");

@@ -23,7 +23,8 @@ const optionDocs: Record<ModelCapability, string[]> = {
         "@param {function(string, object=):Promise<object>} params.utils.runTextAgent 使用 responses / chat-completions / anthropic / gemini 协议返回 {text,messages}，保留工具调用上下文；第二个参数提供协议专属 providerOptions 和 maxOutputTokens",
     ],
     audio: [
-        "@param {string} params.options.voice 音色",
+        "@param {string} params.options.voice 普通配音的音色，使用参考音频时为空字符串",
+        "@param {function(string):number} params.utils.base64Length 计算去掉前缀后的 Base64 长度，支持原生端延迟编码",
         "@param {string} params.options.format 音频格式",
         "@param {string} params.options.speed 语速",
         "@param {string} params.options.instructions 朗读风格要求",
@@ -73,7 +74,7 @@ const {
     reasoningEffort,
     utils,
 } = params;`,
-    audio: `const { model, prompt, options, utils } = params;
+    audio: `const { model, prompt, audios, options, utils } = params;
 const {
     voice,
     format,

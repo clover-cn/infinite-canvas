@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lexer, walkTokens } from "marked";
 import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
+import { executeModel, type ModelRun } from "@infinite-canvas/model-runtime/execute";
+import type { ScriptHost } from "@infinite-canvas/model-runtime/script";
 import type { CallScript } from "@infinite-canvas/shared/models";
 
 // 只运行真实脚本 main；网络、流事件与素材转换使用固定样例，不需要账号。
@@ -108,9 +110,11 @@ async function checkCase(script: CallScript, sample: Case) {
                     form.append(field, await toBlob(source), name);
                 },
                 toDataUrl: async (source: string) => {
+                    if (source.startsWith("data:")) return source;
                     assert.ok([imageUrl, lastImageUrl, imageData, "blob:image", "blob:video", "blob:audio"].includes(source), "未知素材输入");
                     return source === "blob:video" ? videoData : source === "blob:audio" ? audioData : imageData;
                 },
+                base64Length: (payload: string) => payload.length,
                 toPublicUrl: async (source: string) => {
                     assert.ok([imageUrl, lastImageUrl, videoUrl, audioUrl].includes(source), "未知公开素材");
                     return source;
@@ -388,6 +392,44 @@ const fixtures: Fixture[] = [
             result: "你好",
             deltas: ["你", "你好"],
         }],
+    },
+    {
+        id: "mimo-voiceclone",
+        cases: [
+            {
+                name: "参考音频以 WAV 内联，声音指令与朗读文案分开",
+                input: { model: "mimo-v2.5-tts-voiceclone", audios: ["blob:audio"] },
+                steps: [{
+                    method: "post", url: root + "/v1/chat/completions", headers: bearer,
+                    data: {
+                        model: "mimo-v2.5-tts-voiceclone",
+                        messages: [{ role: "user", content: "轻声朗读" }, { role: "assistant", content: "测试提示词" }],
+                        audio: { format: "wav", voice: audioData },
+                    },
+                    response: { choices: [{ message: { audio: { data: "AQ==" } } }] },
+                }],
+                result: "data:audio/wav;base64,AQ==",
+            },
+            {
+                name: "MP3 参考音频无声音指令，缺少合成数据时报错",
+                input: { audios: ["data:audio/mp3;base64,AA=="], options: { instructions: "" } },
+                steps: [{
+                    method: "post", url: root + "/v1/chat/completions", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        messages: [{ role: "assistant", content: "测试提示词" }],
+                        audio: { format: "wav", voice: "data:audio/mpeg;base64,AA==" },
+                    },
+                    response: { choices: [{ message: {} }] },
+                }],
+                error: /SCRIPT_AUDIO_RESULT_MISSING/,
+            },
+            { name: "缺少参考音频", steps: [], error: /SCRIPT_MIMO_AUDIO_COUNT/ },
+            { name: "拒绝多段参考音频", input: { audios: [audioData, audioData] }, steps: [], error: /SCRIPT_MIMO_AUDIO_COUNT/ },
+            { name: "拒绝非 MP3 和 WAV", input: { audios: ["data:audio/ogg;base64,AA=="] }, steps: [], error: /SCRIPT_MIMO_AUDIO_FORMAT/ },
+            { name: "拒绝空音频", input: { audios: ["data:audio/wav;base64,"] }, steps: [], error: /SCRIPT_MIMO_AUDIO_FORMAT/ },
+            { name: "编码后超过 10 MB 不发请求", input: { audios: ["data:audio/wav;base64," + "A".repeat(10 * 1024 * 1024 + 4)] }, steps: [], error: /SCRIPT_MIMO_AUDIO_SIZE/ },
+        ],
     },
     {
         id: "openai-audio",
@@ -889,6 +931,48 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
         result: { status: "failed" },
     });
 }
+
+test("音频执行入口校验脚本能力、原生占位符大小和日志脱敏", async () => {
+    const clone = builtinCallScripts.find((script) => script.id === "mimo-voiceclone")!;
+    const speech = builtinCallScripts.find((script) => script.id === "openai-audio")!;
+    const trace: unknown[] = [];
+    const run = (script: CallScript, audios: string[]): ModelRun & { action: "audio" } => ({
+        action: "audio",
+        config: { model: "mimo-v2.5-tts-voiceclone", baseUrl: root, apiKey: "test-key", systemPrompt: "", reasoningEffort: "auto" },
+        call: { scriptId: script.id, script: script.source },
+        scripts: { scripts: [], pluginScripts: [], removedBuiltinIds: [] },
+        prompt: "朗读内容",
+        options: { format: "wav" },
+        inputs: async () => ({ audios }),
+        onUpstream: (entry) => trace.push(entry),
+    });
+    let requests = 0;
+    const host: ScriptHost = {
+        mapUrl: (url) => url,
+        toPublicUrl: async () => assert.fail("不应上传至对象存储"),
+        toDataUrl: async () => audioData,
+        toBlob: async (source) => {
+            assert.equal(source, "data:audio/wav;base64,AQ==");
+            return new Blob([new Uint8Array([1])], { type: "audio/wav" });
+        },
+        request: async (_url, init) => {
+            requests++;
+            assert.equal(JSON.parse(String(init.body)).audio.voice, audioData);
+            return Response.json({ choices: [{ message: { audio: { data: "AQ==" } } }] });
+        },
+    };
+    await assert.rejects(executeModel(run(speech, [audioData]), host), { code: "MODEL_AUDIO_REFERENCE_UNSUPPORTED" });
+    await assert.rejects(executeModel(run(clone, []), host), { code: "MODEL_AUDIO_REFERENCE_REQUIRED" });
+    await assert.rejects(executeModel(run(clone, [audioData]), {
+        ...host, toDataUrl: async () => "data:audio/wav;base64,__canvas_media_token__", base64Length: () => 10 * 1024 * 1024 + 4,
+    }), { code: "SCRIPT_MIMO_AUDIO_SIZE" });
+    assert.equal(requests, 0);
+    const result = await executeModel(run(clone, [audioData]), host);
+    assert.ok(result instanceof Blob && result.type === "audio/wav");
+    assert.equal(requests, 1);
+    assert.equal(trace.length, 1);
+    assert.ok(!JSON.stringify(trace).includes(audioData));
+});
 
 test("每个内置脚本都有独立输入输出样例，且 ID 不重复", () => {
     const actual = builtinCallScripts.map((script) => script.id).sort();

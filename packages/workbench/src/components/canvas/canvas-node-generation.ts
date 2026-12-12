@@ -56,18 +56,18 @@ export function buildNodeGenerationContext(nodeId: string, nodes: readonly Reado
         }
         // 声音样本始终取自连线，文本引用在原位展开，避免朗读素材标签。
         const byId = new Map(inputs.map((input) => [input.nodeId, input]));
-        const mentioned = new Set<string>();
+        let hasTextMention = false;
         const spoken = tokens.map((token) => {
             if (token.type === "text") return token.value;
             const input = byId.get(token.nodeId);
             if (!input) return "";
             return flattenGenerationInputs([input]).flatMap((item) => {
                 if (!item.text) return [];
-                mentioned.add(item.nodeId);
+                hasTextMention = true;
                 return [item.text];
             }).join("\n");
         }).join("");
-        const content = mentioned.size ? spoken : [spoken, ...texts.map((item) => item.text)].filter(Boolean).join("\n\n");
+        const content = hasTextMention ? spoken : [spoken, ...texts.map((item) => item.text)].filter(Boolean).join("\n\n");
         return {
             prompt: content.trim(),
             signal: AbortSignal.any([...texts, ...samples].map((item) => item.signal)),

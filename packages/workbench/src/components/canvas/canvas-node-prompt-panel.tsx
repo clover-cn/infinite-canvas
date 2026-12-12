@@ -50,7 +50,9 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
     const canStop = isRunning && ctx.commands.canExecute(nodeStop, { nodeId: node.id }, { scope: ctx.scope });
     // 仅增删连线时节点本身可能不变，面板直接订阅连线以同步刷新参考栏。
     const connections = useSyncExternalStore(ctx.subscribe, ctx.getConnections);
-    const nodes = ctx.getNodes();
+    // 上游音频可能在连线建立后才生成，完成时同步更新克隆模式。
+    const audioNodes = useSyncExternalStore(ctx.subscribe, () => mode === "audio" ? ctx.getNodes() : null);
+    const nodes = audioNodes ?? ctx.getNodes();
     const connectedNodes = ctx.getUpstream();
     const mentionReferences = buildNodeMentionReferences(node, nodes, connections, ctx.scope);
     const globalConfig = useEffectiveConfig();
@@ -68,7 +70,8 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
     const audioModel = mode === "audio" ? findGroupModel(config, config.model)?.model : undefined;
     const scriptId = audioModel && (audioModel.scriptId ?? defaultCallScriptId(audioModel.name, "audio"));
     const script = useCallScriptStore((state) => scriptId ? listCallScripts(state.scripts, state.removedBuiltinIds, state.pluginScripts).find((item) => item.id === scriptId) : undefined);
-    const audioIssue = script && audioReferenceError(script, audioCount);
+    const missingAudio = mode === "audio" && connectedNodes.some((item) => item.type === "audio" && !item.metadata?.storageKey && !item.metadata?.content);
+    const audioIssue = missingAudio ? "MODEL_REFERENCE_MISSING" : script && audioReferenceError(script, audioCount);
     const cloneMode = audioCount ? (scriptId === "mimo-voiceclone" ? "mimo" : "reference") : undefined;
     const hasPrompt = mode === "audio" ? parseComposerTokens(prompt).some((token) => token.type === "text" && token.value.trim()) : Boolean(prompt);
     const canSubmit = !audioIssue && (hasPrompt || canUseReferences);
