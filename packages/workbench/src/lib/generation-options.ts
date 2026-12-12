@@ -22,6 +22,7 @@ const qualityValues = ["auto", "low", "medium", "high", "xhigh", "max"];
 const imageCountValues = ["1", "2", "3", "4", "5", "6"];
 const videoResolutionValues = ["480", "720", "1080"];
 const audioSpeedValues = ["0.75", "1", "1.25", "1.5"];
+const removedVoiceLabels = ["Coral", "Echo", "Fable", "Nova", "Onyx", "Sage", "Shimmer", "Verse", "Marin", "Cedar"];
 
 const ratioLabel = (value: string) => value === "auto" ? "自动" : value;
 
@@ -85,7 +86,12 @@ export function normalizeGenerationOptions(value?: Partial<GenerationOptions> | 
                 const current = byValue.get(option.value);
                 return { value: option.value, label: current?.label || option.label, enabled: current?.enabled !== false };
             });
-            for (const entry of saved) if (!options.some((option) => option.value === entry.value)) options.push(entry);
+            // 偏好会保存完整列表，整组预设仍在时仅略过未改名的内置声音。
+            const hasPresetGroup = key === "audioVoice" && removedVoiceLabels.every((label) => byValue.has(label.toLowerCase()));
+            for (const entry of saved) {
+                if (hasPresetGroup && removedVoiceLabels.includes(entry.label) && entry.value === entry.label.toLowerCase()) continue;
+                if (!options.some((option) => option.value === entry.value)) options.push(entry);
+            }
             if (!options.some((option) => option.enabled)) options[0] = { ...options[0], enabled: true };
             return [category, options];
         }),

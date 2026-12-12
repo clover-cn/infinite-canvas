@@ -92,7 +92,7 @@ function readPrompt(input: unknown) {
 function summary(kind: GenerationKind, config: AiConfig) {
     if (kind === "image") return `${imageQualityLabel(config.quality || "auto")} · ${imageSizeLabel(config.size || "auto")} · ${Math.max(1, Number(config.count) || 1)} 张`;
     if (kind === "video") return `${videoResolutionLabel(config.vquality)} · ${videoSizeLabel(config.videoSize)} · ${videoSecondsLabel(config.videoSeconds)}`;
-    return `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
+    return `${audioVoiceLabel(config.audioVoice, config.generationOptions.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
 }
 
 export function CreateAgentGenerationCard({ item, config, log, actions, onConfirm, onReject }: {

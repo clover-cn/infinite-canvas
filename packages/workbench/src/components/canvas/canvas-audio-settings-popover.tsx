@@ -7,7 +7,7 @@ import { AudioSettingsPanel } from "@workbench/components/audio-settings-panel";
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import type { AiConfig } from "@workbench/stores/use-config-store";
+import { useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 
 export type CanvasAudioSettingKey = "audioVoice" | "audioFormat" | "audioSpeed" | "audioInstructions";
 
@@ -46,7 +46,12 @@ export function CanvasAudioSettingsPopover({ config, onConfigChange, buttonClass
         };
     }, [open]);
 
-    const panel = open && buttonRect ? <AudioSettingsPortal buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} onConfigChange={onConfigChange} /> : null;
+    const customizeVoice = () => {
+        setOpen(false);
+        buttonRef.current?.querySelector("button")?.focus({ preventScroll: true });
+        useConfigStore.getState().openConfigDialog(false, "builtin:preferences");
+    };
+    const panel = open && buttonRect ? <AudioSettingsPortal buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} onConfigChange={onConfigChange} onCustomizeVoice={customizeVoice} /> : null;
 
     return (
         <>
@@ -54,7 +59,7 @@ export function CanvasAudioSettingsPopover({ config, onConfigChange, buttonClass
                 <Button type="button" size="sm" variant="ghost" aria-expanded={open} className={buttonClassName || "h-8 max-w-[170px] justify-start rounded-full px-2.5"} style={{ background: theme.node.fill, color: theme.node.text }} onClick={() => setOpen((current) => !current)}>
                     <Settings2 className="size-3.5" />
                     <span className="truncate">
-                        {audioVoiceLabel(config.audioVoice)} · {audioFormatLabel(config.audioFormat)} · {audioSpeedLabel(config.audioSpeed)}
+                        {audioVoiceLabel(config.audioVoice, config.generationOptions.audioVoice)} · {audioFormatLabel(config.audioFormat)} · {audioSpeedLabel(config.audioSpeed)}
                     </span>
                 </Button>
             </span>
@@ -70,7 +75,9 @@ function AudioSettingsPortal({
     theme,
     config,
     onConfigChange,
+    onCustomizeVoice,
 }: {
+    onCustomizeVoice: () => void;
     buttonRect: DOMRect;
     panelRef: RefObject<HTMLDivElement | null>;
     placement: CanvasAudioSettingsPopoverProps["placement"];
@@ -78,9 +85,9 @@ function AudioSettingsPortal({
     config: AiConfig;
     onConfigChange: (key: CanvasAudioSettingKey, value: string) => void;
 }) {
-    const width = 356;
     const gap = 8;
     const margin = 12;
+    const width = Math.min(356, window.innerWidth - margin * 2);
     const alignRight = placement?.endsWith("Right");
     const alignCenter = placement === "top" || placement === "bottom";
     const left = alignCenter ? buttonRect.left + buttonRect.width / 2 - width / 2 : alignRight ? buttonRect.right - width : buttonRect.left;
@@ -109,7 +116,7 @@ function AudioSettingsPortal({
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
         >
-            <AudioSettingsPanel config={config} onConfigChange={(key, value) => onConfigChange(key, value)} theme={theme} className="space-y-4" />
+            <AudioSettingsPanel config={config} onConfigChange={onConfigChange} onCustomizeVoice={onCustomizeVoice} theme={theme} className="space-y-4" />
         </div>,
         document.body,
     );

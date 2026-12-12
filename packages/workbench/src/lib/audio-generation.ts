@@ -2,16 +2,6 @@ export const audioVoiceOptions = [
     { value: "alloy", label: "Alloy" },
     { value: "ash", label: "Ash" },
     { value: "ballad", label: "Ballad" },
-    { value: "coral", label: "Coral" },
-    { value: "echo", label: "Echo" },
-    { value: "fable", label: "Fable" },
-    { value: "nova", label: "Nova" },
-    { value: "onyx", label: "Onyx" },
-    { value: "sage", label: "Sage" },
-    { value: "shimmer", label: "Shimmer" },
-    { value: "verse", label: "Verse" },
-    { value: "marin", label: "Marin" },
-    { value: "cedar", label: "Cedar" },
 ];
 
 export const audioFormatOptions = [
@@ -24,7 +14,7 @@ export const audioFormatOptions = [
 ];
 
 export function normalizeAudioVoiceValue(value: string) {
-    return audioVoiceOptions.some((item) => item.value === value) ? value : "alloy";
+    return value?.trim() || "alloy";
 }
 
 export function normalizeAudioFormatValue(value: string) {
@@ -37,9 +27,9 @@ export function normalizeAudioSpeedValue(value: string) {
     return String(Math.max(0.25, Math.min(4, Number(speed.toFixed(2)))));
 }
 
-export function audioVoiceLabel(value: string) {
+export function audioVoiceLabel(value: string, options = audioVoiceOptions) {
     const voice = normalizeAudioVoiceValue(value);
-    return audioVoiceOptions.find((item) => item.value === voice)?.label || voice;
+    return options.find((item) => item.value === voice)?.label || voice;
 }
 
 export function audioFormatLabel(value: string) {
