@@ -318,9 +318,8 @@ return { id: created.id };`),
         capability: "audio",
         source: createCallScriptSource("audio", String.raw`const { model, prompt, options, utils } = params;
 const { instructions } = options;
-const voices = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"];
 const formats = ["mp3", "wav", "opus", "aac", "flac", "pcm"];
-const voice = voices.includes(options.voice) ? options.voice : "alloy";
+const voice = typeof options.voice === "string" && options.voice.trim() || "alloy";
 const format = formats.includes(options.format) ? options.format : "mp3";
 const value = Number(options.speed);
 const speed = Number.isFinite(value) ? Math.max(0.25, Math.min(4, Number(value.toFixed(2)))) : 1;
@@ -585,9 +584,8 @@ return text;`),
         capability: "audio",
         source: createCallScriptSource("audio", String.raw`const { model, prompt, options, utils } = params;
 const { instructions } = options;
-const voices = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"];
 const formats = ["mp3", "wav", "opus", "aac", "flac", "pcm"];
-const voice = voices.includes(options.voice) ? options.voice : "alloy";
+const voice = typeof options.voice === "string" && options.voice.trim() || "alloy";
 const format = formats.includes(options.format) ? options.format : "mp3";
 const value = Number(options.speed);
 const speed = Number.isFinite(value) ? Math.max(0.25, Math.min(4, Number(value.toFixed(2)))) : 1;

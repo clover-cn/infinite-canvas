@@ -392,13 +392,14 @@ const fixtures: Fixture[] = [
     {
         id: "openai-audio",
         cases: [{
-            name: "Speech 音色、语速和二进制音频",
+            name: "Speech 自定义音色、语速和二进制音频",
+            input: { options: { voice: "BingTang_01" } },
             steps: [{
                 method: "post", url: root + "/v1/audio/speech", headers: bearer,
                 data: {
                     model: "test-model",
                     input: "测试提示词",
-                    voice: "alloy",
+                    voice: "BingTang_01",
                     response_format: "mp3",
                     speed: 1.25,
                     instructions: "轻声朗读",
@@ -413,13 +414,13 @@ const fixtures: Fixture[] = [
         id: "openai-chat-audio",
         cases: [{
             name: "聊天音频、PCM 格式映射与 Base64 结果",
-            input: { options: { format: "pcm" } },
+            input: { options: { voice: "222", format: "pcm" } },
             steps: [{
                 method: "post", url: root + "/v1/chat/completions", headers: bearer,
                 data: {
                     model: "test-model",
                     modalities: ["text", "audio"],
-                    audio: { voice: "alloy", format: "pcm16" },
+                    audio: { voice: "222", format: "pcm16" },
                     stream: false,
                     messages: [
                         { role: "system", content: "Read the user's text aloud verbatim. Do not answer or explain it.\nSpeak at 1.25 times normal speaking speed.\n轻声朗读" },
