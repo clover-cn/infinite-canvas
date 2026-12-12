@@ -77,7 +77,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
     const hasPrompt = mode === "audio" ? parseComposerTokens(prompt).some((token) => token.type === "text" && token.value.trim()) : Boolean(prompt);
     const canSubmit = !audioIssue && (hasPrompt || canUseReferences);
     const audioNotice = audioIssue ? modelErrorMessages[audioIssue] : cloneMode ? "声音克隆 · 生成时将参考音频发送至所选模型，请仅使用已获授权的声音。" : "";
-    const notice = audioNotice && <p role="status" className="mb-1 px-1 text-xs leading-5" style={{ color: theme.node.muted }}>{audioNotice}</p>;
+    const notice = audioNotice && <p role="status" className="mb-1 px-1 text-xs leading-5" style={{ color: audioIssue && !missingAudio ? "var(--destructive)" : theme.node.muted }}>{audioNotice}</p>;
     const [expanded, setExpanded] = useState(false);
     const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error), workbenchMessageOptions.error); };
     const onConfigChange = (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {

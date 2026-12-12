@@ -13,7 +13,7 @@ export const modelErrorMessages = {
     MODEL_REFERENCE_MISSING: "无法读取参考素材，请重新选择素材后重试。",
     MODEL_AUDIO_REFERENCE_UNSUPPORTED: "请选择支持声音克隆的音频模型，或断开参考音频。",
     MODEL_AUDIO_REFERENCE_REQUIRED: "请连接参考音频，或选择支持普通配音的模型。",
-    SCRIPT_MIMO_AUDIO_COUNT: "MiMo 声音克隆需要一段参考音频，请只保留一段。",
+    SCRIPT_MIMO_AUDIO_COUNT: "声音克隆仅支持一段参考音频，请只保留一段。",
     SCRIPT_MIMO_AUDIO_FORMAT: "请更换为有效的 MP3 或 WAV 参考音频。",
     SCRIPT_MIMO_AUDIO_SIZE: "参考音频经 Base64 编码后超过 10 MB，请裁剪或更换音频。",
     MODEL_MOBILE_REFERENCE_UNAVAILABLE: "移动预览暂不支持需要上传文件或内嵌编码的参考素材，请用电脑端生成，或选择支持公开 HTTPS 引用的调用方式。",
