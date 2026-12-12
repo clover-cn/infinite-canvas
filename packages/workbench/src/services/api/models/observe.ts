@@ -96,7 +96,7 @@ export function observeModels(adapter: ModelAdapter): ModelAdapter {
             (text) => ({ text }),
             () => adapter.generateText(request, options)),
         generateAudio: (request, options) => run("audio", request.call, options?.signal,
-            { prompt: request.prompt, options: { ...request.options } },
+            { prompt: request.prompt, audios: request.audios?.length, options: { ...request.options } },
             () => ({ audio: true }),
             (onUpstream) => adapter.generateAudio(request, { ...options, onUpstream })),
         createVideoTask: (request, options) => run("video", request.call, options?.signal,

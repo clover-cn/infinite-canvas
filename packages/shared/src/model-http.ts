@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { VideoTaskIdentity } from "./model-execution.js";
 import type { ModelCallUpstream } from "./model-calls.js";
+import type { CallScript } from "./models.js";
 
 export const modelErrorMessages = {
     MODEL_LIST_AUTH: "无法获取模型列表，请检查分组密钥和访问权限。",
@@ -10,6 +11,8 @@ export const modelErrorMessages = {
     MODEL_LIST_FAILED: "暂时无法获取模型列表，请检查渠道地址和列表格式后重试。",
     MODEL_CONFIG_MISSING: "所选模型的配置已不可用，请检查渠道、密钥和调用方式后重试。",
     MODEL_REFERENCE_MISSING: "无法读取参考素材，请重新选择素材后重试。",
+    MODEL_AUDIO_REFERENCE_UNSUPPORTED: "请选择支持声音克隆的音频模型，或断开参考音频。",
+    MODEL_AUDIO_REFERENCE_REQUIRED: "请连接参考音频，或选择支持普通配音的模型。",
     MODEL_MOBILE_REFERENCE_UNAVAILABLE: "移动预览暂不支持需要上传文件或内嵌编码的参考素材，请用电脑端生成，或选择支持公开 HTTPS 引用的调用方式。",
     MODEL_FAILED: "本次生成未完成，请检查模型配置或稍后重试。",
     MODEL_AUTH: "鉴权失败，请检查 API Key、套餐权限或模型权限",
@@ -47,6 +50,11 @@ export const modelErrorMessages = {
     SCRIPT_TEXT_INCOMPLETE: "文本尚未生成完整，请缩短内容要求后重试。",
 } as const;
 export type ModelErrorCode = keyof typeof modelErrorMessages;
+
+export function audioReferenceError(script: CallScript, count: number) {
+    if (count && script.audioReference !== "required" && script.audioReference !== "optional") return "MODEL_AUDIO_REFERENCE_UNSUPPORTED";
+    if (!count && script.audioReference === "required") return "MODEL_AUDIO_REFERENCE_REQUIRED";
+}
 
 /** detail 为模型服务返回的错误说明，有则直接展示，否则展示错误码文案。 */
 export class ModelExecutionError extends Error {

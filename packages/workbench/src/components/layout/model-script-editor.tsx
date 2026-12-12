@@ -15,7 +15,7 @@ import { getPluginAuthoringPrompt } from "@workbench/services/api/model-plugin";
 import { createCallScriptSource } from "@infinite-canvas/model-runtime/call-scripts/template";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { useCallScriptStore } from "@workbench/stores/use-call-script-store";
-import { modelCapabilities, type CallScript } from "@infinite-canvas/shared/models";
+import { audioReferenceModes, modelCapabilities, type CallScript } from "@infinite-canvas/shared/models";
 import { ChannelSegments } from "./channel-segments";
 import { ChannelRemoveConfirmation } from "./channel-remove-confirmation";
 
@@ -72,9 +72,15 @@ export function ModelScriptEditor({ value, modelName, container, onSave, onClose
                             <div className="grid justify-items-start gap-1 text-xs">
                                 <span>适用类型</span>
                                 <ChannelSegments label="适用类型" value={draft.capability} options={modelCapabilities} labels={modelCapabilityLabels} onChange={(capability) => {
-                                    setDraft({ ...draft, capability, source: draft.source === createCallScriptSource(draft.capability) ? createCallScriptSource(capability) : draft.source });
+                                    setDraft({ ...draft, capability, audioReference: undefined, source: draft.source === createCallScriptSource(draft.capability) ? createCallScriptSource(capability) : draft.source });
                                 }} />
                             </div>
+                            {draft.capability === "audio" && <div className="flex flex-wrap items-center gap-2 text-xs sm:col-span-2">
+                                <span>参考音频</span>
+                                <ChannelSegments label="参考音频" options={audioReferenceModes} value={draft.audioReference ?? "none"}
+                                    labels={{ none: "不支持", required: "必需", optional: "可选" }}
+                                    onChange={(audioReference) => setDraft({ ...draft, audioReference })} />
+                            </div>}
                             <label className="grid min-w-0 gap-1 text-xs sm:col-span-2">
                                 说明与调用路径
                                 <Textarea rows={1} className="min-h-8 field-sizing-content! resize-none" value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />

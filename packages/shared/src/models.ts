@@ -1,4 +1,5 @@
 export const modelCapabilities = ["image", "video", "text", "audio"] as const;
+export const audioReferenceModes = ["none", "required", "optional"] as const;
 export const callScriptDirectoryKey = "infinite-canvas:call_scripts";
 export type ModelCapability = typeof modelCapabilities[number];
 
@@ -38,6 +39,8 @@ export type CallScript = {
      * 脚本唯一适用的用途。
      */
     capability: ModelCapability;
+    /** 音频合成脚本接受的参考音频，默认不支持。 */
+    audioReference?: typeof audioReferenceModes[number];
     /**
      * 当前用途的完整可编辑源码。
      */

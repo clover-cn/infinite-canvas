@@ -83,8 +83,16 @@ export function createBrowserModels(): ModelAdapter {
                 return { messages: messages.map((message) => typeof message.content === "string" ? message : { ...message, content: message.content.map((part) => part.type === "image_url" ? { ...part, image_url: { url: images[index++] } } : part) }) };
             });
         },
-        async generateAudio({ call, ...request }, options) {
-            return runBrowserModel({ ...browserRun(call, options), ...request, action: "audio" });
+        async generateAudio({ call, audios = [], ...request }, options) {
+            const temporaryUrls = new Map<string, Blob>();
+            try {
+                const result = await runBrowserModel({ ...browserRun(call, options), ...request, action: "audio" }, async (signal, native) => ({
+                    audios: await readReferences(audios.map((media) => ({ media, kind: "media" as const, temporaryUrls })), signal, native),
+                }));
+                return typeof result === "string" ? temporaryUrls.get(result) ?? result : result;
+            } finally {
+                for (const url of temporaryUrls.keys()) URL.revokeObjectURL(url);
+            }
         },
         async createVideoTask({ call, images, videos, audios, ...request }, options) {
             const temporaryUrls = new Map<string, Blob>();

@@ -214,7 +214,8 @@ export function createHttpModels(): ModelAdapter {
             return (await execute<ModelAsset[]>("image", request.call, { prompt: request.prompt, images, options: request.options }, options)).map(modelAssetUrl);
         },
         async generateAudio(request, options) {
-            return modelAssetUrl(await execute<ModelAsset>("audio", request.call, { prompt: request.prompt, options: request.options }, options));
+            const audios = await Promise.all((request.audios ?? []).map((audio) => source(audio, "media", options?.signal)));
+            return modelAssetUrl(await execute<ModelAsset>("audio", request.call, { prompt: request.prompt, audios, options: request.options }, options));
         },
         async generateText(request, options) {
             const messages = await Promise.all(request.messages.map(async (message) => ({

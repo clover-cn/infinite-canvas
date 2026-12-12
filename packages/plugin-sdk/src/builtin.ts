@@ -9,7 +9,7 @@ import { commandSchema, defineCommand } from "./commands";
 import type { PluginAgentTool } from "./types";
 import { projectDomainDeclarationSchema, type PluginProjectDomainDeclaration, type PluginScopeKind } from "@infinite-canvas/shared/plugins";
 import { canvasDocumentOpSchema } from "@infinite-canvas/shared/canvas/ops/apply";
-import { modelCapabilities, type CallScript } from "@infinite-canvas/shared/models";
+import { audioReferenceModes, modelCapabilities, type CallScript } from "@infinite-canvas/shared/models";
 import type { PluginSyncTransport, ResourcesCapability } from "./types";
 import { syncTransportFieldKeySchema, syncTransportIdSchema } from "@infinite-canvas/shared/workspace-config";
 
@@ -95,7 +95,7 @@ export const pluginAppearanceSchema: z.ZodType<PluginAppearance> = z.object({
 /** 贡献 ID 即调用脚本 ID，可在渠道里为模型选用；脚本源码会接触所选渠道的密钥。 */
 export const callScripts = point<Omit<CallScript, "id">>("call-scripts", "workspace", z.object({
     name: title.min(1), description: title, logo: z.string().optional(), invertInDark: z.boolean().optional(),
-    capability: z.enum(modelCapabilities), source: z.string().min(1),
+    capability: z.enum(modelCapabilities), audioReference: z.enum(audioReferenceModes).optional(), source: z.string().min(1),
 }).strict());
 export const themes = point<PluginAppearance>("themes", "application", pluginAppearanceSchema);
 

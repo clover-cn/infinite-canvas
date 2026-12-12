@@ -6,7 +6,7 @@ import { archiveThreadSchema, chatImageKeys } from "./chat.js";
 import { canvasNodeMedia } from "./canvas/ops/archive-resources.js";
 import { serializeCanvasDocument, serializeStorageData, StorageError } from "./storage-data.js";
 import { channelsSchema } from "./channels.js";
-import { modelCapabilities } from "./models.js";
+import { audioReferenceModes, modelCapabilities } from "./models.js";
 
 export const appPreferencesKey = "app-preferences";
 export const appPreferencesSchema = z.object({
@@ -44,7 +44,7 @@ const generationFields = z.object({ generationId: z.string().optional(), session
     slots: z.array(z.object({ id: z.string(), error: z.string().optional() })).optional() });
 const lanScriptsSchema = z.object({ version: z.literal(1), state: z.object({
     scripts: z.array(z.object({ id: z.string(), name: z.string(), description: z.string(), capability: z.enum(modelCapabilities),
-        source: z.string(), logo: z.string().optional(), invertInDark: z.boolean().optional() })),
+        audioReference: z.enum(audioReferenceModes).optional(), source: z.string(), logo: z.string().optional(), invertInDark: z.boolean().optional() })),
     removedBuiltinIds: z.array(z.string()),
 }) });
 

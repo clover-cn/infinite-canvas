@@ -1,5 +1,5 @@
 import axios from "axios";
-import { ModelExecutionError, modelErrorMessages, type ModelErrorCode } from "@infinite-canvas/shared/model-http";
+import { audioReferenceError, ModelExecutionError, modelErrorMessages, type ModelErrorCode } from "@infinite-canvas/shared/model-http";
 import type { CallScript, ModelCapability } from "@infinite-canvas/shared/models";
 import type { ModelExecutionConfig } from "@infinite-canvas/shared/model-execution";
 import { builtinCallScripts } from "./call-scripts/builtin.js";
@@ -67,6 +67,7 @@ export function assertCallScript(saved: SavedCallScripts, call: ModelRun["call"]
     const custom = saved.scripts.find((item) => item.id === call.scriptId) ?? saved.pluginScripts.find((item) => item.id === call.scriptId);
     const script = custom ?? (saved.removedBuiltinIds.includes(call.scriptId) ? undefined : builtinCallScripts.find((item) => item.id === call.scriptId));
     if (!script || script.capability !== capability || script.source !== call.script) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+    return script;
 }
 
 /** 浏览器与本地服务共用的执行入口：校验调用方式、运行脚本、整理返回结果并映射错误码。 */
@@ -74,9 +75,13 @@ export async function executeModel<A extends ModelAction>(run: ModelRun & { acti
     const { action, signal } = run;
     const capability = (action === "video-query" ? "video" : action) as ModelCapability;
     signal?.throwIfAborted();
-    if (action !== "video-query") assertCallScript(run.scripts, run.call, capability);
+    const script = action !== "video-query" ? assertCallScript(run.scripts, run.call, capability) : undefined;
     const inputs = await run.inputs?.(signal);
     signal?.throwIfAborted();
+    if (action === "audio" && script) {
+        const issue = audioReferenceError(script, inputs?.audios?.length ?? 0);
+        if (issue) throw new ModelExecutionError(issue);
+    }
     const onDelta = run.onDelta && ((text: string) => { signal?.throwIfAborted(); run.onDelta!(text); });
     let result: unknown;
     try {
