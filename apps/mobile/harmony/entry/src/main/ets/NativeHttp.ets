@@ -11,7 +11,7 @@ const modelHeaders: string[] = [
   'anthropic-version', 'anthropic-beta', 'anthropic-dangerous-direct-browser-access', 'x-dashscope-async'
 ];
 const syncHeaders: string[] = ['authorization', 'content-type', 'x-canvas-client-id'];
-const cloudSyncHeaders: string[] = ['authorization', 'content-type', 'x-canvas-epoch'];
+const cloudSyncHeaders: string[] = ['authorization', 'content-type', 'x-canvas-epoch', 'x-canvas-reset-generation'];
 
 function responseHeader(headers: rcp.ResponseHeaders, name: string): string | undefined {
   const value: string | string[] | undefined = headers[name];
@@ -56,13 +56,30 @@ interface BodyPart {
   base64?: boolean;
 }
 
+function validCloudSync(request: RequestDescriptor, endpoint: url.URL): boolean {
+  if (!endpoint.pathname.includes('/v1/sync/') || request.destination || request.parts) return false;
+  // 清理代际必须与服务端的非负 integer 列一致，不能把无效值丢弃后当作初始代际发送。
+  for (const field of request.headers) {
+    if (field[0] === 'x-canvas-reset-generation' &&
+      (typeof field[1] !== 'string' || !/^(0|[1-9]\d{0,9})$/.test(field[1]) || Number(field[1]) > 2147483647)) return false;
+  }
+  if (!endpoint.search) return ['GET', 'POST', 'PUT', 'DELETE'].includes(request.method);
+  // 仅记录清单翻页允许查询串；云服务可能部署在子路径。
+  return request.method === 'GET' &&
+    /\/v1\/sync\/workspaces\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/records\/page$/.test(endpoint.pathname) &&
+    /^\?after=[0-9a-f]{64}$/.test(endpoint.search);
+}
+
 function respond(response: WebResourceResponse, status: number, body: string | ArrayBuffer,
-  contentType: string = 'application/octet-stream', marker: string = ''): void {
+  contentType: string = 'application/octet-stream', marker: string = '', retryAfter?: string): void {
   const headers: Header[] = [
     { headerKey: 'Cache-Control', headerValue: 'no-store' },
     { headerKey: 'X-Content-Type-Options', headerValue: 'nosniff' }
   ];
   if (marker) headers.push({ headerKey: marker, headerValue: '1' });
+  if (status === 429 && retryAfter && /^[1-9]\d*$/.test(retryAfter) && Number(retryAfter) * 1000 <= 2147483647) {
+    headers.push({ headerKey: 'Retry-After', headerValue: retryAfter });
+  }
   const supported = (status >= 200 && status < 300) || (status >= 400 && status < 600);
   response.setResponseHeader(headers);
   response.setResponseMimeType(contentType.split(';')[0]);
@@ -76,6 +93,7 @@ function respond(response: WebResourceResponse, status: number, body: string | A
 class RequestTicket {
   private status: number = 0;
   private contentType: string | undefined = undefined;
+  private retryAfter: string | undefined = undefined;
   private head: WebResourceResponse | undefined = undefined;
   private waiting: WebResourceResponse | undefined = undefined;
   private chunk: ArrayBuffer | undefined = undefined;
@@ -139,11 +157,16 @@ class RequestTicket {
     }
   }
 
+  private cloudRetryAfter(headers: rcp.ResponseHeaders): string | undefined {
+    if (this.request.purpose !== 'cloud-sync') return undefined;
+    return responseHeader(headers, 'retry-after') ?? responseHeader(headers, 'Retry-After');
+  }
+
   private sendHead(): void {
     if (!this.head || this.status < 200 || this.contentType === undefined) return;
     const head = this.head;
     this.head = undefined;
-    respond(head, this.status, '', this.contentType, 'x-canvas-native-stream');
+    respond(head, this.status, '', this.contentType, 'x-canvas-native-stream', this.retryAfter);
   }
 
   private receive(data: ArrayBuffer): void | Promise<void> {
@@ -303,6 +326,7 @@ class RequestTicket {
               this.sendHead();
             },
             onHeaderReceive: (headers: rcp.ResponseHeaders) => {
+              this.retryAfter = this.cloudRetryAfter(headers);
               this.contentType = responseHeader(headers, 'content-type') ?? 'application/octet-stream';
               this.sendHead();
             },
@@ -344,7 +368,7 @@ class RequestTicket {
           } else {
             const detail = result.body ?? (destination && download && /^(text\/|application\/json)/.test(mime)
               ? await fileIo.readText(download).catch(() => '') : '');
-            if (this.head) respond(this.head, result.statusCode, detail, contentType);
+            if (this.head) respond(this.head, result.statusCode, detail, contentType, '', this.cloudRetryAfter(result.headers));
           }
           this.head = undefined;
           this.remove();
@@ -410,8 +434,7 @@ export class NativeHttp {
           endpoint.pathname.endsWith('/v1/usage') ||
         request.purpose === 'feedback' && request.method === 'POST' && !destination && request.body !== null &&
           endpoint.pathname.endsWith('/v1/feedback') ||
-        request.purpose === 'cloud-sync' && endpoint.pathname.includes('/v1/sync/') && !endpoint.search && !destination && !parts &&
-          (request.method === 'GET' || request.method === 'POST' || request.method === 'PUT' || request.method === 'DELETE') ||
+        request.purpose === 'cloud-sync' && validCloudSync(request, endpoint) ||
         request.purpose === 'cloud-asset' && cipher !== undefined &&
           (endpoint.search.includes('X-Amz-Signature=') || endpoint.pathname.includes('/v1/sync/objects/') && endpoint.search.includes('sig=')) &&
           request.headers.length === 0 && request.body === null &&
