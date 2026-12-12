@@ -56,7 +56,7 @@ export function ConfigPreferences() {
             // 同名值再次新增时允许更新中文名称，便于把英文值映射成中文显示。
             const nextLabel = label.trim() || existing.label;
             if (!existing.enabled || nextLabel !== existing.label) updateOptions(category, current.map((option) => option.value === text ? { ...option, enabled: true, label: nextLabel } : option));
-        } else updateOptions(category, [...current, { value: text, label: label.trim() || (category === "imageCount" ? `${text} 张` : text), enabled: true }]);
+        } else updateOptions(category, [...current, { value: text, label: label.trim() || (category === "imageCount" ? `${text} 张` : text), enabled: true, custom: true }]);
     };
     return <>
         {requiresGeneratedExport() && <section className="mb-4">

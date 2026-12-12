@@ -9,18 +9,16 @@ export const audioVoiceOptions = [
 export const audioFormatOptions = [
     { value: "mp3", label: "MP3" },
     { value: "wav", label: "WAV" },
-    { value: "opus", label: "Opus" },
-    { value: "aac", label: "AAC" },
-    { value: "flac", label: "FLAC" },
-    { value: "pcm", label: "PCM" },
 ];
+
+export const optionalAudioFormatLabels = ["Opus", "AAC", "FLAC", "PCM"];
 
 export function normalizeAudioVoiceValue(value: string) {
     return value?.trim() || "alloy";
 }
 
 export function normalizeAudioFormatValue(value: string) {
-    return audioFormatOptions.some((item) => item.value === value) ? value : "mp3";
+    return value?.trim() || "mp3";
 }
 
 export function normalizeAudioSpeedValue(value: string) {
@@ -36,7 +34,8 @@ export function audioVoiceLabel(value: string, options = audioVoiceOptions) {
 
 export function audioFormatLabel(value: string) {
     const format = normalizeAudioFormatValue(value);
-    return audioFormatOptions.find((item) => item.value === format)?.label || format;
+    return audioFormatOptions.find((item) => item.value === format)?.label
+        || optionalAudioFormatLabels.find((label) => label.toLowerCase() === format) || format;
 }
 
 export function audioSpeedLabel(value: string) {

@@ -1,5 +1,5 @@
 import { generationLevelLabels } from "@workbench/constant/labels";
-import { audioFormatOptions, audioSpeedLabel, audioVoiceOptions } from "./audio-generation";
+import { audioFormatOptions, audioSpeedLabel, audioVoiceOptions, optionalAudioFormatLabels } from "./audio-generation";
 import { mediaRatioOptions, mediaScaleOptions, videoRatioOptions } from "./media-size";
 
 /** 偏好设置中可增删的生成可选项，运行时面板只展示启用的项。 */
@@ -14,7 +14,7 @@ export type GenerationOptionCategory =
     | "audioFormat"
     | "audioSpeed";
 
-export type GenerationOption = { value: string; label: string; enabled: boolean };
+export type GenerationOption = { value: string; label: string; enabled: boolean; custom?: boolean };
 
 export type GenerationOptions = Record<GenerationOptionCategory, GenerationOption[]>;
 
@@ -73,7 +73,7 @@ function optionEntry(value: unknown): GenerationOption | null {
     if (!value || typeof value !== "object") return null;
     const entry = value as Partial<GenerationOption>;
     if (typeof entry.value !== "string" || !entry.value.trim()) return null;
-    return { value: entry.value.trim(), label: typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : entry.value.trim(), enabled: entry.enabled !== false };
+    return { value: entry.value.trim(), label: typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : entry.value.trim(), enabled: entry.enabled !== false, ...(entry.custom === true && { custom: true }) };
 }
 
 export function normalizeGenerationOptions(value?: Partial<GenerationOptions> | null): GenerationOptions {
@@ -86,10 +86,11 @@ export function normalizeGenerationOptions(value?: Partial<GenerationOptions> | 
                 const current = byValue.get(option.value);
                 return { value: option.value, label: current?.label || option.label, enabled: current?.enabled !== false };
             });
-            // 偏好会保存完整列表，整组预设仍在时仅略过未改名的内置声音。
-            const hasPresetGroup = key === "audioVoice" && removedVoiceLabels.every((label) => byValue.has(label.toLowerCase()));
+            // 偏好保存完整列表，仅略过整组预设中未改名的内置项，保留手动重新添加的格式。
+            const removed = key === "audioVoice" ? removedVoiceLabels : key === "audioFormat" ? optionalAudioFormatLabels : [];
+            const hasPresetGroup = removed.length > 0 && removed.every((label) => byValue.has(label.toLowerCase()));
             for (const entry of saved) {
-                if (hasPresetGroup && removedVoiceLabels.includes(entry.label) && entry.value === entry.label.toLowerCase()) continue;
+                if (hasPresetGroup && !entry.custom && removed.includes(entry.label) && entry.value === entry.label.toLowerCase()) continue;
                 if (!options.some((option) => option.value === entry.value)) options.push(entry);
             }
             if (!options.some((option) => option.enabled)) options[0] = { ...options[0], enabled: true };

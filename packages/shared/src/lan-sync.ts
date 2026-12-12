@@ -17,7 +17,7 @@ export const appPreferencesSchema = z.object({
     canvasImageCount: z.string(),
     autoFocusOnSelect: z.boolean(),
     systemPrompt: z.string(),
-    generationOptions: z.record(z.string(), z.array(z.object({ value: z.string(), label: z.string(), enabled: z.boolean() }))),
+    generationOptions: z.record(z.string(), z.array(z.object({ value: z.string(), label: z.string(), enabled: z.boolean(), custom: z.boolean().optional() }))),
 }).partial();
 
 export const lanSyncCollections = ["scripts", "channels", "appPreferences", "library", "projects", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords"] as const;
