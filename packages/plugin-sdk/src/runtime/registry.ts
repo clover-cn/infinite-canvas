@@ -41,7 +41,7 @@ export class ExtensionRegistry {
     private snapshots = new Map<string, readonly RegisteredContribution<any>[]>();
     private listeners = new Set<() => void>();
     private bindings = new WeakMap<ScopeBinding, Map<string, { source: readonly RegisteredContribution<any>[]; value: readonly RegisteredContribution<any>[] }>>();
-    private handles = new WeakMap<ScopeBinding, Map<string, { record: CapabilityRecord; value: object }>>();
+    private handles = new WeakMap<ScopeBinding, WeakMap<PluginScope | ScopeBinding, Map<string, { record: CapabilityRecord; value: object }>>>();
 
     createInstance(options: { id: string; scope: PluginScope }) {
         options.scope.assertActive();
@@ -107,8 +107,11 @@ export class ExtensionRegistry {
         caller?.assertActive();
         const record = this.capabilities.get(contract.id);
         if (!record) return null;
-        let cache = this.handles.get(binding);
-        if (!cache) { cache = new Map(); this.handles.set(binding, cache); }
+        // 同一插件可以有多个视图共用工作区绑定，句柄不能复用另一个视图的生命周期。
+        let callers = this.handles.get(binding);
+        if (!callers) { callers = new WeakMap(); this.handles.set(binding, callers); }
+        let cache = callers.get(caller ?? binding);
+        if (!cache) { cache = new Map(); callers.set(caller ?? binding, cache); }
         const key = `${callerId}\0${contract.id}`;
         const previous = cache.get(key);
         if (previous?.record === record) return previous.value as CapabilityHandle<T>;
@@ -134,9 +137,10 @@ export class ExtensionRegistry {
                     return result;
                 };
                 const failed = (error: unknown): never => {
-                    console.error(`[plugins] ${contract.id} ${method}`, error);
                     assertActive();
-                    throw error instanceof PluginError ? error : new PluginError("PLUGIN_OPERATION_FAILED", { cause: error });
+                    const failure = error instanceof PluginError ? error : new PluginError("PLUGIN_OPERATION_FAILED", { cause: error });
+                    console.error(`[plugins] ${contract.id} ${method}`, failure.code);
+                    throw failure;
                 };
                 try {
                     const run = () => record.owner.scope.track(() => {

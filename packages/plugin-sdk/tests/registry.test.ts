@@ -105,6 +105,30 @@ test("能力句柄校验输入输出，调用方关闭后拒绝", async () => {
     await host.scope.close();
 });
 
+test("同一插件的两个视图共用绑定时，能力句柄各自跟随调用方关闭", async () => {
+    const registry = new ExtensionRegistry();
+    const host = instance(registry, "builtin");
+    const owner = instance(registry, "one");
+    const contract = defineCapability<{ ready(input: void): boolean }>({
+        id: "builtin:ready", scope: "workspace",
+        methods: { ready: { input: z.void(), output: z.boolean() } },
+    });
+    host.capabilities.provide(contract, { ready: () => true });
+    const target = binding();
+    const first = new PluginScope(), second = new PluginScope();
+    const a = owner.getCapability(contract, target, first)!;
+    const b = owner.getCapability(contract, target, second)!;
+    assert.equal(owner.getCapability(contract, target, first), a);
+    await first.close();
+    assert.throws(() => a.ready(undefined), { code: "PLUGIN_INACTIVE" });
+    assert.equal(b.ready(undefined), true);
+    assert.equal(owner.getCapability(contract, target, second), b);
+    await second.close();
+    assert.throws(() => b.ready(undefined), { code: "PLUGIN_INACTIVE" });
+    await owner.scope.close();
+    await host.scope.close();
+});
+
 test("内置扩展点按固定作用域校验贡献", () => {
     assert.equal(nodes.scope, "project");
     assert.equal(themes.scope, "application");
