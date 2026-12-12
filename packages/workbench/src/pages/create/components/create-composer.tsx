@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infin
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { AudioSettingsPanel } from "@workbench/components/audio-settings-panel";
 import { CreateAgentSettings } from "./create-agent-settings";
+import { useCreateSettingsPopover } from "./use-create-settings-popover";
 import { ImageSettingsPanel, imageSizeLabel } from "@workbench/components/image-settings-panel";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { ModelPicker } from "@workbench/components/model-picker";
@@ -47,6 +48,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     compact?: boolean;
 }) {
     const fileInput = useRef<HTMLInputElement>(null);
+    const settings = useCreateSettingsPopover();
     const canUseAgent = useCreateAgentEnabled();
     const availableTypes = canUseAgent ? createTypes : createTypes.filter(([value]) => value !== "agent");
     // 输入框会在空白页和底部之间换位，按实例区分滑动指示条，避免跨位置飞入。
@@ -178,7 +180,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                         className="min-w-12 flex-1 gap-0.5 px-1 sm:max-w-[220px] sm:min-w-[9rem] sm:flex-none sm:gap-2 sm:px-2.5"
                         onMissingConfig={() => openConfigDialog(false)}
                     />
-                    {type === "agent" ? <CreateAgentSettings /> : <Popover>
+                    {type === "agent" ? <CreateAgentSettings /> : <Popover open={settings.open} onOpenChange={settings.setOpen}>
                         <PopoverTrigger asChild>
                             <Button type="button" variant="outline" aria-label="生成参数" className="h-8 shrink-0 rounded-full px-2.5 font-normal sm:px-3">
                                 <SlidersHorizontal data-icon="inline-start" />
@@ -186,12 +188,13 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                             </Button>
                         </PopoverTrigger>
                         <PopoverContent align="start" side="top" collisionPadding={12} onOpenAutoFocus={(event) => event.preventDefault()}
+                            onCloseAutoFocus={settings.onCloseAutoFocus}
                             className={cn("thin-scrollbar overflow-y-auto overscroll-contain p-4", type === "image" ? "max-h-[min(680px,var(--radix-popover-content-available-height,70dvh))] w-[min(520px,calc(100vw-24px))]" : "max-h-[min(560px,var(--radix-popover-content-available-height,70dvh))] w-[min(340px,calc(100vw-24px))]")}>
                             {type === "image"
                                 ? <ImageSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="w-full space-y-4" />
                                 : type === "video"
                                     ? <VideoSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="w-full space-y-4" />
-                                    : <AudioSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="w-full space-y-4" />}
+                                    : <AudioSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} onCustomizeVoice={settings.customizeVoice} theme={theme} showTitle={false} className="w-full space-y-4" />}
                         </PopoverContent>
                     </Popover>}
                     <TooltipProvider>

@@ -13,7 +13,7 @@ type AudioSettingsPanelProps = {
     onConfigChange: (key: AudioSettingKey, value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
-    onCustomizeVoice?: () => void;
+    onCustomizeVoice: () => void;
     className?: string;
 };
 
@@ -41,7 +41,7 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, onCustomizeV
                             <span className="block truncate" title={item.label}>{item.label}</span>
                         </OptionPill>
                     ))}
-                    {onCustomizeVoice && <OptionPill theme={theme} onClick={onCustomizeVoice}>自定义</OptionPill>}
+                    <OptionPill theme={theme} onClick={onCustomizeVoice}>自定义</OptionPill>
                 </div>}
             </SettingGroup>
             <SettingGroup title="格式" color={theme.node.muted}>

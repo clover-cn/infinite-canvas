@@ -4,6 +4,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { AudioSettingsPanel } from "@workbench/components/audio-settings-panel";
+import { useCreateSettingsPopover } from "./use-create-settings-popover";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { ImageSettingsPanel, imageQualityLabel, imageSizeLabel } from "@workbench/components/image-settings-panel";
 import { ModelPicker } from "@workbench/components/model-picker";
@@ -105,6 +106,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
     onReject: () => void;
 }) {
     const kind = kindOf(item.toolName);
+    const settings = useCreateSettingsPopover();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const [values, setValues] = useState<Partial<AiConfig>>(() => draftValues(kind, item.input, config));
@@ -166,7 +168,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                 <div className="flex flex-wrap items-center gap-2">
                     <ModelPicker config={config} value={panelConfig[meta.modelKey]} capability={meta.capability} className="max-w-[220px]"
                         onChange={(model) => update(meta.modelKey, model)} onMissingConfig={() => openConfigDialog(true, "builtin:channels")} />
-                    <Popover>
+                    <Popover open={settings.open} onOpenChange={settings.setOpen}>
                         <PopoverTrigger asChild>
                             <Button type="button" variant="outline" className="h-8 min-w-0 rounded-full px-3 font-normal">
                                 <SlidersHorizontal data-icon="inline-start" />
@@ -174,10 +176,11 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                             </Button>
                         </PopoverTrigger>
                         <PopoverContent align="start" side="top" collisionPadding={12} onOpenAutoFocus={(event) => event.preventDefault()}
+                            onCloseAutoFocus={settings.onCloseAutoFocus}
                             className="thin-scrollbar max-h-[min(560px,var(--radix-popover-content-available-height,70dvh))] w-[min(520px,calc(100vw-24px))] overflow-y-auto overscroll-contain p-4">
                             {kind === "image" ? <ImageSettingsPanel config={panelConfig} onConfigChange={update} theme={theme} showTitle={false} className="w-full space-y-4" />
                                 : kind === "video" ? <VideoSettingsPanel config={panelConfig} onConfigChange={update} theme={theme} showTitle={false} className="w-full space-y-4" />
-                                    : <AudioSettingsPanel config={panelConfig} onConfigChange={update} theme={theme} showTitle={false} className="w-full space-y-4" />}
+                                    : <AudioSettingsPanel config={panelConfig} onConfigChange={update} onCustomizeVoice={settings.customizeVoice} theme={theme} showTitle={false} className="w-full space-y-4" />}
                         </PopoverContent>
                     </Popover>
                     <div className="ml-auto flex items-center gap-2">
