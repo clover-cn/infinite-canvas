@@ -346,16 +346,24 @@ export class FsStorage {
         });
     }
 
+    // 清单读取后文件仍可能消失；只有明确的删除记录才能触发关联聊天清理。
+    private async syncProjectDeleted(projectId: string) {
+        const project = await this.read("projects", projectId);
+        if (!project || (project.value === null && !project.deletedAt)) throw new StorageError("STORAGE_UNAVAILABLE");
+        return project.value === null;
+    }
+
     mergeLanRecord(collection: LanSyncCollection, key: string, base: unknown, next: unknown, clientId: string) {
         return this.commit(async () => {
             const name = lanStorageCollection(collection);
             const row = await this.read(name, key);
             const previous = portableLanValue(collection, key, row?.value);
             const before = portableLanValue(collection, key, base), ours = portableLanValue(collection, key, next);
+            if (!row && before !== null) throw new StorageError("STORAGE_UNAVAILABLE");
             let merged = row?.value === null && before === null ? null : mergeLanValue(collection, before, ours, previous);
             const chat = collection === "chats" ? (merged ?? previous ?? before) as { projectId?: string } | null : null;
             const projectId = chat?.projectId ?? row?.projectId;
-            if (merged && projectId && !(await this.read("projects", projectId))?.value) merged = null;
+            if (merged && projectId && await this.syncProjectDeleted(projectId)) merged = null;
             if (row && sameLanValue(previous, merged)) return row;
             const value = retainLanLocalFields(collection, merged, row?.value);
             return this.replace(name, {
@@ -373,11 +381,12 @@ export class FsStorage {
             const current = portableLanValue(collection, key, row?.value);
             const before = portableLanValue(collection, key, snapshot);
             const host = portableLanValue(collection, key, remote);
+            if (!row && before !== null) throw new StorageError("STORAGE_UNAVAILABLE");
             let merged = cloud && collection === "chats" && (row?.value === null || host === null)
                 ? null : mergeLanValue(collection, before, current, host);
             const chat = collection === "chats" ? (merged ?? current ?? before) as { projectId?: string } | null : null;
             const projectId = chat?.projectId ?? row?.projectId;
-            if (merged && projectId && !(await this.read("projects", projectId))?.value) merged = null;
+            if (merged && projectId && await this.syncProjectDeleted(projectId)) merged = null;
             if (!sameLanRecord(collection, current, merged)) {
                 const value = retainLanLocalFields(collection, merged, row?.value);
                 await this.replace(name, {

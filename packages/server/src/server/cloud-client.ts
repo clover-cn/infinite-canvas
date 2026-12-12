@@ -1291,12 +1291,12 @@ export class CloudSyncClient {
             const singleton = lanSingletonKeys[collection];
             if (singleton) {
                 const row = await this.storage.read(name, singleton);
-                if (row && row.value !== null) add(collection, singleton, row.value);
+                if (row && (row.value !== null || row.deletedAt)) add(collection, singleton, row.value);
             } else {
                 const rows = await this.storage.list(name);
                 const excludedProjects = collection === "projects" ? this.allSharedProjectIds() : undefined;
                 for (const row of rows) {
-                    if (row.value === null && collection !== "chats" && !(collection === "projects" && row.deletedAt)) continue;
+                    if (row.value === null && !row.deletedAt) continue;
                     if (excludedProjects?.has(row.key)) continue;
                     add(collection, row.key, row.value);
                 }
@@ -1480,8 +1480,9 @@ export class CloudSyncClient {
             if (!allowedCollections.includes(collection)) throw new Error("云端记录类型不属于当前工作区。");
             const baseline = baselines[slot];
             // 归属缺失或文件暂时缺失都不能充当删除意图。
-            if (collection === "projects" && baseline?.value != null && !local.has(JSON.stringify([collection, entry.key]))) {
-                throw new Error("画布归属或本地文件缺失，已暂停此画布同步，请检查工作区。");
+            if (baseline?.value != null && !local.has(JSON.stringify([collection, entry.key]))) {
+                throw new Error(collection === "projects" ? "画布归属或本地文件缺失，已暂停此画布同步，请检查工作区。"
+                    : "本地记录文件缺失，已暂停此记录同步，请检查工作区。");
             }
             const deletedChat = collection === "chats" && local.get(JSON.stringify([collection, entry.key]))?.value === null;
             if ((!deletedChat || remote) && remote?.revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) return;

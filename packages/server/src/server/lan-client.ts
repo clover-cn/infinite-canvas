@@ -92,7 +92,7 @@ function lanRequest(
             path: url.pathname + url.search,
             method: options.method ?? "GET",
             headers,
-            agent: false,
+            // 不指定 agent，让 Node 使用下方校验证书指纹的连接；false 会另建默认 Agent。
             signal: options.signal,
             createConnection: (_opts, oncreate) => {
                 const socket = tls.connect({ host: url.hostname, port: Number(url.port) || 443, rejectUnauthorized: false });
@@ -389,9 +389,9 @@ export class LanSyncClient {
                 const only = this.phase === "online" ? this.pendingTarget : undefined;
                 this.pendingTarget = undefined;
                 this.pending = false;
-                let incomplete = false;
-                await this.enqueue(async () => { incomplete = await this.reconcile(connection, signal, only); });
-                if (!signal.aborted) this.publish(incomplete ? "offline" : "online", incomplete ? lanMissingMediaMessage : undefined);
+                let warning: string | undefined;
+                await this.enqueue(async () => { warning = await this.reconcile(connection, signal, only); });
+                if (!signal.aborted) this.publish(warning ? "offline" : "online", warning);
             }
         };
         void run().catch((error) => {
@@ -428,7 +428,7 @@ export class LanSyncClient {
         };
         if (only) {
             const row = await this.storage.read(lanStorageCollection(only.collection), only.key);
-            add(only.collection, only.key, row?.value ?? null);
+            if (row && (row.value !== null || row.deletedAt)) add(only.collection, only.key, row.value);
             return entries;
         }
         for (const collection of lanSyncCollections) {
@@ -436,10 +436,10 @@ export class LanSyncClient {
             const singleton = lanSingletonKeys[collection];
             if (singleton) {
                 const row = await this.storage.read(name, singleton);
-                if (row && row.value !== null) add(collection, singleton, row.value);
+                if (row && (row.value !== null || row.deletedAt)) add(collection, singleton, row.value);
             } else {
                 for (const row of await this.storage.list(name)) {
-                    if (row.value !== null) add(collection, row.key, row.value);
+                    if (row.value !== null || row.deletedAt) add(collection, row.key, row.value);
                 }
             }
         }
@@ -518,6 +518,11 @@ export class LanSyncClient {
         ]);
         const baselines: Record<string, LanBaseline> = { ...savedBaselines };
         let incomplete = false;
+        let missingRecord = false;
+        // 暂缓缺失画布的关联聊天，避免把文件丢失当作画布删除，同时继续同步其他画布。
+        const missingProjects = new Set<string>();
+        const missingParent = (value: unknown) => value !== null && typeof value === "object" && "projectId" in value &&
+            typeof value.projectId === "string" && missingProjects.has(value.projectId);
         let baselineDirty = false;
         const byId = new Map(remote.map((row) => [entryId(row), row]));
         const ids = only ? [entryId(only)] : new Set([...local.keys(), ...byId.keys(), ...Object.keys(baselines)]);
@@ -531,6 +536,13 @@ export class LanSyncClient {
                     const entry = local.get(id) ?? { collection, key, value: null };
                     const baseline = baselines[id];
                     const host = byId.get(id);
+                    // 正常删除会留下墓碑；已同步的文件缺失不能当成删除，也不能推进基线。
+                    if (baseline?.value != null && (!local.has(id) || !host)) {
+                        missingRecord = true;
+                        if (collection === "projects") missingProjects.add(key);
+                        continue;
+                    }
+                    if (collection === "chats" && (missingParent(entry.value) || missingParent(baseline?.value))) continue;
                     const changed = !sameLanRecord(collection, baseline?.value ?? null, entry.value);
                     if (!changed && !baseline?.missingMedia && (baseline?.revision ?? "") === (host?.revision ?? "")) continue;
                     let uploaded = true;
@@ -553,6 +565,7 @@ export class LanSyncClient {
                     } else {
                         received = { ...entry, value: null, revision: "" };
                     }
+                    if (collection === "chats" && missingParent(received.value)) continue;
                     if (baseline?.missingMedia && !changed) uploaded = await this.transferMedia(connection, received, "push", signal, media);
                     const downloaded = await this.transferMedia(connection, received, "pull", signal, media);
                     const complete = downloaded && (uploaded || !sameLanRecord(collection, entry.value, received.value));
@@ -564,7 +577,8 @@ export class LanSyncClient {
                     if (needsPush) this.scheduleSync();
                 }
             }
-            return incomplete;
+            if (incomplete) return lanMissingMediaMessage;
+            if (missingRecord) return "部分同步记录文件缺失，已保留现有副本。请检查工作区后重新连接。";
         } finally {
             if (baselineDirty) await this.storage.save("privateConfig", baseStorageKey, baselines, syncClientId);
         }
