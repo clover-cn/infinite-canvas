@@ -26,6 +26,7 @@ import { models } from "@workbench/services/api/models/runtime";
 import { announceLanGeneration, getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { requestAudioGeneration } from "@workbench/services/api/audio";
+import { defaultAudioCloneInstructions } from "@workbench/lib/audio-generation";
 import { createVideoGenerationTask, isVideoTaskFailed, resolveGeneratedVideo, videoChannelFingerprint, waitForVideoGenerationTask } from "@workbench/services/api/video";
 import type { UploadedFile } from "@workbench/services/file-storage";
 import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
@@ -279,12 +280,14 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         }
     }, [projectId, session, applyResult, setGenerationNodes]);
 
-    const completeAudioNodeTask = useCallback(async (nodeId: string, sourceId: string, config: AiConfig, prompt: string, audios: ReferenceAudio[], signal: AbortSignal, onAccepted: () => void) => {
+    const completeAudioNodeTask = useCallback(async (nodeId: string, source: CanvasNodeData, config: AiConfig, prompt: string, audios: ReferenceAudio[], signal: AbortSignal, onAccepted: () => void) => {
         const request = getCanvasProjectRequests(projectId).get(nodeId);
         if (!request || request.controller.signal !== signal || readCanvasProjectNodes(projectId).find((node) => node.id === nodeId)?.type !== CanvasNodeType.Audio) throw new PluginError("PLUGIN_INACTIVE");
         request.mediaTarget = { type: CanvasNodeType.Audio, revision: getActiveCanvasSession(projectId)?.getSnapshot().revision ?? 0 };
-        const options = task.options(nodeId, sourceId, signal);
-        const result = await requestAudioGeneration(config, prompt, options, audios);
+        const options = task.options(nodeId, source.id, signal);
+        // 仅在请求中替换指令，生成结果写回时保留普通配音设置。
+        const requestConfig = audios.length ? { ...config, audioInstructions: source.metadata?.audioCloneInstructions ?? defaultAudioCloneInstructions } : config;
+        const result = await requestAudioGeneration(requestConfig, prompt, options, audios);
         await commitCanvasBackgroundMedia(projectId, { input: result }, signal, (audio) => applyResult(nodeId, "audio", signal, (nodes) =>
             nodes.map((node) => node.id === nodeId && node.type === CanvasNodeType.Audio
                 ? { ...node, metadata: { ...node.metadata, ...audioMetadata(audio), prompt, ...buildAudioGenerationMetadata(config) } } : node), options.taskId),
@@ -626,7 +629,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 }
                 if (mode === "audio") {
                     begin(buildAudioGenerationMetadata(generationConfig));
-                    await completeAudioNodeTask(rootId, nodeId, generationConfig, effectivePrompt, generationContext.referenceAudios, controller.signal, () => { resultAccepted = true; });
+                    await completeAudioNodeTask(rootId, sourceNode, generationConfig, effectivePrompt, generationContext.referenceAudios, controller.signal, () => { resultAccepted = true; });
                     workOutcome = "success";
                     return;
                 }
@@ -837,7 +840,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     return;
                 }
                 if (node.type === CanvasNodeType.Audio) {
-                    await completeAudioNodeTask(node.id, node.id, generationConfig, prompt, context!.referenceAudios, controller.signal, () => { resultAccepted = true; });
+                    await completeAudioNodeTask(node.id, node, generationConfig, prompt, context!.referenceAudios, controller.signal, () => { resultAccepted = true; });
                     workOutcome = "success";
                     return;
                 }

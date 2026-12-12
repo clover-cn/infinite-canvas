@@ -7,6 +7,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { CanvasDialog } from "./canvas-dialog";
 
 import { ModelPicker } from "@workbench/components/model-picker";
+import { defaultAudioCloneInstructions } from "@workbench/lib/audio-generation";
 import { defaultConfig, findGroupModel, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
@@ -165,7 +166,12 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                     ) : mode === "audio" ? (
                         <>
                             <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="audio" onMissingConfig={() => openConfigDialog(true)} className="max-w-[190px]" />
-                            <CanvasAudioSettingsPopover config={config} cloneMode={cloneMode} buttonClassName="!h-10 !max-w-[170px] !justify-start !rounded-full !px-3" onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
+                            <CanvasAudioSettingsPopover
+                                config={cloneMode ? { ...config, audioInstructions: node.metadata?.audioCloneInstructions ?? defaultAudioCloneInstructions } : config}
+                                cloneMode={cloneMode}
+                                buttonClassName="!h-10 !max-w-[170px] !justify-start !rounded-full !px-3"
+                                onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value, Boolean(cloneMode)))}
+                            />
                         </>
                     ) : (
                         <>
@@ -249,9 +255,9 @@ function videoConfigPatch(key: keyof AiConfig, value: string) {
     return { [key]: value };
 }
 
-function audioConfigPatch(key: CanvasAudioSettingKey, value: string) {
+function audioConfigPatch(key: CanvasAudioSettingKey, value: string, cloning: boolean) {
     if (key === "audioVoice") return { audioVoice: value };
     if (key === "audioFormat") return { audioFormat: value };
     if (key === "audioSpeed") return { audioSpeed: value };
-    return { audioInstructions: value };
+    return cloning ? { audioCloneInstructions: value } : { audioInstructions: value };
 }

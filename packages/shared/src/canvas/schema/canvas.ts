@@ -70,6 +70,8 @@ export const nodeMetadataSchema = z.object({
     audioFormat: z.string().optional(),
     audioSpeed: z.string().optional(),
     audioInstructions: z.string().optional(),
+    /** 克隆指令独立于普通配音，空字符串表示用户主动清空。 */
+    audioCloneInstructions: z.string().optional(),
     references: z.array(canvasMediaReferenceSchema).optional(),
     attachments: z.array(z.object({ slot: z.string(), storageKey: z.string() })).optional(),
     mediaKind: mediaKindSchema.optional(),

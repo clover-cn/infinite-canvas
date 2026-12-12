@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 
-import { normalizeAudioFormatValue, normalizeAudioSpeedValue, normalizeAudioVoiceValue } from "@workbench/lib/audio-generation";
+import { defaultAudioCloneInstructions, normalizeAudioFormatValue, normalizeAudioSpeedValue, normalizeAudioVoiceValue } from "@workbench/lib/audio-generation";
 import { normalizeGenerationOptions, visibleOptions } from "@workbench/lib/generation-options";
 import { type CanvasTheme } from "@workbench/lib/canvas-theme";
 import type { AiConfig } from "@workbench/stores/use-config-store";
@@ -74,8 +74,15 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, onCustomizeV
                     onMouseDown={(event) => event.stopPropagation()}
                 />
             </SettingGroup>}
-            <SettingGroup title="声音指令" color={theme.node.muted}>
+            <SettingGroup title="声音指令" color={theme.node.muted} action={cloneMode && (
+                <button type="button" className="cursor-pointer rounded px-1.5 py-1 hover:bg-black/5 disabled:cursor-default disabled:opacity-50 dark:hover:bg-white/10"
+                    disabled={config.audioInstructions === defaultAudioCloneInstructions}
+                    onClick={() => onConfigChange("audioInstructions", defaultAudioCloneInstructions)}>
+                    恢复默认
+                </button>
+            )}>
                 <textarea
+                    aria-label="声音指令"
                     value={config.audioInstructions || ""}
                     placeholder="例如：自然、温暖、适合旁白。"
                     className="thin-scrollbar h-20 w-full resize-none rounded-xl border bg-transparent px-3 py-2 text-sm leading-5 outline-none"
@@ -96,11 +103,12 @@ function OptionPill({ selected, theme, onClick, children }: { selected?: boolean
     );
 }
 
-function SettingGroup({ title, color, children }: { title: string; color: string; children: ReactNode }) {
+function SettingGroup({ title, color, action, children }: { title: string; color: string; action?: ReactNode; children: ReactNode }) {
     return (
         <div className="space-y-2.5">
-            <div className="text-xs font-medium" style={{ color }}>
+            <div className="flex items-center justify-between text-xs font-medium" style={{ color }}>
                 {title}
+                {action}
             </div>
             {children}
         </div>

@@ -1,3 +1,5 @@
+export const defaultAudioCloneInstructions = "保持样本声线，减少夸张表演，语气清楚，平稳，贴近真实说话。";
+
 export const audioVoiceOptions = [
     { value: "alloy", label: "Alloy" },
     { value: "ash", label: "Ash" },
