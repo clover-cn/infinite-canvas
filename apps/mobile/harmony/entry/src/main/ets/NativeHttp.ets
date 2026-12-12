@@ -362,6 +362,18 @@ class RequestTicket {
               await copyCloudCipher(download, decrypted, cipher, false, () => !this.cancelled);
               if (this.cancelled) return;
               file = decrypted;
+            } else {
+              // 同键素材会被复用，不能将空响应或媒体片段当作完整原件。解压后的长度不与传输长度比较。
+              const bytes = (await fileIo.stat(download)).size;
+              if (this.cancelled) return;
+              const encoding = responseHeader(result.headers, 'content-encoding') ?? responseHeader(result.headers, 'Content-Encoding');
+              const identity = !encoding || encoding.trim().toLowerCase() === 'identity';
+              const length = responseHeader(result.headers, 'content-length') ?? responseHeader(result.headers, 'Content-Length');
+              if (!bytes || (identity && length !== undefined && Number(length) !== bytes)) throw new Error('素材下载未完成');
+              if (result.statusCode === 206) {
+                const range = responseHeader(result.headers, 'content-range') ?? responseHeader(result.headers, 'Content-Range');
+                if (!identity || range?.trim().toLowerCase() !== 'bytes 0-' + (bytes - 1) + '/' + bytes) throw new Error('素材仅下载了部分内容');
+              }
             }
             const info = await this.media.commit(destination, file, destination.key, cipher?.mime ?? contentType);
             if (this.head) respond(this.head, 200, JSON.stringify(info), 'application/json', 'x-canvas-native-stored');

@@ -274,6 +274,16 @@ internal class NativeHttp(private val media: NativeMedia) {
                     connection.inputStream.use { input -> temp.outputStream().use { output ->
                         if (cipher == null) input.copyTo(output) else cipher.copy(input, output, false) { tickets[id] === ticket }
                     } }
+                    // 同键素材会被复用，不能将空响应或媒体片段当作完整原件。云密文另有逐块校验。
+                    if (cipher == null) {
+                        val bytes = temp.length()
+                        val encoding = connection.contentEncoding?.trim()
+                        val identity = encoding.isNullOrEmpty() || encoding.equals("identity", true)
+                        val length = if (identity) connection.getHeaderField("Content-Length")?.trim()?.toLong() else null
+                        check(bytes > 0 && (length == null || length == bytes))
+                        if (status == 206) check(identity && connection.getHeaderField("Content-Range")?.trim()
+                            .equals("bytes 0-${bytes - 1}/$bytes", true))
+                    }
                     check(tickets[id] === ticket)
                     val row = media.commit(ticket.destination, temp, ticket.destination.key, cipher?.mime ?: contentType)
                     val json = row.json().toString()
