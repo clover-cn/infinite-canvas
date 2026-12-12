@@ -1430,29 +1430,79 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         const recovering = previousStatus.phase === "offline" && status.phase === "offline" && previousStatus.error === status.error;
         if (!signal.aborted && (status.phase === "syncing" || recovering)) publish("syncing", undefined, "applying-records");
         const transferred = new Set<string>();
-        const failedFiles = new Map<string, CloudSyncError>();
+        const failedFiles = new Map<string, Error>();
         let sharedListDirty = false;
-        let firstFailure: CloudSyncError | undefined;
+        let firstFailure: string | undefined;
+        const failedSlots = new Set<string>();
+        const checkedProjects = new Set<string>();
+        const skippedKey = prefix + "phone-skipped";
+        const skipped = syncCollections.includes("projects") ? undefined :
+            await directory.getItem<Record<string, string>>(skippedKey) ?? {};
+        let skippedDirty = false;
         const manifest = new Map<string, string>();
         const pages: string[][] = []; // 只保留槽位和版本；不把整库密文/解密记录放进内存。
         for await (const page of api.pages(signal)) {
             pages.push(page.map(({ slot, revision }) => { manifest.set(slot, revision); return slot; }));
         }
+        if (skipped) {
+            for (const slot of Object.keys(skipped)) {
+                if (manifest.get(slot) === skipped[slot]) continue;
+                delete skipped[slot];
+                skippedDirty = true;
+            }
+        }
+
+        function noteFailure(slot: string, error: unknown) {
+            signal.throwIfAborted();
+            // 工作区级错误必须交回外层处理，不能继续用旧会话或旧代际写入。
+            if (error instanceof CloudSyncError && ![404, 413].includes(error.status) &&
+                !["RECORD_REVISION_CONFLICT", "ASSET_ID_CONFLICT", "ASSET_LEASE_EXPIRED", "ASSET_UPLOAD_INCOMPLETE"].includes(error.code ?? "")) throw error;
+            if (error instanceof TypeError || (error instanceof Error && error.name === "AbortError")) throw error;
+            failedSlots.add(slot);
+            firstFailure ??= error instanceof CloudSyncError ? error.message : "记录或素材未通过校验，或未能写入本机。";
+        }
 
         type Job = { slot: string; entry?: Entry; baseline: LanSyncRow | null };
         async function jobFor(slot: string): Promise<Job | undefined> {
             signal.throwIfAborted();
+            if (checkedProjects.has(slot) || failedSlots.has(slot)) return;
             const entry = entries.get(slot);
+            if (!entry && skipped?.[slot]) return;
             const baseline = await directory.getItem<LanSyncRow>(prefix + slot);
             if (baseline && !allowedCollections.includes(baseline.collection)) return;
             if (baseline && manifest.get(slot) === baseline.revision && sameLanRecord(baseline.collection, entry?.value ?? null, baseline.value)) return;
             return { slot, entry, baseline };
         }
 
-        async function apply(job: Job, remote: LanSyncRow | undefined) {
+        // 盲化槽位没有父子顺序。对话先到时只补读尚未处理的父画布，不能用坏画布推进对话基线。
+        async function ensureProject(key: string): Promise<void> {
+            const slot = await api.recordSlot("projects", key);
+            if (!checkedProjects.has(slot) && !failedSlots.has(slot)) {
+                const job = await jobFor(slot);
+                if (job) {
+                    const revision = manifest.get(slot);
+                    await apply(job, revision ? job.baseline?.revision === revision ? job.baseline : api.getRecord(slot, signal) : undefined);
+                }
+                checkedProjects.add(slot);
+            }
+            if (failedSlots.has(slot)) throw new Error("关联画布尚未同步。");
+        }
+
+        async function apply(job: Job, sourceRow: LanSyncRow | Promise<LanSyncRow> | undefined) {
             const { slot, baseline } = job;
+            let remote: LanSyncRow | undefined;
+            try { remote = await sourceRow; }
+            catch (error) { noteFailure(slot, error); return; }
             const source = job.entry ?? remote ?? baseline;
-            if (!source || !allowedCollections.includes(source.collection)) return;
+            if (!source) return;
+            if (!allowedCollections.includes(source.collection)) {
+                // 仅缓存已验证的版本，不能将手机跳过的记录当作本地删除。
+                if (skipped && remote) {
+                    skipped[slot] = remote.revision;
+                    skippedDirty = true;
+                }
+                return;
+            }
             const { collection, key } = source;
             const entry: Entry = job.entry ?? { collection, key, value: null };
             const deletedChat = collection === "chats" && job.entry?.value === null;
@@ -1467,9 +1517,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                     try {
                         await api.asset(base[target.collection], target, direction, collection, signal);
                     } catch (error) {
-                        if (error instanceof CloudSyncError && ["ASSET_LEASE_EXPIRED", "ASSET_UPLOAD_INCOMPLETE", "ASSET_ID_CONFLICT"].includes(error.code ?? "")) {
-                            failedFiles.set(id, error);
-                        }
+                        if (error instanceof Error) failedFiles.set(id, error);
                         throw error;
                     }
                     transferred.add(id);
@@ -1482,6 +1530,9 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                     signal.throwIfAborted();
                     const merged = deletedChat || (collection === "chats" && remote?.value === null)
                         ? null : mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
+                    if (collection === "chats" && merged && typeof merged === "object" && "projectId" in merged && typeof merged.projectId === "string") {
+                        await ensureProject(merged.projectId);
+                    }
                     if ((!deletedChat || remote) && sameLanRecord(collection, merged, remote?.value ?? null)) break;
                     for (const target of lanMediaReferences(collection, remote?.value)) {
                         transferred.add(JSON.stringify(["push", target.collection, target.key]));
@@ -1510,9 +1561,9 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                     await directory.setItem(prefix + slot, result);
                     if (!sameLanRecord(collection, value, result.value)) pending = true;
                 });
+                if (collection === "projects") checkedProjects.add(slot);
             } catch (error) {
-                if (!(error instanceof CloudSyncError) || !["RECORD_REVISION_CONFLICT", "ASSET_ID_CONFLICT", "ASSET_LEASE_EXPIRED", "ASSET_UPLOAD_INCOMPLETE"].includes(error.code ?? "")) throw error;
-                firstFailure ??= error;
+                noteFailure(slot, error);
             }
         }
 
@@ -1527,7 +1578,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 const job = await jobFor(slot);
                 if (job) {
                     const revision = manifest.get(slot);
-                    await apply(job, revision ? job.baseline?.revision === revision ? job.baseline : await api.getRecord(slot, signal) : undefined);
+                    await apply(job, revision ? job.baseline?.revision === revision ? job.baseline : api.getRecord(slot, signal) : undefined);
                 }
             }
             for (const slots of pages) {
@@ -1544,7 +1595,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 for await (const item of api.batch([...missing.keys()], signal)) {
                     const job = missing.get(item.slot);
                     if (!job) throw new Error("云端批次包含未请求的记录。");
-                    await apply(job, item.row);
+                    if (!checkedProjects.has(item.slot) && !failedSlots.has(item.slot)) await apply(job, api.decryptRecord(item.slot, item));
                     missing.delete(item.slot);
                 }
                 if (missing.size) throw new Error("云端记录列表已变动，稍后将重新核对。");
@@ -1554,7 +1605,11 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 const job = await jobFor(slot);
                 if (job) await apply(job, undefined);
             }
-            if (firstFailure) throw firstFailure;
+            if (skippedDirty && skipped) {
+                signal.throwIfAborted();
+                await directory.setItem(skippedKey, skipped);
+            }
+            if (firstFailure) return `部分记录尚未同步，本机副本已保留。${firstFailure}`;
         } finally {
             if (sharedListDirty) {
                 if (!signal.aborted) publish(status.phase, status.error);

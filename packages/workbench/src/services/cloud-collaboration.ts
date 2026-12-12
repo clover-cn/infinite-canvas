@@ -515,6 +515,7 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
         );
         const value = JSON.parse(decode(plaintext)) as Entry;
         if (
+            !value || typeof value !== "object" || !("value" in value) ||
             !lanSyncCollectionSchema.safeParse(value.collection).success ||
             typeof value.key !== "string" ||
             await recordSlot(value.collection, value.key) !== slot
@@ -626,6 +627,7 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
         currentEpoch,
         recordSlot,
         getRecord,
+        decryptRecord,
         putRecord,
         asset,
         openEvents,
@@ -647,7 +649,8 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
                     bridge, `/workspaces/${workspaceId}/records/batch`, "POST", { slots, ...(after && { after }) }, signal, undefined, generation);
                 checkGeneration(page.resetGeneration);
                 if (page.nextCursor !== null && (!page.nextCursor || page.nextCursor <= after)) throw new Error("云端记录分页游标无效。");
-                for (const row of page.records) yield { slot: row.slot, row: await decryptRecord(row.slot, row) };
+                // 由调用方先核对请求槽位，再逐条解密，避免坏记录终止整个分页迭代。
+                yield* page.records;
                 after = page.nextCursor ?? "";
             } while (after);
         },
