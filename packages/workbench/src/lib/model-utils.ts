@@ -51,6 +51,11 @@ export function resolveModelIcon(model: string) {
     return "";
 }
 
+/** 仅在加载内置图标时加上部署前缀，不把站点路径写进可同步的脚本。 */
+export function modelIconUrl(path: string) {
+    return path.startsWith("/icons/") ? `${import.meta.env.BASE_URL}${path.slice(1)}` : path;
+}
+
 /** 只有 currentColor 的单色图标在暗色下反色；带品牌色的图标保持原色。 */
 const MONOCHROME_ICONS = new Set(["/icons/openai.svg", "/icons/grok.svg", "/icons/suno.svg"]);
 

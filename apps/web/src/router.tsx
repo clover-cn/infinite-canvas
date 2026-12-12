@@ -42,4 +42,4 @@ export const router = createRouter([
             { path: "*", element: <NotFound /> },
         ],
     },
-]);
+], mobilePreview ? undefined : { basename: import.meta.env.BASE_URL });
