@@ -3,6 +3,7 @@ import { webview } from '@kit.ArkWeb';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { debugImageLabelOptionEnabled, markGeneratedImage } from './AigcImageExport';
 import { markGeneratedVideo } from './AigcVideoExport';
+import { audioSuffix, markGeneratedAudio } from './AigcAudioExport';
 import { MediaTarget, NativeMedia, validMediaTarget } from './NativeMedia';
 
 interface ExportRequest extends MediaTarget {
@@ -175,23 +176,34 @@ export class NativeDownloads {
       if (request.key === '__native_request_ref__:export:' + requestId) temporarySource = request;
       if (this.closed) return 'cancelled';
       if (typeof request.name !== 'string' || typeof request.contentId !== 'string' ||
-        !/^[A-Za-z0-9_.:-]+$/.test(request.contentId) || (request.kind !== 'image' && request.kind !== 'video') ||
+        !/^[A-Za-z0-9_.:-]+$/.test(request.contentId) || (request.kind !== 'image' && request.kind !== 'video' && request.kind !== 'audio') ||
         (request.kind === 'image' ? request.collection !== 'images' : request.collection !== 'media')) return failure;
 
       failure = 'AIGC_SOURCE_UNAVAILABLE';
       const entry = await this.media.find(request);
       if (!entry) return failure;
+      const safeName = request.name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'AI生成';
+      let suffix = '.mp4';
+      if (request.kind === 'audio') {
+        failure = 'AIGC_AUDIO_MARK_FAILED';
+        suffix = await audioSuffix(entry.path, entry.info.mimeType, safeName);
+        if (!suffix) {
+          failure = 'AIGC_DESTINATION_FAILED';
+          return await this.chooseAndCopy(entry.path, safeName);
+        }
+      }
       failure = 'AIGC_PROVIDER_UNCONFIGURED';
       const provider = this.context.resourceManager.getStringByNameSync('aigc_service_provider_code').trim();
       if (!provider || /[\u0000-\u001f\u007f]/.test(provider)) return failure;
       const metadata = labelMetadata(provider, request.contentId);
-      failure = request.kind === 'image' ? 'AIGC_IMAGE_MARK_FAILED' : 'AIGC_VIDEO_UNAVAILABLE';
+      failure = request.kind === 'audio' ? 'AIGC_AUDIO_MARK_FAILED' :
+        request.kind === 'image' ? 'AIGC_IMAGE_MARK_FAILED' : 'AIGC_VIDEO_UNAVAILABLE';
       const output = this.media.temporary();
       try {
-        let suffix = '.mp4';
         if (request.kind === 'image') suffix = await markGeneratedImage(entry.path, output, metadata, request.debugOmitVisibleLabel === true && debugImageLabelOptionEnabled);
+        else if (request.kind === 'audio') await markGeneratedAudio(entry.path, output, suffix, metadata);
         else await markGeneratedVideo(entry.path, output, metadata);
-        const name = request.name.replace(/[\\/:*?"<>|]/g, '_').trim().replace(/\.[^.]+$/, '') || 'AI生成';
+        const name = safeName.replace(/\.[^.]+$/, '') || 'AI生成';
         failure = 'AIGC_DESTINATION_FAILED';
         return await this.chooseAndCopy(output, name + suffix);
       } finally {
@@ -203,6 +215,8 @@ export class NativeDownloads {
         (error.message === 'AIGC_IMAGE_TOO_SMALL' || error.message === 'AIGC_IMAGE_FORMAT_UNSUPPORTED' ||
           error.message === 'AIGC_UPSTREAM_METADATA' || error.message === 'AIGC_SIGNED_SOURCE' ||
           error.message === 'AIGC_METADATA_UNSUPPORTED')) return error.message;
+      if (failure === 'AIGC_AUDIO_MARK_FAILED' && error instanceof Error &&
+        error.message === 'AIGC_AUDIO_METADATA_UNSUPPORTED') return error.message;
       return failure;
     } finally {
       if (temporarySource) {

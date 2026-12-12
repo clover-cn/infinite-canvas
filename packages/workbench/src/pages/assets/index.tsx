@@ -228,7 +228,7 @@ export default function AssetsPage() {
             const ext = asset.data.mimeType?.split("/")[1]?.split("+")[0] || (asset.kind === "video" ? "mp4" : asset.kind === "audio" ? "mp3" : "png");
             const contentId = assetAiContentId(asset);
             await saveMediaDownload(asset.kind === "image" ? "images" : "media", asset.data.storageKey, read, `${asset.title || "asset"}.${ext}`, signal,
-                asset.kind !== "audio" ? { kind: asset.kind, contentId } : undefined);
+                { kind: asset.kind, contentId });
         } catch (error) {
             if (signal.aborted) return;
             console.error("[assets] download", error);

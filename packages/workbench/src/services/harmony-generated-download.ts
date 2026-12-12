@@ -12,7 +12,7 @@ export function generatedExportMessage(error: unknown, fallback: string) {
     return fallback;
 }
 
-type GeneratedMedia = { kind: "image" | "video"; contentId: string };
+type GeneratedMedia = { kind: "image" | "video" | "audio"; contentId: string };
 export type GeneratedBridge = {
     startGeneratedExport?(payload: string, requestId: string): boolean;
     takeGeneratedExportResult?(requestId: string): string;
@@ -51,6 +51,8 @@ const messages = new Map<string, string>([
     ["AIGC_UPSTREAM_METADATA", "无法保留图片已有的来源标识，未导出原件。"],
     ["AIGC_IMAGE_TOO_SMALL", "图片尺寸太小，无法完整放下标识。请使用更大尺寸的图片。"],
     ["AIGC_IMAGE_MARK_FAILED", "图片标识写入或校验失败，未导出原件。请重试。"],
+    ["AIGC_AUDIO_MARK_FAILED", "音频标识写入或校验失败，未导出原件。请检查 MP3 或 WAV 文件是否完整。"],
+    ["AIGC_AUDIO_METADATA_UNSUPPORTED", "无法安全保留这段音频已有的元数据，已停止导出。原件未改动。"],
     ["AIGC_VIDEO_UNAVAILABLE", "此版本暂不支持保存带标识的生成视频，原件仍可预览。"],
     ["AIGC_DESTINATION_FAILED", "目标文件未写完，请检查存储空间或改选保存位置。"],
     ["unknown", "无法确认是否保存成功，请先到所选位置检查文件。"],

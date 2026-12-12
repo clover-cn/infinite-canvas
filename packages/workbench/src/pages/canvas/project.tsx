@@ -344,7 +344,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 const extension = mime.getExtension(mimeType || "") || (media.kind === "video" ? "mp4" : media.kind === "audio" ? audioExtension(mimeType) : imageExtension(mimeType || ""));
                 const name = `canvas-${media.kind}-${node.id}${input.slotId !== undefined ? `-${input.slotId}` : ""}.${extension}`;
                 const contentId = canvasAiContentId(node, media, input.slotId);
-                if (await saveMediaDownload(collection, media.storageKey, () => blob ? Promise.resolve(blob) : read(), name, signal, (media.kind === "image" || media.kind === "video") ? { kind: media.kind, contentId } : undefined)) toast.success("文件已保存到「下载／星序画布」。", workbenchMessageOptions.success);
+                if (await saveMediaDownload(collection, media.storageKey, () => blob ? Promise.resolve(blob) : read(), name, signal, { kind: media.kind, contentId })) toast.success("文件已保存到「下载／星序画布」。", workbenchMessageOptions.success);
             } catch (error) {
                 access.signal.throwIfAborted();
                 if (!requiresGeneratedExport() || error instanceof GeneratedExportError || error instanceof PluginError) throw error;

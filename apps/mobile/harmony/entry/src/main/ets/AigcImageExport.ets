@@ -21,21 +21,21 @@ function hex(bytes: Uint8Array): string {
 }
 
 // Only on a private seekable descriptor dedicated to this job.
-async function readAt(fd: number, offset: number, length: number): Promise<Uint8Array> {
+export async function readAt(fd: number, offset: number, length: number): Promise<Uint8Array> {
   fileIo.lseek(fd, offset, fileIo.WhenceType.SEEK_SET);
   const bytes = new Uint8Array(length);
   let done = 0;
   while (done < length) {
     const part = new ArrayBuffer(length - done);
     const count = await fileIo.read(fd, part);
-    if (count <= 0) throw new Error('图片数据不完整，未导出。');
+    if (count <= 0) throw new Error('媒体数据不完整，未导出。');
     bytes.set(new Uint8Array(part, 0, count), done);
     done += count;
   }
   return bytes;
 }
 
-function ascii(bytes: Uint8Array): string {
+export function ascii(bytes: Uint8Array): string {
   return Array.from(bytes).map((byte: number) => String.fromCharCode(byte)).join('');
 }
 

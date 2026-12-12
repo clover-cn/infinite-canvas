@@ -1,5 +1,5 @@
 import { canvasAiContentId, resolveStoredAiContentId } from "@workbench/services/ai-media-provenance";
-import { saveDownload, checkGeneratedBatch } from "@workbench/services/save-download";
+import { saveDownload, checkGeneratedBatch, canPackOriginalAudio } from "@workbench/services/save-download";
 import { serializeStorageData } from "@infinite-canvas/shared/storage-data";
 import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { ReadonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
@@ -22,6 +22,7 @@ export async function exportCanvasNodes(targets: readonly { node: ReadonlyCanvas
     signal.throwIfAborted();
     await checkGeneratedBatch(async () => {
         for (const { node, resource } of targets) {
+            if (resource?.kind === "audio" && canPackOriginalAudio(node.metadata?.mimeType)) continue;
             if (resource && (canvasAiContentId(node, resource) || await resolveStoredAiContentId(resource, signal))) return true;
         }
         return false;

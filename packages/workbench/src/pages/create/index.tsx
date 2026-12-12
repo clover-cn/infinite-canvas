@@ -41,7 +41,7 @@ import { CreateHistory } from "./components/create-history";
 import { CreatePromptMarquee } from "./components/create-prompt-marquee";
 import { useCreateAgentEnabled, useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { isNativeWorkbench } from "@workbench/services/workbench-device";
+import { isNativeWorkbench, requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
 
 const COMPACT_CREATE_QUERY = "(max-width: 63.99rem)";
@@ -416,11 +416,11 @@ export default function CreatePage() {
     const downloadAudio = async (audio: StoredOutputAudio) => {
         const signal = pageAbort();
         try {
-            const extension = mime.getExtension(audio.mimeType) || "mp3";
+            const extension = mime.getExtension(audio.mimeType) || (requiresGeneratedExport() && audio.mimeType === "audio/pcm" ? "pcm" : "mp3");
             await saveMediaDownload("media", audio.storageKey, () => readMediaBlob(audio.storageKey, audio.url, { signal }),
-                `audio-${audio.id.slice(0, 8)}.${extension}`, signal);
-        } catch {
-            if (!signal.aborted) toast.error("音频暂时无法下载，请重试。", workbenchMessageOptions.error);
+                `audio-${audio.id.slice(0, 8)}.${extension}`, signal, { kind: "audio", contentId: audio.id });
+        } catch (error) {
+            if (!signal.aborted) toast.error(generatedExportMessage(error, "音频暂时无法下载，请重试。"), workbenchMessageOptions.error);
         }
     };
 

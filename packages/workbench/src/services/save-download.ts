@@ -14,12 +14,17 @@ export async function saveDownload(blob: Blob, name: string, signal: AbortSignal
     return false;
 }
 
+/** 仅明确无需写标识的音频允许直接打包，未知格式仍交由原生识别。 */
+export function canPackOriginalAudio(mimeType?: string) {
+    return /^audio\/(opus|ogg|flac|x-flac|aac|x-aac|pcm|x-pcm|l16|raw)(;|$)/i.test(mimeType ?? "");
+}
+
 export async function checkGeneratedBatch(hasGenerated: () => Promise<boolean>) {
-    if (requiresGeneratedExport() && await hasGenerated()) throw new GeneratedExportError("选中内容包含 AI 生成的图片或视频，请逐项保存，不能直接打包原件。");
+    if (requiresGeneratedExport() && await hasGenerated()) throw new GeneratedExportError("选中内容包含需添加标识的 AI 生成媒体，请逐项保存，不能直接打包原件。");
 }
 
 /** 已落盘的媒体由系统直接从应用私有目录导出。 */
-export async function saveMediaDownload(collection: MediaCollection, key: string | undefined, read: () => Promise<Blob>, name: string, signal: AbortSignal, generated?: { kind: "image" | "video"; contentId?: string }): Promise<boolean> {
+export async function saveMediaDownload(collection: MediaCollection, key: string | undefined, read: () => Promise<Blob>, name: string, signal: AbortSignal, generated?: { kind: "image" | "video" | "audio"; contentId?: string }): Promise<boolean> {
     signal.throwIfAborted();
     if (generated && requiresGeneratedExport()) {
         const contentId = generated.contentId ?? await resolveStoredAiContentId({ kind: generated.kind, storageKey: key }, signal);

@@ -1,5 +1,5 @@
 import { aiMediaMetadata, assetAiContentId, resolveStoredAiContentId } from "@workbench/services/ai-media-provenance";
-import { saveDownload, checkGeneratedBatch } from "@workbench/services/save-download";
+import { saveDownload, checkGeneratedBatch, canPackOriginalAudio } from "@workbench/services/save-download";
 import { strFromU8, unzipSync } from "fflate";
 import { nanoid } from "nanoid";
 import { z } from "zod";
@@ -37,7 +37,7 @@ export async function exportAssets(assets: Asset[], filename: string, signal?: A
     signal?.throwIfAborted();
     await checkGeneratedBatch(async () => {
         for (const asset of assets) {
-            if (asset.kind === "text") continue;
+            if (asset.kind === "text" || (asset.kind === "audio" && canPackOriginalAudio(asset.data.mimeType))) continue;
             if (assetAiContentId(asset) || await resolveStoredAiContentId({ kind: asset.kind, storageKey: asset.data.storageKey }, signal)) return true;
         }
         return false;
