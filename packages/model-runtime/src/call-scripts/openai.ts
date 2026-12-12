@@ -121,6 +121,7 @@ const input = messages.map(({ role, content }) => ({
         : content,
 }));
 let text = "";
+let completed = false;
 await utils.stream(
     {
         url: utils.http.url("/responses"),
@@ -133,11 +134,17 @@ await utils.stream(
         },
     },
     (event) => {
+        const response = event.response || event;
+        if (event.type === "response.incomplete" || response.status === "incomplete") {
+            throw new Error("SCRIPT_TEXT_INCOMPLETE");
+        }
         if (
             event.error ||
             event.type === "error" ||
             event.type === "response.failed" ||
-            event.type === "response.incomplete"
+            response.error ||
+            response.status === "failed" ||
+            response.status === "cancelled"
         ) {
             throw new Error("text request failed");
         }
@@ -147,9 +154,8 @@ await utils.stream(
         if (!text && event.type === "response.output_text.done") {
             text = event.text;
         }
-        const response = event.response || event;
-        if (response.error) {
-            throw new Error("text request failed");
+        if (event.type === "response.completed" || response.status === "completed") {
+            completed = true;
         }
         if (!text && response.output) {
             text = response.output
@@ -163,6 +169,9 @@ await utils.stream(
         }
     },
 );
+if (!completed) {
+    throw new Error("SCRIPT_TEXT_INCOMPLETE");
+}
 return text;`),
     },
     {

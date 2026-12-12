@@ -200,12 +200,18 @@ async function streamModelEvents(config: ModelExecutionConfig, host: ScriptHost,
     }
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
-    const parser = createParser({ onEvent: ({ data }) => { if (data && data !== "[DONE]") emitEvent(JSON.parse(data)); } });
+    let ended = false;
+    const parser = createParser({ onEvent: ({ data }) => {
+        if (ended || !data) return;
+        if (data === "[DONE]") ended = true;
+        else emitEvent(JSON.parse(data));
+    } });
     try {
         for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
             parser.feed(decoder.decode(value, { stream: true }));
+            if (ended) return;
         }
         parser.feed(decoder.decode());
         parser.reset({ consume: true });

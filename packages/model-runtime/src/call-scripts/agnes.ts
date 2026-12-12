@@ -62,6 +62,7 @@ return results.flat();`),
 const { model, messages, baseUrl, apiKey, utils } = params;
 const root = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
 let text = "";
+let completed = false;
 await utils.stream(
     {
         url: root + "/v1/chat/completions",
@@ -77,6 +78,15 @@ await utils.stream(
             throw new Error("text request failed");
         }
         const choice = event.choices?.[0];
+        if (choice?.finish_reason === "length") {
+            throw new Error("SCRIPT_TEXT_INCOMPLETE");
+        }
+        if (choice?.finish_reason === "content_filter" || choice?.message?.refusal || choice?.delta?.refusal) {
+            throw new Error("text request failed");
+        }
+        if (choice?.finish_reason === "stop") {
+            completed = true;
+        }
         if (choice?.delta?.content) {
             text += choice.delta.content;
         }
@@ -88,6 +98,9 @@ await utils.stream(
         }
     },
 );
+if (!completed) {
+    throw new Error("SCRIPT_TEXT_INCOMPLETE");
+}
 return text;`),
     },
     {

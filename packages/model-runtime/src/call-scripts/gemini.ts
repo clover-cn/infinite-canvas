@@ -142,6 +142,7 @@ const contents = messages
                   }),
     }));
 let text = "";
+let completed = false;
 await utils.stream(
     {
         url:
@@ -160,6 +161,15 @@ await utils.stream(
             throw new Error("text request failed");
         }
         for (const candidate of event.candidates || []) {
+            if (candidate.finishReason === "MAX_TOKENS") {
+                throw new Error("SCRIPT_TEXT_INCOMPLETE");
+            }
+            if (candidate.finishReason && candidate.finishReason !== "STOP") {
+                throw new Error("text request failed");
+            }
+            if (candidate.finishReason === "STOP") {
+                completed = true;
+            }
             for (const part of candidate.content?.parts || []) {
                 if (part.text && !part.thought) {
                     text += part.text;
@@ -171,6 +181,9 @@ await utils.stream(
         }
     },
 );
+if (!completed) {
+    throw new Error("SCRIPT_TEXT_INCOMPLETE");
+}
 return text;`),
     },
     {

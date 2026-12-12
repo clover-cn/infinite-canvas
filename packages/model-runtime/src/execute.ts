@@ -108,6 +108,8 @@ export async function executeModel<A extends ModelAction>(run: ModelRun & { acti
     const { action, signal } = run;
     const capability = (action === "video-query" ? "video" : action) as ModelCapability;
     signal?.throwIfAborted();
+    // 视频脚本用 taskId 区分创建和查询。缺失标识时不能误提交一笔新任务。
+    if (action === "video-query" && (typeof run.taskId !== "string" || !run.taskId.trim())) throw new ModelExecutionError("MODEL_TASK_MISSING");
     const script = action !== "video-query" ? assertCallScript(run.scripts, run.call, capability) : undefined;
     const inputs = await run.inputs?.(signal);
     signal?.throwIfAborted();
@@ -157,7 +159,7 @@ async function normalizeResult(action: ModelAction, result: unknown, run: ModelR
     }
     if (action === "video") {
         if (result && typeof result === "object" && "id" in result) {
-            if (typeof result.id !== "string" || !result.id) throw new ModelExecutionError("MODEL_RESULT_MISSING");
+            if (typeof result.id !== "string" || !result.id.trim()) throw new ModelExecutionError("MODEL_RESULT_MISSING");
             return { id: result.id };
         }
         return { result: videoPluginResult(result) };
