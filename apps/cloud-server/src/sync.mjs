@@ -50,6 +50,7 @@ export class SyncEventHub {
     #instanceId = randomUUID();
     #workspaces = new Map();
     #all = new Set();
+    #waitingForDrain = new WeakSet();
     #listenerClient;
     #reconnectTimer;
     #closed = false;
@@ -65,8 +66,10 @@ export class SyncEventHub {
 
     async #connectListener() {
         if (this.#closed) return;
+        let client;
         try {
-            const client = await this.pool.connect();
+            client = await this.pool.connect();
+            if (this.#closed) return client.release(true);
             this.#listenerClient = client;
             client.on("notification", (msg) => {
                 if (msg.channel !== "cloud_sync_events" || !msg.payload) return;
@@ -95,8 +98,14 @@ export class SyncEventHub {
                 if (!this.#closed) this.#scheduleReconnect();
             });
             await client.query("LISTEN cloud_sync_events");
+            if (this.#listenerClient !== client) return;
+            // 监听中断期间的通知无法重放。先恢复配置，再让已有连接重新鉴权并对账。
+            await this.onSettingsChange?.();
+            if (this.#listenerClient !== client) return;
+            for (const entry of [...this.#all]) this.#end(entry, "listener_restored");
             cloudLog("info", "云端同步数据库通知已连接");
         } catch (error) {
+            if (client && this.#listenerClient !== client) return;
             if (!this.#closed) cloudLog("warn", "云端同步数据库通知订阅失败", cloudErrorFields(error));
             this.#cleanupListener();
             if (!this.#closed) this.#scheduleReconnect();
@@ -132,7 +141,7 @@ export class SyncEventHub {
         }
         group.add(entry);
         const timer = setInterval(() => {
-            if (entry.res.writableEnded || entry.res.destroyed) return;
+            if (entry.res.writableEnded || entry.res.destroyed || entry.res.writableNeedDrain) return;
             entry.heartbeatsWritten++;
             entry.lastHeartbeatAt = performance.now();
             if (!entry.res.write(": ping\n\n")) entry.heartbeatBackpressure++;
@@ -146,12 +155,22 @@ export class SyncEventHub {
     }
 
     #send(res, payload) {
-        if (!res.writableEnded && !res.destroyed) {
-            res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        if (res.writableEnded || res.destroyed) return;
+        // 记录与素材事件都会触发清单对账，积压时保留一次唤醒。撤权、清空等控制事件照常发送。
+        if (res.writableNeedDrain && (payload.type === "record" || payload.type === "asset")) {
+            if (this.#waitingForDrain.has(res)) return;
+            this.#waitingForDrain.add(res);
+            res.once("drain", () => {
+                this.#waitingForDrain.delete(res);
+                this.#send(res, payload);
+            });
+            return;
         }
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
     }
 
     #end(entry, reason) {
+        if (entry.res.writableEnded || entry.res.destroyed) return;
         entry.closeReason ??= reason;
         entry.res.end();
     }
@@ -203,10 +222,19 @@ export class SyncEventHub {
         }
     }
 
+    /** 跨实例的数据通知与记录一起提交，事务回滚时不会发送。 */
+    notify(db, event) {
+        const payload = JSON.stringify({ ...event, origin: this.#instanceId });
+        return db.query("SELECT pg_notify('cloud_sync_events', $1)", [payload]);
+    }
+
+    publishLocal(event) {
+        this.#deliver(event);
+    }
+
     publish(event) {
         this.#deliver(event);
-        const payload = JSON.stringify({ ...event, origin: this.#instanceId });
-        void this.pool.query("SELECT pg_notify('cloud_sync_events', $1)", [payload]).catch((error) => {
+        void this.notify(this.pool, event).catch((error) => {
             cloudLog("warn", "发送跨实例云端同步通知失败", { type: event.type, ...cloudErrorFields(error) });
         });
     }
@@ -1056,7 +1084,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         express.json({ limit })(req, res, next);
     }, async (req, res) => {
         const limits = settings.get();
-        const { result, workspaceId, sourceSession } = await transact(pool, async (db) => {
+        const { result, event } = await transact(pool, async (db) => {
             const { session, workspace } = await memberAccess(db, req, req.params.workspaceId, "write");
             const { revision, cipher } = req.body ?? {};
             const slot = req.params.slot;
@@ -1090,9 +1118,11 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
                 [workspace.id, slot, workspace.epoch, updated, encoded],
             );
             await db.query("UPDATE cloud_workspaces SET updated_at = clock_timestamp() WHERE id = $1", [workspace.id]);
-            return { result: { revision: updated, keyEpoch: workspace.epoch }, workspaceId: workspace.id, sourceSession: session.session_id };
+            const event = { type: "record", workspace: workspace.id, slot, revision: updated, sourceSession: session.session_id };
+            await hub.notify(db, event);
+            return { result: { revision: updated, keyEpoch: workspace.epoch }, event };
         });
-        hub.publish({ type: "record", workspace: workspaceId, slot: req.params.slot, revision: result.revision, sourceSession });
+        hub.publishLocal(event);
         res.json(result);
     });
 
@@ -1190,7 +1220,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
 
     router.post("/workspaces/:workspaceId/uploads/:id/commit", async (req, res) => {
         requireInput(uuid.test(req.params.id));
-        const outcome = await transact(pool, async (db) => {
+        const readLease = async (db) => {
             const { session, workspace } = await memberAccess(db, req, req.params.workspaceId, "write");
             const { rows } = await db.query(
                 `SELECT * FROM cloud_workspace_assets
@@ -1198,20 +1228,28 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
                 [workspace.id, workspace.epoch, req.params.id],
             );
             if (!rows.length) throw new SyncError(409, "上传凭证已失效，请重新申请。", "ASSET_LEASE_EXPIRED");
-            if (rows[0].ready) return { ready: true };
-            if (new Date(rows[0].lease_until).getTime() <= Date.now()) {
+            if (!rows[0].ready && new Date(rows[0].lease_until).getTime() <= Date.now()) {
                 throw new SyncError(409, "上传凭证已过期，请重新申请。", "ASSET_LEASE_EXPIRED");
             }
-            if (await storage.size(objectKey(rows[0])) !== String(rows[0].bytes)) {
+            return { asset: rows[0], session };
+        };
+        // 对象按上传 ID 唯一定位，大小检查不占用工作区锁。提交前重新检查权限和租约。
+        const { asset } = await transact(pool, readLease);
+        if (asset.ready) return res.json({ ready: true });
+        const bytes = await storage.size(objectKey(asset));
+        const event = await transact(pool, async (db) => {
+            const { asset: current, session } = await readLease(db);
+            if (current.ready) return;
+            if (objectKey(current) !== objectKey(asset) || bytes !== String(current.bytes)) {
                 throw new SyncError(409, "对象尚未上传完成或大小不符。", "ASSET_UPLOAD_INCOMPLETE");
             }
             await db.query("UPDATE cloud_workspace_assets SET ready = true WHERE id = $1", [req.params.id]);
-            await db.query("UPDATE cloud_workspaces SET updated_at = clock_timestamp() WHERE id = $1", [workspace.id]);
-            return { ready: true, workspace: workspace.id, slot: rows[0].slot, sourceSession: session.session_id };
+            await db.query("UPDATE cloud_workspaces SET updated_at = clock_timestamp() WHERE id = $1", [current.workspace_id]);
+            const notice = { type: "asset", workspace: current.workspace_id, slot: current.slot, sourceSession: session.session_id };
+            await hub.notify(db, notice);
+            return notice;
         });
-        if (outcome.workspace) {
-            hub.publish({ type: "asset", workspace: outcome.workspace, slot: outcome.slot, sourceSession: outcome.sourceSession });
-        }
+        if (event) hub.publishLocal(event);
         res.json({ ready: true });
     });
 
@@ -1243,22 +1281,33 @@ export async function sweepSync(pool, settings, storage) {
         );
         if (!rows.length) break;
         for (const { id, workspace_id } of rows) {
-            await transact(pool, async (db) => {
-                if (workspace_id) {
-                    const locked = await db.query("SELECT id FROM cloud_workspaces WHERE id = $1 FOR UPDATE SKIP LOCKED", [workspace_id]);
-                    if (!locked.rows.length) return;
-                }
-                const result = await db.query(
-                    "SELECT * FROM cloud_workspace_assets WHERE id = $1 AND lease_until <= clock_timestamp() AND (obsolete OR NOT ready) FOR UPDATE",
-                    [id],
-                );
-                const asset = result.rows[0];
-                if (!asset) return;
-                await storage.remove(objectKey(asset));
-                await adjust(db, limits, asset.counted_in_workspace && asset.workspace_id ? asset.workspace_id : null, -Number(asset.bytes));
-                await db.query("DELETE FROM cloud_workspace_assets WHERE id = $1", [id]);
-            }).catch((error) => cloudLog("warn", "云端协同对象清理失败，将在后续重试", cloudErrorFields(error)));
             cursor = id;
+            try {
+                // 先让过期对象退出续租和提交路径。清理失败时保留占用，后续按同一对象 ID 重试。
+                const asset = await transact(pool, async (db) => {
+                    if (workspace_id) {
+                        const locked = await db.query("SELECT id FROM cloud_workspaces WHERE id = $1 FOR UPDATE SKIP LOCKED", [workspace_id]);
+                        if (!locked.rows.length) return;
+                    }
+                    const result = await db.query(
+                        `UPDATE cloud_workspace_assets SET obsolete = true
+                         WHERE id = $1 AND lease_until <= clock_timestamp() AND (obsolete OR NOT ready) RETURNING *`,
+                        [id],
+                    );
+                    return result.rows[0];
+                });
+                if (!asset) continue;
+                await storage.remove(objectKey(asset));
+                await transact(pool, async (db) => {
+                    if (workspace_id) await db.query("SELECT id FROM cloud_workspaces WHERE id = $1 FOR UPDATE", [workspace_id]);
+                    // 清理期间可能已经清空工作区或被另一实例结算，只按实际删除的行扣减一次。
+                    const result = await db.query("DELETE FROM cloud_workspace_assets WHERE id = $1 AND obsolete RETURNING *", [id]);
+                    const removed = result.rows[0];
+                    if (removed) await adjust(db, limits, removed.counted_in_workspace ? removed.workspace_id : null, -Number(removed.bytes));
+                });
+            } catch (error) {
+                cloudLog("warn", "云端协同对象清理失败，将在后续重试", cloudErrorFields(error));
+            }
         }
     }
 }

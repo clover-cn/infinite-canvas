@@ -169,11 +169,10 @@ export class SyncSettingsStore {
                 record_bytes = $6, members = $7, shared_workspaces = $8, link_seconds = $9,
                 requests_per_minute = $10, sweep_seconds = $11, updated_at = clock_timestamp()
             WHERE singleton = true
-            RETURNING *`,
+            RETURNING *, pg_notify('cloud_sync_events', '{"type":"settings"}')`,
             [next.enabled, next.registrationEnabled, next.workspaceBytes, next.totalBytes, next.assetBytes, next.recordBytes, next.members, next.sharedWorkspaces, next.linkSeconds, next.requestsPerMinute, next.sweepSeconds],
         );
         this.#current = rowToSettings(rows[0]);
-        await this.#pool.query("SELECT pg_notify('cloud_sync_events', $1)", [JSON.stringify({ type: "settings" })]).catch(() => {});
         for (const listener of this.#listeners) listener(this.#current, previous);
         return this.#current;
     }
