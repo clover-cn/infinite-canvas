@@ -30,7 +30,8 @@ type RecordsApi = {
     remove: (ids: string[]) => void;
 };
 
-export type LogOptions = { prompt: string; sessionId: string; references: ReferenceImage[]; onStarted?: () => void; onLog?: (log: CreateLog) => void; overrides?: Partial<AiConfig> };
+type OnProviderError = (error: unknown, slotId?: string) => void;
+export type LogOptions = { onProviderError?: OnProviderError; prompt: string; sessionId: string; references: ReferenceImage[]; onStarted?: () => void; onLog?: (log: CreateLog) => void; overrides?: Partial<AiConfig> };
 type ImageOutcome = { image: ImageLog["images"][number] } | { error: string };
 const savingVideoResults = new Set<string>();
 // 纯 Web 后台轮询跨页面卸载继续执行，全局按记录 ID 去重并向当前挂载的创作页广播更新。
@@ -119,7 +120,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         else broadcastRemove([log.id]);
     };
 
-    async function runImageLog(log: ImageLog, submit: ((slotId: string, signal: AbortSignal | undefined) => Promise<string>) | undefined, onStarted?: () => void) {
+    async function runImageLog(log: ImageLog, submit: ((slotId: string, signal: AbortSignal | undefined) => Promise<string>) | undefined, onStarted?: () => void, onProviderError?: OnProviderError) {
         const signal = pageSignal.current.signal;
         const sessionId = log.sessionId || "";
         const workKey = `image:${log.id}`;
@@ -176,6 +177,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 } catch (error) {
                     if (log.tasks && signal.aborted) return;
                     slotFailed = true;
+                    if (error instanceof ModelExecutionError) onProviderError?.(error.providerError, slot.id);
                     const text = error instanceof ModelExecutionError ? error.message : "图片生成未完成，请检查生成设置后重试。";
                     if (log.tasks && error instanceof ModelExecutionError && error.code === "MODEL_UNAVAILABLE") {
                         records.update(log.id, (current) => current.kind === "image" ? applyImageOutcome(current, slot.id, { error: text }, current.durationMs) : current);
@@ -232,10 +234,10 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 ? await requestEdit(requestConfig, options.prompt, log.references, requestOptions)
                 : await requestGeneration(requestConfig, options.prompt, requestOptions);
             return images[0].dataUrl;
-        }, options.onStarted);
+        }, options.onStarted, options.onProviderError);
     }
 
-    async function pollVideoLog(log: VideoLog, justSubmitted = false, immediate?: VideoGenerationResult) {
+    async function pollVideoLog(log: VideoLog, justSubmitted = false, immediate?: VideoGenerationResult, onProviderError?: OnProviderError) {
         const uiSignal = pageSignal.current.signal;
         const observeSignal = log.taskId && models.tasks ? uiSignal : undefined;
         if ((!immediate && (observeSignal?.aborted || !(log.taskId && models.tasks || log.task))) || activeVideoLogs.has(log.id) || savingVideoResults.has(log.id)) return false;
@@ -273,6 +275,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 delivery = makeVideoDelivery(log, { status: "success", video: await prepareVideoResult(log.generationId, result, log.createdAt) });
             } catch (error) {
                 if (observeSignal?.aborted && !received) return false;
+                if (error instanceof ModelExecutionError) onProviderError?.(error.providerError);
                 const pending = Boolean(log.task && !isVideoTaskFailed(error)) || Boolean(log.taskId && (received || isLocalVideoPending(error)));
                 const detail = error instanceof ModelExecutionError ? error.message : "视频生成未完成，请检查生成设置后重试。";
                 delivery = makeVideoDelivery(log, pending ? { status: "waiting", error: detail } : { status: "failed", error: detail });
@@ -360,6 +363,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 if (signal?.aborted) return;
                 submitOutcome = "error";
                 const pending = models.tasks && isLocalVideoPending(error);
+                if (error instanceof ModelExecutionError) options.onProviderError?.(error.providerError);
                 const detail = error instanceof ModelExecutionError ? error.message : "视频生成未完成，请检查生成设置后重试。";
                 await deliverVideo(log, makeVideoDelivery(log, pending ? { status: "waiting", error: detail } : { status: "failed", error: detail }));
                 if (!pageSignal.current.signal.aborted) toast.error(detail, workbenchMessageOptions.error);
@@ -372,7 +376,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 if (!pageSignal.current.signal.aborted) records.update(log.id, (current) => current.kind === "video" ? { ...current, task: remote } : current);
             }
             if (!task.result) submittingRecords.delete(log.id);
-            await pollVideoLog(log, true, task.result);
+            await pollVideoLog(log, true, task.result, options.onProviderError);
         } catch (error) {
             submitOutcome = "error";
             if (!pageSignal.current.signal.aborted) {
@@ -432,6 +436,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         } catch (error) {
             if (requestSignal?.aborted) return;
             workOutcome = "error";
+            if (error instanceof ModelExecutionError) options.onProviderError?.(error.providerError);
             const detail = error instanceof ModelExecutionError ? error.message : "音频生成未完成，请检查生成设置后重试。";
             try {
                 await saveAudioChange(log.id, log.generationId, Date.now() - log.createdAt, { status: "failed", error: detail });

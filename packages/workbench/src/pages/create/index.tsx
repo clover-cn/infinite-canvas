@@ -18,6 +18,7 @@ import { useGroupedImagePreview } from "@workbench/hooks/use-grouped-image-previ
 import { useReferenceImages } from "@workbench/hooks/use-reference-images";
 import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { useCreateGeneration } from "./use-create-generation";
+import { generationFailureNote } from "./create-agent-tools";
 import { isRuntimeOptionKey, type RuntimeOptions } from "./create-runtime-config";
 import { GenerationRecordDeletion, readGenerationRecords, submittingRecords } from "@workbench/services/generation-records";
 import { storage } from "@workbench/services/storage/runtime";
@@ -263,8 +264,10 @@ export default function CreatePage() {
         const patch = (updater: (current: Extract<CreateAgentItem, { role: "tool" }>) => Extract<CreateAgentItem, { role: "tool" }>) => agent.patchItem(agentThread.id, item.id, (current) => current.role === "tool" ? updater(current) : current);
         let logId: string | undefined;
         let linked = Promise.resolve();
+        const providerErrors = new Map<string, unknown>();
         const options = {
             prompt: text, sessionId: agentThread.id, references: kind === "audio" ? [] : selectedReferences, overrides,
+            onProviderError: (error: unknown, slotId = "") => providerErrors.set(slotId, error),
             onLog: (log: CreateLog) => {
                 logId = log.id;
                 linked = patch((current) => ({ ...current, logId: log.id })).catch((error) => console.error("[create-agent] save generation link", error));
@@ -297,13 +300,10 @@ export default function CreatePage() {
                 }))
                 : [];
             const completed = kind === "image" ? Boolean(imageLog?.images.length) : kind === "video" ? Boolean(videoLog?.video) : Boolean(audioLog?.audio);
-            const failureMessage = kind === "image"
-                ? imageLog?.slots.flatMap((slot) => slot.error ? [slot.error] : [])[0]
-                : kind === "video" ? videoLog?.error : audioLog?.error;
-            const failed = kind === "image" ? imageLog?.status === "failed" || (Boolean(failureMessage) && !imageLog?.images.length) : videoLog?.status === "failed" || audioLog?.status === "failed";
+            const failed = stored?.status === "failed" || (stored?.kind === "image" && stored.slots.some((slot) => slot.error));
             // 先把卡片状态与生成结果落盘，再启动续跑；续跑会以当前会话为快照，晚到的状态更新会被旧快照覆盖。
             await patch((current) => ({ ...current, status: "done", logId: logId ?? current.logId, ...(outputImages.length ? { outputs: outputImages } : {}) }));
-            if (!pageSignal.current.signal.aborted && (completed || failed)) {
+            if (!pageSignal.current.signal.aborted && stored && (completed || failed)) {
                 const nextItems = agentThread.items.map((current) => current.id === item.id && current.role === "tool"
                     ? { ...current, status: "done" as const, logId: logId ?? current.logId, ...(kind === "audio" ? {} : { references: selectedReferences }), ...(outputImages.length ? { outputs: outputImages } : {}) }
                     : current);
@@ -320,11 +320,11 @@ export default function CreatePage() {
                     ]),
                 );
                 const outputLabels = completed && outputImages.length ? describeAgentImages(outputImages, collectAgentImages(nextItems, legacyOutputs)) : [];
-                const nextReferences = completed && outputImages.length ? outputImages : selectedReferences;
-                const note = completed
+                const nextReferences = !failed && outputImages.length ? outputImages : selectedReferences;
+                const note = !failed
                     ? `用户已确认并完成了这次${label}生成，结果已写入创作记录${outputLabels.length ? `，生成结果编号：${outputLabels.join("、")}` : ""}。请继续执行规划中的后续步骤；${outputLabels.length ? "需要继续基于已有图片修改或生成视频时，请在 generate_image / generate_video 的 referenceIds 中传入对应编号" : "需要继续生成时直接创建新的待确认卡片"}。`
-                    : `用户确认了这次${label}生成，但生成失败了${failureMessage ? `：${failureMessage}` : ""}。请向用户说明原因并给出可执行的下一步（调整参数、更换模型或重试）；需要重试时重新创建待确认卡片，不要声称已经生成。`;
-                void agent.continueGeneration(agentThread.id, note, { references: nextReferences, carryError: failed && !completed });
+                    : generationFailureNote(stored, providerErrors, outputLabels);
+                void agent.continueGeneration(agentThread.id, note, { references: nextReferences, carryError: failed });
             }
         } catch (error) {
             console.error("[create-agent] confirm generation", error);

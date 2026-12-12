@@ -286,7 +286,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
     const continueGeneration = useCallback((sessionId: string, note: string, options: SendOptions) => {
         const current = threadsRef.current.find((thread) => thread.id === sessionId);
         if (!current || runRef.current || current.items.some((item) => item.role === "tool" && (item.status === "waiting" || item.status === "generating"))) return;
-        return send(sessionId, note, { ...options, visible: false, notice: "已确认生成，继续执行后续步骤。" });
+        return send(sessionId, note, { ...options, visible: false, notice: options.carryError ? "已将生成失败信息反馈给 Agent。" : "已确认生成，继续执行后续步骤。" });
     }, [send]);
 
     const stop = useCallback(() => runRef.current?.abort(), []);
