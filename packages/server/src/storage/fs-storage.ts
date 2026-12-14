@@ -90,6 +90,7 @@ export class FsStorage {
     }
 
     private queue: Promise<unknown> = Promise.resolve();
+    private assetWrites = new Map<string, Promise<void>>();
     private listeners = new Set<(event: StorageChange) => void>();
     private closing = false;
     private constructor(readonly directory: string, private readonly lock: FileHandle) {}
@@ -232,6 +233,10 @@ export class FsStorage {
 
     private commit<T>(operation: () => Promise<T>) {
         if (this.closing) return Promise.reject(new StorageError("STORAGE_UNAVAILABLE"));
+        return this.enqueue(operation);
+    }
+
+    private enqueue<T>(operation: () => Promise<T>) {
         const pending = this.queue.then(operation);
         this.queue = pending.catch(() => undefined);
         return pending;
@@ -260,7 +265,7 @@ export class FsStorage {
             if ((await this.read(collection, key))?.value) return;
             for (const { resource, blob } of install.files) {
                 const owner = resource.collection === "plugin-files" ? `plugin-files:${resource.owner}` : resource.collection;
-                await this.writeAsset(owner, resource.key, Readable.from(Buffer.from(await blob.arrayBuffer())), blob.type, clientId);
+                await this.writeAsset(owner, resource.key, Readable.from(Buffer.from(await blob.arrayBuffer())), blob.type, clientId, "archive");
             }
             if (target.kind === "canvas") {
                 for (const thread of target.threads) await this.replace("chats", { key: thread.id, value: thread }, clientId);
@@ -435,48 +440,71 @@ export class FsStorage {
         });
     }
 
-    private async writeAsset(collection: string, key: string, source: Readable, mime: string, clientId: string) {
+    /** 同一原件按调用顺序写入或删除，其他记录不等待网络传输。 */
+    private orderAsset(collection: string, key: string, operation: () => Promise<void>) {
+        if (this.closing) return Promise.reject(new StorageError("STORAGE_UNAVAILABLE"));
+        const id = this.recordPath(collection, key);
+        const pending = (this.assetWrites.get(id) ?? Promise.resolve()).then(operation);
+        const settled = pending.catch(() => {}).finally(() => {
+            if (this.assetWrites.get(id) === settled) this.assetWrites.delete(id);
+        });
+        this.assetWrites.set(id, settled);
+        return pending;
+    }
+
+    private async writeAsset(collection: string, key: string, source: Readable, mime: string, clientId: string, mode: "upload" | "sync" | "archive") {
         if (!isBinary(collection)) throw new StorageError("STORAGE_INVALID");
-        const previous = await this.read<{ mime: string }>(collection, key);
-        const oldFile = previous?.value ? this.binaryPath(collection, key, previous.value.mime) : undefined;
         const target = this.binaryPath(collection, key, mime), temporary = `${target}.${randomUUID()}.tmp`;
+        const publish = async () => {
+            if (mode === "sync") {
+                const existing = await this.openAsset(collection, key);
+                if (existing) {
+                    await existing.handle.close();
+                    return;
+                }
+            }
+            const previous = await this.read<{ mime: string }>(collection, key);
+            const oldFile = previous?.value ? this.binaryPath(collection, key, previous.value.mime) : undefined;
+            await rename(temporary, target);
+            await writeDiskJson(this.recordPath(collection, key), { key, value: { mime } });
+            if (oldFile && oldFile !== target) {
+                await rm(oldFile, { force: true }).catch((error) => logger.warn("清理已替换的旧素材失败", { collection, key, error }));
+            }
+            this.notify(collection, key, clientId);
+        };
         await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
         try {
             await pipeline(source, createWriteStream(temporary, { mode: 0o600 }));
-            await rename(temporary, target);
+            // 作品导入已在整体事务内，不能重复排队。关闭时允许已接收的上传完成提交。
+            if (mode === "archive") await publish();
+            else await this.enqueue(publish);
         } finally { await rm(temporary, { force: true }); }
-        await writeDiskJson(this.recordPath(collection, key), { key, value: { mime } });
-        // 只有新原件和索引都已写入，才能清理旧 MIME 对应的文件。
-        if (oldFile && oldFile !== target) {
-            await rm(oldFile, { force: true }).catch((error) => logger.warn("清理已替换的旧素材失败", { collection, key, error }));
-        }
-        this.notify(collection, key, clientId);
     }
 
     saveAsset(collection: string, key: string, source: Readable, mime: string, clientId: string) {
-        return this.commit(() => this.writeAsset(collection, key, source, mime, clientId));
+        return this.orderAsset(collection, key, () => this.writeAsset(collection, key, source, mime, clientId, "upload"));
     }
 
     saveLanAsset(collection: string, key: string, source: Readable, mime: string, clientId: string) {
-        return this.commit(async () => {
+        return this.orderAsset(collection, key, async () => {
             const existing = await this.openAsset(collection, key);
             if (existing) {
                 await existing.handle.close();
                 source.resume();
                 return;
             }
-            await this.writeAsset(collection, key, source, mime, clientId);
+            await this.writeAsset(collection, key, source, mime, clientId, "sync");
         });
     }
 
     removeAsset(collection: string, key: string, clientId: string) {
-        return this.commit(async () => {
+        return this.orderAsset(collection, key, () => this.enqueue(async () => {
             if (!isBinary(collection)) throw new StorageError("STORAGE_INVALID");
             const record = await this.read<{ mime: string }>(collection, key);
             await rm(this.recordPath(collection, key), { force: true });
             if (record?.value) await rm(this.binaryPath(collection, key, record.value.mime), { force: true });
             this.notify(collection, key, clientId);
-        });
+        }));
     }
 
     async openAsset(collection: string, key: string) {
@@ -500,6 +528,7 @@ export class FsStorage {
     async close() {
         this.closing = true;
         try {
+            await Promise.all(this.assetWrites.values());
             await this.queue;
         } finally {
             this.listeners.clear();
@@ -514,8 +543,9 @@ async function readFileSizes(directory: string, prefix = ""): Promise<Map<string
         const name = prefix ? `${prefix}/${entry.name}` : entry.name;
         if (entry.isDirectory()) {
             for (const [file, size] of await readFileSizes(directory, name)) files.set(file, size);
-        } else if (entry.isFile()) {
-            files.set(name, (await stat(path.join(directory, name))).size);
+        } else if (entry.isFile() && !name.endsWith(".tmp")) {
+            const size = await assetSize(path.join(directory, name));
+            if (size !== null) files.set(name, size);
         }
     }
     return files;
