@@ -220,7 +220,7 @@ export default function ImageCompare({ items, close, apply }: {
                 setLens({ x: views[i].x + (e.clientX - rect.left - w * (i + .5)) / dims[i].width,
                     y: views[i].y + (e.clientY - rect.top - h / 2) / dims[i].height });
                 setLocked(true);
-            }
+            }}
             onPointerMove={e => {
                 const map = pointers.current;
                 const prev = map.get(e.pointerId);
