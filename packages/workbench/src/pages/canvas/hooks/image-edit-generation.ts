@@ -13,7 +13,7 @@ import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { models } from "@workbench/services/api/models/runtime";
 import type { WorkOutcome } from "@workbench/stores/use-work-status-store";
 import { buildAngleLabel, buildAnglePrompt, buildGenerationConfig, isGenerationCanceled } from "@workbench/lib/canvas/canvas-generation-helpers";
-import { buildImageGenerationMetadata, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
+import { buildImageGenerationMetadata, imageGenerationSnapshot, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { executeCommand } from "@workbench/lib/plugins/commands";
@@ -127,6 +127,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             signal.throwIfAborted();
             await executeCommand(nodeOpenPanel, { nodeId: childId }, { scope: context.scope, signal, session });
             if (config) {
+                const generationSnapshot = imageGenerationSnapshot(config, prompt, "edit");
                 const options = generation.task.options(childId, node.id, signal);
                 const image = (await requestEdit(config, prompt, references, options))[0];
                 signal.throwIfAborted();
@@ -134,7 +135,12 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                     checkNodes();
                     signal.throwIfAborted();
                     const imageSize = fitNodeSize(uploaded.width, uploaded.height, size.width, size.height);
-                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: { ...item.metadata, ...imageMetadata(uploaded, options.taskId ?? childId), prompt, ...generationMetadata } } : item);
+                    const media = imageMetadata(uploaded, options.taskId ?? childId);
+                    const slot = { id: childId, generationSnapshot, status: "success" as const, content: uploaded.url ?? "", storageKey: uploaded.storageKey,
+                        naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType, aiGenerated: media.aiGenerated };
+                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: {
+                        ...item.metadata, ...media, prompt, ...generationMetadata, images: [slot], primaryImageId: childId,
+                    } } : item);
                 }, () => { resultAccepted = true; });
                 if (!applied) throw new PluginError("PLUGIN_NOT_FOUND");
                 signal.throwIfAborted();

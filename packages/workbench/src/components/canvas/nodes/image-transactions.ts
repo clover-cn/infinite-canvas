@@ -57,6 +57,7 @@ export function buildImageSlotCopy(node: ReadonlyCanvasNode, slotId: string, id:
         position: { x: node.position.x + node.width * 2 + 96, y: node.position.y + (node.height - size.height) / 2 },
         ...size,
         metadata: {
+            images: [{ ...image }], primaryImageId: image.id,
             content: image.content,
             storageKey: image.storageKey,
             aiGenerated: image.aiGenerated,

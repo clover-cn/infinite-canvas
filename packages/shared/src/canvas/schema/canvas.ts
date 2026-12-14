@@ -14,6 +14,10 @@ export type CanvasGenerationMode = z.infer<typeof generationModeSchema>;
 export type CanvasImageGenerationType = "generation" | "edit";
 const aiMediaProofSchema = z.object({ id: z.string(), resource: z.string() });
 export const nodeImageSchema = z.object({
+    generationSnapshot: z.object({
+        model: z.string(), prompt: z.string(), generationType: z.enum(["generation", "edit"]),
+        size: z.string().optional(), quality: z.string().optional(), background: z.string().optional(),
+    }).readonly().optional(),
     aiGenerated: aiMediaProofSchema.optional(),
     id: z.string(), status: nodeStatusSchema, errorDetails: z.string().optional(), content: z.string(),
     storageKey: z.string().optional(), naturalWidth: z.number(), naturalHeight: z.number(), bytes: z.number(), mimeType: z.string(),

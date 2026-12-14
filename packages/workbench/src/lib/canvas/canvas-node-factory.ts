@@ -50,6 +50,12 @@ export function canvasMediaReferences(kind: CanvasMediaReference["kind"], items:
     return references;
 }
 
+/** 只记录本次请求可公开的图片参数。 */
+export function imageGenerationSnapshot(config: AiConfig, prompt: string, generationType: CanvasImageGenerationType) {
+    const { model, size, quality, background } = config;
+    return { model, prompt, generationType, size, quality, background };
+}
+
 export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[]): CanvasNodeMetadata {
     return {
         generationType: type,
