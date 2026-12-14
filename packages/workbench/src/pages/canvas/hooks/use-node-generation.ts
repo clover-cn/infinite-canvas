@@ -894,7 +894,9 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                             metadata: {
                                 ...item.metadata,
                                 ...(makePrimary ? { ...imageMetadata(uploadedImage), aiGenerated: retryImage.aiGenerated } : { status: NODE_STATUS_SUCCESS }),
-                                images: item.metadata?.images?.map((current) => (current.id === retryImage.id ? retryImage : current)),
+                                images: item.metadata?.images?.some(current => current.id === retryImage.id)
+                                    ? item.metadata.images.map(current => current.id === retryImage.id ? retryImage : current)
+                                    : [retryImage, ...(item.metadata?.images ?? [])],
                                 primaryImageId: makePrimary ? retryImage.id : item.metadata?.primaryImageId,
                                 prompt,
                                 ...generationMetadata,

@@ -68,6 +68,7 @@ export default function ImageCompare({ items, close, apply }: {
         setBlind(true);
         setOrder(next);
         setWinner(undefined);
+        setConfirmation(undefined);
         setA(0);
         setB(1);
         setViews([center, center]);
@@ -88,12 +89,13 @@ export default function ImageCompare({ items, close, apply }: {
     const pointers = useRef(new Map<number, Point>());
     const side = useRef(0);
     const [busy, setBusy] = useState(false);
+    const [confirmation, setConfirmation] = useState<number>();
     const sources = [useOriginal(order[a]), useOriginal(order[b])];
     const each = mode === "并排" && !flash;
     const w = box.w / (each ? 2 : 1);
     const h = box.h;
     const dims = sources.map((src, i) => {
-        const { width = 1, height = 1 } = src?.url ? src : {};
+        const width = src?.width || 1, height = src?.height || 1;
         const view = views[i];
         const k = view.zoom * (view.actual ? 1 / box.dpr : Math.min(w / width, h / height));
         return { width: width * k, height: height * k };
@@ -119,19 +121,27 @@ export default function ImageCompare({ items, close, apply }: {
         const el = dialog.current!;
         el.showModal();
         const resize = () => setBox({ w: stage.current!.clientWidth, h: stage.current!.clientHeight, dpr: devicePixelRatio });
+        let query: MediaQueryList;
+        function density() {
+            resize();
+            query = matchMedia("(resolution: " + devicePixelRatio + "dppx)");
+            query.addEventListener("change", density, { once: true });
+        }
+        density();
         const observer = new ResizeObserver(resize);
         observer.observe(stage.current!);
         window.addEventListener("resize", resize);
-        return () => { observer.disconnect(); window.removeEventListener("resize", resize); el.close(); };
+        return () => { query.removeEventListener("change", density); observer.disconnect(); window.removeEventListener("resize", resize); el.close(); };
     }, []);
     useEffect(() => {
         const blur = () => { setFlash(false); pointers.current.clear(); };
         function key(e: KeyboardEvent) {
             if (e.key === "Tab") return;
+            if (confirmation != null && e.key !== "Escape") { e.stopImmediatePropagation(); return; }
             e.stopImmediatePropagation();
             if (e.code === "Space") { e.preventDefault(); setFlash(e.type === "keydown"); }
             if (e.type !== "keydown") return;
-            if (e.key === "Escape") { e.preventDefault(); if (details) setDetails(false); else close(); }
+            if (e.key === "Escape") { e.preventDefault(); if (confirmation != null) setConfirmation(undefined); else if (details) setDetails(false); else close(); }
             if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLElement && e.target.getAttribute("role") === "slider")) {
                 if (e.key === "ArrowLeft" || e.key === "ArrowRight") setSplit(s => Math.min(100, Math.max(0, s + (e.key === "ArrowLeft" ? -1 : 1))));
                 return;
@@ -152,6 +162,7 @@ export default function ImageCompare({ items, close, apply }: {
     const active = (on: boolean) => on ? { background: theme.toolbar.activeBg } : undefined;
     async function choose(index: number) {
         if (blind) { setWinner(index); return; }
+        if (confirmation !== index) { setConfirmation(index); return; }
         setBusy(true);
         try { await apply(order[index]); close(); }
         catch { toast.error("图片已失效或操作失败"); }
@@ -202,7 +213,14 @@ export default function ImageCompare({ items, close, apply }: {
                 e.currentTarget.setPointerCapture(e.pointerId);
             }}
             onLostPointerCapture={e => pointers.current.delete(e.pointerId)}
-            onContextMenu={e => { e.preventDefault(); setLens(lens ?? views[side.current]); setLocked(true); }}
+            onContextMenu={e => {
+                e.preventDefault();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const i = each && e.clientX - rect.left >= w ? 1 : 0;
+                setLens({ x: views[i].x + (e.clientX - rect.left - w * (i + .5)) / dims[i].width,
+                    y: views[i].y + (e.clientY - rect.top - h / 2) / dims[i].height });
+                setLocked(true);
+            }
             onPointerMove={e => {
                 const map = pointers.current;
                 const prev = map.get(e.pointerId);
@@ -242,7 +260,7 @@ export default function ImageCompare({ items, close, apply }: {
             </div>}
             {lens && sources.map((src, i) => src?.url && <div key={i} className="pointer-events-none absolute bottom-3 size-32 overflow-hidden rounded-full border" style={{
                 left: i ? "52%" : undefined, right: i ? undefined : "52%", background: theme.node.panel, borderColor: theme.node.stroke }}>
-                <img alt="" src={src.url} className="absolute left-1/2 top-1/2 max-w-none" style={{ width: src.width * 2 / box.dpr, transform: "translate(" + -100 * lens.x + "%," + -100 * lens.y + "%)" }}/>
+                <img alt="" src={src.url} className="absolute left-1/2 top-1/2 max-w-none" style={{ width: src.width * 2 / box.dpr, height: src.height * 2 / box.dpr, transform: "translate(" + -100 * lens.x + "%," + -100 * lens.y + "%)" }}/>
                 <span className="absolute left-1/2 bottom-1">{i ? "B" : "A"}</span>
             </div>)}
         </div>
@@ -256,6 +274,13 @@ export default function ImageCompare({ items, close, apply }: {
             {lens && <button className={button} style={active(locked)} onClick={() => setLocked(!locked)}>固定</button>}
             <button className={button + " touch-none select-none"} onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); setFlash(true); }} onLostPointerCapture={() => setFlash(false)}>按住闪切</button>
         </div>
+        {confirmation != null && <div role="alertdialog" aria-label="应用选择" className="absolute inset-0 z-20 grid place-items-center" style={{ background: theme.canvas.selectionFill }}>
+            <div className="rounded-xl p-5 shadow-lg" style={{ background: theme.node.panel }}>
+                <p className="mb-3">{order[confirmation].read ? "向桌面推荐" : items[0].nodeId === items[1].nodeId ? "设为主图" : "定位并选中"} #{confirmation + 1} · {order[confirmation].title}？</p>
+                <button className={button} disabled={busy} onClick={() => setConfirmation(undefined)}>取消</button>
+                <button className={button} disabled={busy} onClick={() => void choose(confirmation)}>确认</button>
+            </div>
+        </div>}
         <footer className="flex items-center gap-2 px-3 pb-3">
             <button className={button + " shrink-0"} disabled={busy || !sources[0]?.url} onClick={() => void choose(a)}>选 A</button>
             <div className="flex flex-1 gap-2 overflow-x-auto">

@@ -98,6 +98,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             if (targetLost || event.removedNodeIds?.includes(nodeId)) controller.abort(new PluginError("PLUGIN_INACTIVE"));
         });
         try {
+            const generationSnapshot = config ? imageGenerationSnapshot(config, prompt, "edit") : undefined;
             let generationMetadata: ReturnType<typeof buildImageGenerationMetadata> | undefined;
             const image = mask && await prepareImage(mask.maskDataUrl, signal);
             {
@@ -110,7 +111,10 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                     references.push({ id: maskId, name: "mask.png", type: image.mimeType || "image/png", dataUrl: image.url, storageKey: image.storageKey });
                 }
                 generationMetadata = config ? buildImageGenerationMetadata("edit", config, 1, references) : undefined;
-                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: generate ? { prompt, status: "loading", ...generationMetadata } : { prompt } });
+                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: generate ? {
+                    prompt, status: "loading", ...generationMetadata,
+                    images: [{ id: childId, generationSnapshot, status: "loading", content: "", bytes: 0, naturalWidth: 0, naturalHeight: 0, mimeType: "" }],
+                } : { prompt } });
                 signal.throwIfAborted();
                 if (generate) {
                     generation.startGenerationRequest(childId, node.id, childId, controller, context.signal);
@@ -127,8 +131,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             signal.throwIfAborted();
             await executeCommand(nodeOpenPanel, { nodeId: childId }, { scope: context.scope, signal, session });
             if (config) {
-                const generationSnapshot = imageGenerationSnapshot(config, prompt, "edit");
-                const options = generation.task.options(childId, node.id, signal);
+                const options = generation.task.options(childId, node.id, signal, childId);
                 const image = (await requestEdit(config, prompt, references, options))[0];
                 signal.throwIfAborted();
                 const applied = await generation.applyImageResult({ nodeId: childId, signal, taskId: options.taskId }, image.dataUrl, (nodes, uploaded) => {
@@ -152,7 +155,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             if (generate && created && !resultAccepted && !canceled) {
                 workOutcome = "error";
                 const errorDetails = error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error);
-                updateCanvasProjectNodes(session.projectId, (nodes) => nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails } } : item));
+                updateCanvasProjectNodes(session.projectId, (nodes) => nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails, images: undefined } } : item));
             }
             throw error;
         } finally {
@@ -165,7 +168,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 if (!session.signal.aborted) generation.setRunningNodeId((value) => value === childId ? null : value);
                 if (canceled && !targetLost && !session.signal.aborted) {
                     const pending = session.getSnapshot().nodes.find((item) => item.id === childId);
-                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined, images: undefined } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
                 }
             }
         }
