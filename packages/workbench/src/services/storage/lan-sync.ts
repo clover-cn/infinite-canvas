@@ -831,7 +831,7 @@ function connect(connection: Connection, preloadedWorkspace?: CloudWorkspaceStat
     else void watch(connection, signal);
 }
 
-function waitForReconnect(signal: AbortSignal, delayMs = 3000, wakeOnline = false) {
+export function waitForReconnect(signal: AbortSignal, delayMs = 3000, wakeOnline = false) {
     return new Promise<void>((resolve) => {
         const retry = setTimeout(stop, delayMs);
         function stop() {

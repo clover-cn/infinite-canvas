@@ -1,3 +1,5 @@
+import { nativeAppVersion, nativeDeviceDetails } from "@workbench/services/workbench-device";
+import { waitForReconnect } from "@workbench/services/storage/lan-sync";
 import { createParser } from "eventsource-parser";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ScanLine, Smartphone } from "lucide-react";
@@ -118,12 +120,29 @@ export function MobileCapture() {
         if (!device) return;
         const controller = new AbortController();
         const { signal } = controller;
+        let known: Set<string> | undefined;
+        const announce = (row: CaptureResult) => {
+            if (alerts && known && !known.has(row.id)) bridge?.postMessage?.(JSON.stringify({ id: row.id, message: row.title + " · " + resultStatus(row) }));
+            known?.add(row.id);
+        };
         const load = async () => {
-            const rows = await (await request(device, "results", undefined, undefined, undefined, signal)).json();
-            if (!signal.aborted) setResults(rows);
+            const rows: CaptureResult[] = await (await request(device, "results", undefined, undefined, undefined, signal)).json();
+            signal.throwIfAborted();
+            for (const row of rows) announce(row);
+            known = new Set(rows.map(r => r.id));
+            setResults(rows);
+            return rows[0]?.id ?? "empty";
         };
         async function listen(host: Device) {
-            await load();
+            let last = await load();
+            if (nativeAppVersion?.platform === "harmony" && (nativeDeviceDetails?.apiLevel ?? 0) < 20) {
+                setConnected(true);
+                while (!signal.aborted) {
+                    await request(host, "changes/" + last, undefined, undefined, undefined, signal);
+                    last = await load();
+                }
+                return;
+            }
             const stream = await request(host, "events", undefined, undefined, undefined, signal);
             const reader = stream.body!.getReader();
             const decoder = new TextDecoder();
@@ -136,7 +155,7 @@ export function MobileCapture() {
                 if (event.type !== "result") return;
                 const row: CaptureResult = event.result;
                 setResults(prev => [row, ...prev.filter(r => r.id !== row.id)]);
-                if (alerts) bridge?.postMessage?.(JSON.stringify({ id: row.id, message: row.title + " · " + resultStatus(row) }));
+                announce(row);
             } });
             while (!signal.aborted) {
                 const part = await reader.read();
@@ -144,7 +163,14 @@ export function MobileCapture() {
                 parser.feed(decoder.decode(part.value, { stream: true }));
             }
         }
-        void listen(device).catch(() => {}).finally(() => { if (!signal.aborted) setConnected(false); });
+        async function watch(host: Device) {
+            for (; !signal.aborted; await waitForReconnect(signal)) {
+                try { await listen(host); }
+                catch { if (signal.aborted) return; }
+                if (!signal.aborted) setConnected(false);
+            }
+        }
+        void watch(device);
         return () => { controller.abort(); setConnected(false); };
     }, [device, epoch, alerts, bridge]);
     useEffect(() => {

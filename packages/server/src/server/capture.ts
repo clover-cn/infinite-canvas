@@ -88,6 +88,25 @@ export class CaptureHost {
             return next;
         };
         const streams = new Map<Response, string>();
+        const waiting = new Map<Response, string>();
+        const wake = (ids?: string[]) => {
+            for (const [res, id] of waiting) if (!ids || ids.includes(id)) {
+                waiting.delete(res);
+                res.sendStatus(204);
+            }
+        };
+        // 不支持事件流的移动端只等待变化信号，实际结果仍按设备权限读取。
+        remote.get(root + "/changes/:last", async (req, res) => {
+            const device = access.syncDevice(req)!;
+            waiting.set(res, device.id);
+            device.streams.add(res);
+            res.once("close", () => { waiting.delete(res); device.streams.delete(res); });
+            const latest = (await read()).find(e => e.devices.includes(device.id));
+            if (waiting.has(res) && (latest?.result.id ?? "empty") !== req.params.last) {
+                waiting.delete(res);
+                res.sendStatus(204);
+            }
+        });
         remote.get(root + "/events", (req, res) => {
             const device = access.syncDevice(req)!;
             device.streams.add(res);
@@ -98,6 +117,7 @@ export class CaptureHost {
         });
         local.delete("/results", async (_req, res) => {
             await update(() => []);
+            wake();
             for (const stream of streams.keys()) stream.write('data: {"type":"clear"}\n\n');
             res.sendStatus(204);
         });
@@ -107,6 +127,7 @@ export class CaptureHost {
             const ids = access.list().map(d => d.id).filter(id => devices.includes(id));
             if (!ids.length) return void res.sendStatus(409);
             await update(rows => [{ devices: ids, result }, ...rows.filter(r => r.result.id !== result.id)]);
+            wake(ids);
             for (const [stream, id] of streams) if (ids.includes(id)) stream.write("data: " + JSON.stringify({ type: "result", result }) + "\n\n");
             res.sendStatus(204);
         });
