@@ -80,7 +80,7 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
         listeners.set(name, callbacks);
         async function read(key: string) {
             const record = await (await request(`${endpoint}/${encodeURIComponent(key)}`)).json() as StorageRecord | null;
-            remember(name, key, record?.revision);
+            if (name !== "projects") remember(name, key, record?.revision);
             return record;
         }
         async function list() {
@@ -124,7 +124,7 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
                 const records = await list();
                 let index = 0;
                 for (const record of records) {
-                    remember(name, record.key, record.revision);
+                    if (name !== "projects") remember(name, record.key, record.revision);
                     if (record.value === null) continue;
                     const value = binary ? await (await request(`/api/assets/${encodeURIComponent(name)}/${encodeURIComponent(record.key)}`)).blob() : record.value;
                     const returned = iterator(value as T, record.key, ++index);
@@ -173,6 +173,11 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
         },
         kind: "server", state, projects: {
             ...collection("projects"),
+            snapshots: {
+                async list() { return (await request("/api/storage/projects")).json(); },
+                async read(key) { return (await request(`/api/storage/projects/${encodeURIComponent(key)}`)).json(); },
+                accept(key, revision) { remember("projects", key, revision); },
+            },
             deleteProject(key, deletion) {
                 return writeInOrder("projects", async () => {
                     const response = await request(`/api/storage/projects/${encodeURIComponent(key)}`, {

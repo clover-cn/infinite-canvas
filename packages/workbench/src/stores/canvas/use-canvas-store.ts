@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { nanoid } from "nanoid";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { canvasDocumentSchema, type CanvasDocument, type PluginProjectDomainRecord } from "@infinite-canvas/shared/canvas/schema/canvas";
-import { serializeCanvasDocument, StorageError } from "@infinite-canvas/shared/storage-data";
+import { serializeCanvasDocument, StorageError, type StorageRecord } from "@infinite-canvas/shared/storage-data";
 import { sameLanValue } from "@infinite-canvas/shared/lan-sync";
 import { reportStorageError } from "@workbench/services/storage/status";
 import { mergeCanvasDraft } from "./merge-canvas-draft";
@@ -50,6 +50,7 @@ export type CanvasStore = {
 export const initialPreferences = { viewport: { x: 0, y: 0, k: 1 }, backgroundMode: "lines" as CanvasBackgroundMode, showImageInfo: false };
 type ProjectWrite = { base: string; project: CanvasProject | null; revision: number; commit?: CanvasSaveCommit; deletedAt?: string };
 type PreferenceValue = typeof initialPreferences | CanvasDeletedProject[];
+type ProjectBatch = { read: number; records: Map<string, StorageRecord<CanvasDocument>> };
 
 function documentOf(project: CanvasProject) {
     const { viewport, backgroundMode, showImageInfo, ...document } = project;
@@ -299,14 +300,15 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
     async function readDeletions() {
         return projects.tombstones ? (await projects.tombstones()).map(({ key, deletedAt }) => ({ id: key, deletedAt })) : await preferences.getItem<CanvasDeletedProject[]>("deletedProjects") ?? [];
     }
-    async function refreshDocument(id: string, discard: boolean) {
+    async function refreshDocument(id: string, discard: boolean, batch?: ProjectBatch) {
         const epoch = deletionEpoch;
         if (store.getState().projectDeletions[id]) {
             if (discard) throw new StorageError("STORAGE_UNAVAILABLE");
             return;
         }
         if (!discard && pendingLocal(id)) return;
-        const read = ++sequence;
+        const read = batch?.read ?? ++sequence;
+        if (batch && stale(id, read)) return;
         latest.set(id, read);
         if (discard) {
             clearTimeout(timers.get(id));
@@ -318,17 +320,29 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
         let document: CanvasDocument | null;
         let restored: CanvasProject | null;
         let marker: CanvasDeletedProject | undefined;
+        let record: StorageRecord<CanvasDocument> | null | undefined;
         try {
-            document = await projects.getItem<CanvasDocument>(id);
+            if (projects.snapshots) {
+                record = batch ? batch.records.get(id) : await projects.snapshots.read(id);
+                document = record?.value ?? null;
+                if (record?.deletedAt) marker = { id, deletedAt: record.deletedAt };
+            } else {
+                document = await projects.getItem<CanvasDocument>(id);
+                marker = (await readDeletions()).find((item) => item.id === id);
+            }
+            if (superseded()) return;
+            if (!discard && JSON.stringify(document) === saved.get(id) && marker?.deletedAt === store.getState().deletedProjects.find((item) => item.id === id)?.deletedAt) {
+                projects.snapshots?.accept(id, record?.revision);
+                return;
+            }
             restored = document === null ? null : await restore(document);
-            marker = (await readDeletions()).find((item) => item.id === id);
         } catch (error) {
             if (superseded()) return;
             throw error;
         }
         if (discard && deletionEpoch !== epoch) throw new StorageError("STORAGE_UNAVAILABLE");
         if (superseded()) return;
-        if (!discard && JSON.stringify(document) === saved.get(id) && marker?.deletedAt === store.getState().deletedProjects.find((item) => item.id === id)?.deletedAt) return;
+        projects.snapshots?.accept(id, record?.revision);
         if (discard) latest.set(id, ++sequence);
         dirty.delete(id);
         failed.delete(id);
@@ -350,10 +364,10 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
         }));
         refreshStatus(id);
     }
-    async function refreshExternal(id: string) {
+    async function refreshExternal(id: string, batch?: ProjectBatch) {
         if (pendingLocal(id)) { externalChanges.add(id); return; }
         externalChanges.delete(id);
-        try { await refreshDocument(id, false); }
+        try { await refreshDocument(id, false, batch); }
         catch { store.setState({ loadError: "暂时无法读取其他页面的修改，请稍后重试。" }); }
     }
     const store = create<CanvasStore>((set, get) => ({
@@ -365,10 +379,11 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
             const protectedIds = new Set([...dirty.keys(), ...pending.keys(), ...dirtyPreferences.keys(), ...pendingPreferences.keys(), ...deletionTargets, ...pendingDeletions.keys(), ...discarding.keys(), ...Object.keys(get().projectDeletions)]);
             const keep = (id: string) => protectedIds.has(id) || stale(id, read) || pendingLocal(id);
             loading = (async () => {
-                const documents: CanvasDocument[] = [];
-                await projects.iterate<CanvasDocument, void>((document) => { documents.push(document); });
+                const records = await projects.snapshots?.list();
+                const documents = records?.flatMap((row) => row.value ? [row.value] : []) ?? [];
+                if (!records) await projects.iterate<CanvasDocument, void>((document) => { documents.push(document); });
                 const restored = await Promise.allSettled(documents.map(restore));
-                const markers = await readDeletions();
+                const markers = records ? records.flatMap((row) => row.value === null && row.deletedAt ? [{ id: row.key, deletedAt: row.deletedAt }] : []) : await readDeletions();
                 const state = get();
                 const deletedProjects = [...state.deletedProjects.filter((item) => keep(item.id)), ...markers.filter((item) => !keep(item.id))];
                 const deletedIds = new Set(deletedProjects.map((item) => item.id));
@@ -385,7 +400,11 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
                     if (deletedIds.has(id)) projectDeletions[id] = "error";
                     saveStatus[id] = deletedIds.has(id) ? "error" : "saved";
                 });
-                for (const project of state.projects) if (!keep(project.id) && !loadedIds.has(project.id)) saved.set(project.id, "null");
+                for (const project of state.projects) if (!keep(project.id) && !loadedIds.has(project.id)) {
+                    saved.set(project.id, "null");
+                    projects.snapshots?.accept(project.id);
+                }
+                for (const row of records ?? []) if (!keep(row.key)) projects.snapshots?.accept(row.key, row.revision);
                 for (const document of documents) if (loadedIds.has(document.id)) saved.set(document.id, JSON.stringify(document));
                 set({ projects: visible.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), deletedProjects, projectDeletions, saveStatus, hydrated: true, loadError: "" });
             })().catch(() => {
@@ -552,6 +571,19 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
     projects.subscribe?.((key) => {
         void (async () => {
             await initialized;
+            if (key === null && projects.snapshots) {
+                // 在请求前固定读取顺序，避免慢响应覆盖期间完成的保存或刷新。
+                const read = ++sequence;
+                const ids = new Set([...store.getState().projects, ...store.getState().deletedProjects].map((project) => project.id));
+                const protectedIds = new Set([...ids, ...dirty.keys(), ...pending.keys(), ...pendingDeletions.keys(), ...discarding.keys()].filter(pendingLocal));
+                const records = new Map((await projects.snapshots.list()).map((row) => [row.key, row]));
+                for (const id of records.keys()) ids.add(id);
+                for (const id of ids) {
+                    if (stale(id, read)) continue;
+                    await refreshExternal(id, protectedIds.has(id) ? undefined : { read, records });
+                }
+                return;
+            }
             const keys = new Set(key ? [key] : store.getState().projects.map((project) => project.id));
             if (key === null) await projects.iterate<CanvasDocument, void>((document) => { keys.add(document.id); });
             for (const id of keys) await refreshExternal(id);
