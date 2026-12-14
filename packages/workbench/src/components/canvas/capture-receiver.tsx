@@ -410,22 +410,13 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     return <>
         <button
             type="button"
-            className={cn(
-                "relative inline-flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10",
-                ready && "bg-black/5 text-foreground dark:bg-white/10",
-            )}
-            title={ready ? `手机采集 · 正在接收（${title}）` : "手机采集"}
+            className="inline-flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+            title="手机采集"
             aria-label="手机采集"
             aria-pressed={ready}
             onClick={() => setOpen(true)}
         >
             <Smartphone className="size-[18px]" />
-            {ready && (
-                <span className="pointer-events-none absolute right-1.5 top-1.5 flex size-2">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
-                    <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
-                </span>
-            )}
         </button>
 
         <CanvasDialog

@@ -172,44 +172,20 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
     </CanvasDialog>;
 }
 
-type CaptureStatus = { connected: boolean; targetTitle?: string };
-let captureStatus: CaptureStatus = { connected: false };
-const captureStatusListeners = new Set<() => void>();
-function setCaptureStatus(next: CaptureStatus) {
-    if (captureStatus.connected === next.connected && captureStatus.targetTitle === next.targetTitle) return;
-    captureStatus = next;
-    for (const listener of captureStatusListeners) listener();
-}
-const subscribeCaptureStatus = (listener: () => void) => {
-    captureStatusListeners.add(listener);
-    return () => { captureStatusListeners.delete(listener); };
-};
-const getCaptureStatus = () => captureStatus;
-
 export function CaptureButton({ className, style }: { className?: string; style?: CSSProperties } = {}) {
-    const status = useSyncExternalStore(subscribeCaptureStatus, getCaptureStatus);
-    const label = status.connected
-        ? (status.targetTitle ? `灵感采集 · 已连接（${status.targetTitle}）` : "灵感采集 · 已连接")
-        : "灵感采集";
     return (
         <button
             type="button"
             className={cn(
-                "relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10",
+                "inline-flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10",
                 className,
             )}
             style={style}
-            aria-label={label}
-            title={label}
+            aria-label="灵感采集"
+            title="灵感采集"
             onClick={() => window.dispatchEvent(new Event("open-capture"))}
         >
             <Smartphone className={className ? "size-4" : "size-[18px]"} />
-            {status.connected && (
-                <span className="pointer-events-none absolute right-0.5 top-0.5 flex size-2">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
-                    <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
-                </span>
-            )}
         </button>
     );
 }
@@ -246,11 +222,6 @@ export function MobileCapture() {
     const [connected, setConnected] = useState(false);
     const current = results.find(r => r.id === selected);
     const unreadCount = results.filter(r => !seen.includes(r.id)).length;
-
-    useEffect(() => {
-        setCaptureStatus({ connected: Boolean(device && (connected || target)), targetTitle: target?.title });
-    }, [device, connected, target]);
-    useEffect(() => () => setCaptureStatus({ connected: false }), []);
 
     useEffect(() => {
         void storage.state.getItem<string[]>("captureSeen").then(ids => setSeen(ids ?? []));
