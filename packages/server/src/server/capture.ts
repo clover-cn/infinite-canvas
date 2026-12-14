@@ -21,7 +21,13 @@ export class CaptureHost {
             if (!req.path.startsWith(root + "/")) return next("router");
             access.guard(req, res, next);
         });
-        remote.post(root + "/pair", express.json({ limit: "30mb" }), access.syncPair);
+        remote.post(root + "/pair", express.json({ limit: "30mb" }), (req, res, next) => {
+            if (!this.target) return void res.sendStatus(409);
+            res.once("finish", () => {
+                if (res.statusCode === 200) this.stream?.write('data: {"type":"paired"}\n\n');
+            });
+            return access.syncPair(req, res, next);
+        });
         remote.get(root + "/target", (_req, res) => res.json(this.target ?? null));
         const local = this.local;
         const json = express.json({ limit: "30mb" });
@@ -124,11 +130,20 @@ export class CaptureHost {
         });
         local.get("/devices", (_req, res) => res.json(access.list()));
         local.delete("/devices/:id", async (req, res) => {
+            for (const [stream, id] of streams) {
+                if (id === req.params.id) stream.write('data: {"type":"revoked"}\n\n');
+            }
             await access.revoke(req.params.id);
             res.json(access.list());
         });
-        local.post("/pairing", async (_req, res) => res.json(await access.pairing()));
-        local.delete("/pairing", (_req, res) => { access.cancelPairing(); res.sendStatus(204); });
+        local.post("/pairing", async (req, res) => {
+            if (!this.target || this.target.captureSessionId !== req.body?.id) return void res.sendStatus(409);
+            res.json(await access.pairing());
+        });
+        local.delete("/pairing", (req, res) => {
+            if (this.target?.captureSessionId === req.body?.id) access.cancelPairing();
+            res.sendStatus(204);
+        });
         local.get("/listen", (req, res) => {
             if (req.get("sec-fetch-site") !== "same-origin") return void res.sendStatus(403);
             const { clientId, projectId, captureSessionId, title } = req.query;

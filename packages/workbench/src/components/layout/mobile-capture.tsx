@@ -22,7 +22,8 @@ async function request(device: Device, path: string, data?: object, photo?: Phot
     const response = await network.request!(device.address + "/api/lan/capture/" + path, {
         method: photo ? "PUT" : data ? "POST" : "GET", headers, body: data ? JSON.stringify(data) : undefined, signal,
     }, "lan-capture", { lanFingerprint: device.fingerprint, parts: photo ? [{ file: { collection: "images", key: photo.key } }] : undefined });
-    if (!response.ok) throw new Error(response.status === 401 ? "请重新配对" : response.status === 409 ? "目标已改变或暂停，请重新确认画布" : "采集请求失败");
+    if (response.status === 401) { window.dispatchEvent(new Event("capture-revoked")); throw new Error("请重新配对"); }
+    if (!response.ok) throw new Error(response.status === 409 ? "目标已改变或暂停，请重新确认画布" : "采集请求失败");
     return response;
 }
 
@@ -100,10 +101,18 @@ export function MobileCapture() {
     useEffect(() => {
         void storage.state.getItem<string[]>("captureSeen").then(ids => setSeen(ids ?? []));
         void storage.state.getItem<boolean>("captureAlerts").then(value => setAlerts(Boolean(value)));
+        const revoke = () => {
+            setResults([]);
+            setSelected(undefined);
+            setTarget(undefined);
+            setDevice(undefined);
+            void storage.state.removeItem("captureDevice").catch(error);
+        };
+        window.addEventListener("capture-revoked", revoke);
         const resume = () => { if (document.visibilityState === "visible") setEpoch(n => n + 1); };
         window.addEventListener("online", resume);
         document.addEventListener("visibilitychange", resume);
-        return () => { window.removeEventListener("online", resume); document.removeEventListener("visibilitychange", resume); };
+        return () => { window.removeEventListener("capture-revoked", revoke); window.removeEventListener("online", resume); document.removeEventListener("visibilitychange", resume); };
     }, []);
     useEffect(() => {
         if (!device) return;
@@ -122,7 +131,8 @@ export function MobileCapture() {
                 if (signal.aborted) return;
                 const event = JSON.parse(data);
                 if (event.type === "ready") { setConnected(true); void load().catch(() => {}); }
-                if (event.type === "clear") setResults([]);
+                if (event.type === "revoked") window.dispatchEvent(new Event("capture-revoked"));
+                if (event.type === "clear") { setResults([]); setSelected(undefined); }
                 if (event.type !== "result") return;
                 const row: CaptureResult = event.result;
                 setResults(prev => [row, ...prev.filter(r => r.id !== row.id)]);
@@ -198,7 +208,7 @@ export function MobileCapture() {
     async function add(files: File[]) {
         setBusy(true);
         try {
-            const photos = [];
+            const photos: Photo[] = [];
             for (const file of files) {
                 if (!file.type.startsWith("image/")) continue;
                 const key = "image:" + crypto.randomUUID();
@@ -220,7 +230,7 @@ export function MobileCapture() {
             const pending = { ...item, target, host: device.fingerprint };
             const rest = queue.filter(d => d.id !== item.id);
             await save([...rest, pending]);
-            if (item.id === draft.id) setDraft(empty());
+            if (item.id === draft.id) setDraft(current => current === item ? empty() : current);
             const receipt = await (await request(device, "transfers/" + item.id)).json();
             if (!receipt) {
                 const keys = [];
@@ -231,6 +241,7 @@ export function MobileCapture() {
                 await request(device, "transfers", { transferId: item.id, captureSessionId: target.captureSessionId, text: item.text, keys }).then(r => r.json());
             }
             await save(rest);
+            for (const photo of item.photos) await storage.images.removeItem(photo.key).catch(error);
             toast.success("已送达电脑画布");
         } finally { setBusy(false); }
     }
@@ -250,14 +261,17 @@ export function MobileCapture() {
                     {scanner?.scan && <button onClick={() => bridge?.postMessage?.("album")}>相册选择</button>}
                 </div>
                 {!scanner?.scan && <input type="file" multiple accept="image/*" onChange={e => { void add(Array.from(e.target.files ?? [])).catch(error); e.target.value = ""; }}/> }
-                <div className="flex gap-2 overflow-auto">{draft.photos.map(photo => <button key={photo.key} title="移除图片" onClick={() => setDraft({ ...draft, photos: draft.photos.filter(p => p !== photo) })}>
+                <div className="flex gap-2 overflow-auto">{draft.photos.map(photo => <button key={photo.key} title="移除图片" onClick={() => {
+                    setDraft({ ...draft, photos: draft.photos.filter(p => p !== photo) });
+                    void storage.images.removeItem(photo.key).catch(error);
+                }}>
                     <img className="size-20 object-contain" src={nativeMediaUrl("images", photo.key)} alt="待发送"/>
                 </button>)}</div>
                 <button disabled={!target || !draft.photos.length && !draft.text.trim()} onClick={() => void send(draft).catch(error)}>{busy ? "处理中…" : "确认发送到当前画布"}</button>
                 {queue.map(d => <div key={d.id} className="border-t py-2">
                     <p className="truncate">待发送 · {d.target?.title} · {d.photos.length} 张图片 {d.text}</p>
                     <button disabled={!target} onClick={() => void send(d).catch(error)}>确认重发到 {target?.title}</button>
-                    <button onClick={() => void save(queue.filter(q => q.id !== d.id)).catch(error)}>放弃</button>
+                    <button onClick={() => void save(queue.filter(q => q.id !== d.id)).then(() => Promise.all(d.photos.map(p => storage.images.removeItem(p.key)))).catch(error)}>放弃</button>
                 </div>)}
                 {device && <section className="grid gap-2 border-t pt-3">
                     <div className="flex items-center justify-between"><strong>生成结果</strong>

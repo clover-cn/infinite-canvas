@@ -26,6 +26,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     const [addresses, setAddresses] = useState<string[]>([]);
     const [devices, setDevices] = useState<CaptureDevice[]>([]);
     const [qr, setQr] = useState("");
+    const pairing = useRef(0);
     const [enabled, setEnabled] = useState(false);
     const [id, setId] = useState("");
     const [ready, setReady] = useState(false);
@@ -34,6 +35,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     const [authorized, setAuthorized] = useState<string[]>([]);
     useEffect(() => {
         if (!ready || !id || !authorized.length) return;
+        let active = true;
         const batches = new Map<string, string>();
         const publish = () => {
             for (const node of session.getSnapshot().nodes) {
@@ -56,11 +58,14 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                     status: m.status === "error" ? "error" : m.images?.some(i => i.status === "error") ? "partial" : "success",
                     images, video: node.type === "video" && m.status === "success" ? m.storageKey : undefined, createdAt: Date.now(),
                 };
-                void session.flush().then(() => admin("/results", "POST", { captureSessionId: id, devices: authorized, result })).catch(failed);
+                void session.flush().then(async () => {
+                    if (active) await admin("/results", "POST", { captureSessionId: id, devices: authorized, result });
+                }).catch(failed);
             }
         };
         publish();
-        return session.subscribe(publish);
+        const stop = session.subscribe(publish);
+        return () => { active = false; stop(); };
     }, [ready, id, session, authorized, title]);
     async function refresh() {
         const state = await admin<{ addresses: string[]; capturing: boolean }>("");
@@ -72,8 +77,17 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     useEffect(() => {
         if (!open) return;
         void refresh().catch(failed);
-        return () => { void admin("/pairing", "DELETE").catch(() => {}); };
-    }, [open]);
+        return () => {
+            pairing.current++;
+            if (id) void admin("/pairing", "DELETE", { id }).catch(() => {});
+        };
+    }, [open, id]);
+    async function pair() {
+        const version = ++pairing.current;
+        setQr("");
+        const data = await admin<{ qr: string }>("/pairing", "POST", { id });
+        if (version === pairing.current) setQr(data.qr);
+    }
     useEffect(() => {
         if (!id) return;
         const params = new URLSearchParams({ clientId: workspaceClientId, projectId: session.projectId, captureSessionId: id, title });
@@ -95,7 +109,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                 const { viewport } = session.getSnapshot();
                 const point = cursor.current;
                 const start = point ? { x: (point.x - viewport.x) / viewport.k, y: (point.y - viewport.y) / viewport.k } : view.getCenter();
-                const nodes = [];
+                const nodes: ReturnType<typeof createCanvasNode>[] = [];
                 let x = start.x;
                 for (const storageKey of keys) {
                     const blob = await readImageBlob(storageKey, undefined, { signal: session.signal });
@@ -114,6 +128,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                 if (stream.readyState !== EventSource.OPEN || session.signal.aborted) return;
                 const nodeIds = nodes.map((node, i) => node.id = "capture-" + key + "-" + i);
                 const existing = session.getSnapshot().nodes.filter(n => nodeIds.includes(n.id));
+                if (existing.length && existing.length !== nodeIds.length) throw new Error("投送记录不完整");
                 if (!existing.length) session.transact(nodes.map(node => ({ type: "add_node", node })), { source: { kind: "ui" } });
                 await session.flush();
                 await admin("/receipt", "POST", { ...receipt, nodeIds });
@@ -126,6 +141,10 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
         stream.onmessage = e => {
             const data = JSON.parse(e.data);
             if (data.type === "ready") setReady(true);
+            else if (data.type === "paired") {
+                setQr("");
+                void refresh().catch(failed);
+            }
             else if (data.type === "selection") {
                 const apply = async () => {
                     if (session.signal.aborted || stream.readyState !== EventSource.OPEN) return toast.error("画布接收已结束");
@@ -162,12 +181,12 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             <div className="grid gap-4 p-5 text-sm [&_button]:rounded [&_button]:p-2 [&_button:hover]:bg-accent">
                 <p>{ready ? "正在接收 · " + title : "仅接收已配对手机发送的素材，无需开启工作区同步。"}</p>
                 <select className="bg-transparent" value={address} onChange={e => setAddress(e.target.value)}>{addresses.map(a => <option key={a}>{a}</option>)}</select>
-                {id ? <button onClick={() => { setId(""); setQr(""); void admin("/pairing","DELETE").catch(failed); }}>暂停接收</button>
+                {id ? <button onClick={() => { setId(""); setQr(""); void admin("/pairing","DELETE", { id }).catch(failed); }}>暂停接收</button>
                     : <button disabled={!address} onClick={() => void start().catch(failed)}>在此画布接收</button>}
-                {ready && <button onClick={() => void admin<{ qr: string }>("/pairing", "POST").then(data => setQr(data.qr)).catch(failed)}>生成一次性配对码</button>}
+                {ready && <button onClick={() => void pair().catch(failed)}>生成一次性配对码</button>}
                 {ready && qr && <img src={qr} className="mx-auto w-52" alt="手机采集配对码"/>}
                 {enabled && <>
-                    <button onClick={() => void refresh().then(() => setQr("")).catch(failed)}>刷新已配对设备</button>
+                    <button onClick={() => void refresh().catch(failed)}>刷新已配对设备</button>
                     {devices.map(d => <div className="flex items-center justify-between" key={d.id}><label><input type="checkbox" checked={authorized.includes(d.id)} onChange={e => setAuthorized(e.target.checked ? [...authorized, d.id] : authorized.filter(v => v !== d.id))}/> 向 {d.name} 发送本画布生成结果及参数</label><button onClick={() => void admin<CaptureDevice[]>("/devices/" + d.id, "DELETE").then(setDevices).catch(failed)}>解除配对</button></div>)}
                     <button onClick={() => { if (window.confirm("清空所有设备的结果索引？画布原件会保留。")) void admin("/results", "DELETE").then(() => toast.success("已清空结果索引")).catch(failed); }}>清空结果索引</button>
                     <button onClick={() => void admin("", "PUT", { address: null }).then(() => { setEnabled(false); setId(""); setQr(""); }).catch(failed)}>关闭采集服务</button>
