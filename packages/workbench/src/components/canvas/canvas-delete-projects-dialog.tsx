@@ -7,8 +7,10 @@ import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@workbench/stores/canvas/use-canvas-ui-store";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 
-export function CanvasDeleteProjectsDialog() {
+export function CanvasDeleteProjectsDialog({ sharedProjectLabels }: { sharedProjectLabels?: ReadonlyMap<string, string> }) {
     const ids = useCanvasUiStore((state) => state.deleteProjectIds);
+    const sharedCount = ids.filter((id) => sharedProjectLabels?.has(id)).length;
+    const scope = sharedCount ? [ids.length > sharedCount && `个人空间 ${ids.length - sharedCount} 个`, `协作工作区 ${sharedCount} 个`].filter(Boolean).join("、") : "个人空间";
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const removeSelectedIds = useCanvasUiStore((state) => state.removeSelectedProjectIds);
     const { deleteProjects } = useCanvasProjectActions(`delete-projects:${JSON.stringify(ids)}`);
@@ -37,6 +39,7 @@ export function CanvasDeleteProjectsDialog() {
                     </button>
                     <AlertDialog.Title className="mb-2 pr-8 text-base font-semibold leading-6">删除画布？</AlertDialog.Title>
                     <AlertDialog.Description className="text-sm text-stone-500">
+                        {sharedProjectLabels && `涉及${scope}。`}
                         {failed ? "部分画布尚未删除完成，请重试。" : `将删除 ${ids.length} 个画布，节点、连线和聊天记录也会一起移除。正在进行的聊天将停止。`}
                     </AlertDialog.Description>
                     <footer className="mt-3 flex justify-end gap-2">

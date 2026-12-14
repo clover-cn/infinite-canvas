@@ -49,9 +49,11 @@ export default function CanvasPage() {
     );
 
     const visibleProjects = useMemo(() => {
-        if (!hasSharedProjects || spaceFilter === "all") return projects;
+        if (spaceFilter === "all") return projects;
         return projects.filter((project) => (spaceFilter === "shared") === sharedProjectLabels.has(project.id));
-    }, [hasSharedProjects, projects, sharedProjectLabels, spaceFilter]);
+    }, [projects, sharedProjectLabels, spaceFilter]);
+    const selected = new Set(selectedIds);
+    const selectedProjects = visibleProjects.filter((project) => selected.has(project.id));
 
     const mode = searchParams.get("mode");
     const agentMode = mode === "new" || mode === "recent" || mode === "choose";
@@ -99,19 +101,19 @@ export default function CanvasPage() {
                         <h1 className="mt-3 text-3xl font-semibold">星序画布</h1>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                        {selectedIds.length ? (
+                        {selectedProjects.length ? (
                             <>
-                                <Button variant="outline" disabled={!hydrated} onClick={() => void exportProjects(projects.filter((project) => selectedIds.includes(project.id)), `星序画布-${selectedIds.length}`)}>
+                                <Button variant="outline" disabled={!hydrated} onClick={() => void exportProjects(selectedProjects, `星序画布-${selectedProjects.length}`)}>
                                     <Download className="size-4" />导出选中
                                 </Button>
-                                <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(selectedIds)}>
+                                <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(selectedProjects.map((project) => project.id))}>
                                     删除选中
                                 </Button>
                             </>
                         ) : null}
-                        {projects.length ? (
-                            <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(projects.map((project) => project.id))}>
-                                删除全部
+                        {visibleProjects.length ? (
+                            <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(visibleProjects.map((project) => project.id))}>
+                                {spaceFilter !== "all" ? "删除当前列表" : "删除全部"}
                             </Button>
                         ) : null}
                         <Button variant="outline" disabled={!hydrated} onClick={() => inputRef.current?.click()}>
@@ -127,7 +129,7 @@ export default function CanvasPage() {
                     <section className="flex min-h-[360px] items-center justify-center border-y border-stone-200 text-sm text-stone-500 dark:border-stone-800">正在加载画布...</section>
                 ) : projects.length ? (
                     <div className="space-y-4">
-                        {hasSharedProjects && (
+                        {(hasSharedProjects || spaceFilter !== "all") && (
                             <div className="flex flex-wrap items-center gap-2 text-sm">
                                 {([
                                     ["all", "全部画布"],
@@ -137,7 +139,11 @@ export default function CanvasPage() {
                                     <button
                                         key={key}
                                         type="button"
-                                        onClick={() => setSpaceFilter(key)}
+                                        onClick={() => {
+                                            if (spaceFilter === key) return;
+                                            useCanvasUiStore.setState({ selectedProjectIds: [] });
+                                            setSpaceFilter(key);
+                                        }}
                                         className={`rounded-md px-3 py-1 transition ${spaceFilter === key ? "bg-black/10 font-medium dark:bg-white/15" : "text-stone-500 hover:bg-black/5 dark:text-stone-400 dark:hover:bg-white/10"}`}
                                     >
                                         {label}
@@ -145,6 +151,7 @@ export default function CanvasPage() {
                                 ))}
                             </div>
                         )}
+                        {!visibleProjects.length && <p className="text-sm text-muted-foreground">当前空间暂无画布</p>}
                         <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
                             {visibleProjects.map((project) => (
                                 <CanvasProjectCard
@@ -167,7 +174,7 @@ export default function CanvasPage() {
             </div>
 
             <input ref={inputRef} type="file" accept="application/zip,.zip" className="hidden" onChange={(event) => void importCanvas(event.target.files?.[0])} />
-            <CanvasDeleteProjectsDialog />
+            <CanvasDeleteProjectsDialog sharedProjectLabels={sharedProjectLabels} />
         </main>
     );
 }

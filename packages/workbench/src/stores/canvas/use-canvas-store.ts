@@ -356,7 +356,7 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
         commits.delete(id);
         saved.set(id, JSON.stringify(document));
         store.setState((state) => ({
-            projects: restored ? [restored, ...state.projects.filter((project) => project.id !== id)] : state.projects.filter((project) => project.id !== id),
+            projects: restored ? [restored, ...state.projects.filter((project) => project.id !== id)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : state.projects.filter((project) => project.id !== id),
             projectDeletions: finishDeletion ? Object.fromEntries(Object.entries(state.projectDeletions).filter(([key]) => key !== id))
                 : restored && marker ? { ...state.projectDeletions, [id]: "error" as const } : state.projectDeletions,
             deletedProjects: changeTombstone(state.deletedProjects, id, marker),
@@ -549,7 +549,9 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
             const status = changed && saveStatus(id);
             try {
                 set((state) => ({
-                    projects: state.projects.map((item) => item.id === id ? project : item),
+                    projects: changed && state.projects[0]?.id !== id
+                        ? [project, ...state.projects.filter((item) => item.id !== id)]
+                        : state.projects.map((item) => item.id === id ? project : item),
                     ...(status && state.saveStatus[id] !== status && { saveStatus: { ...state.saveStatus, [id]: status } }),
                 }));
             } finally {
