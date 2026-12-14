@@ -23,7 +23,8 @@ import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
-import { canOpenWorkbenchPath } from "@workbench/services/workbench-device";
+import { MobileCapture } from "@workbench/components/layout/mobile-capture";
+import { isNativeWorkbench, canOpenWorkbenchPath } from "@workbench/services/workbench-device";
 import { finishStartup } from "@workbench/startup/screen";
 
 const brand = <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
@@ -79,7 +80,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         .filter(({ to }) => canOpenWorkbenchPath(to))
         .map(({ icon, ...item }) => ({ ...item, label: <>{icon}<span>{item.title}</span></> }));
     const items = entries.filter((item) => !item.hidden);
-    const actions = <UserStatusActions />;
+    const actions = <>{isNativeWorkbench() && <MobileCapture/>}<UserStatusActions /></>;
     const navigation = <AppTopNav items={items} brand={brand} actions={actions} />;
     const sidebar = !canvas;
     const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 64rem)").matches);
