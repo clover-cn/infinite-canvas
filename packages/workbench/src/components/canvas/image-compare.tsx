@@ -11,6 +11,16 @@ const center = { x: .5, y: .5, zoom: 1, actual: false };
 type View = typeof center;
 type Point = Pick<View, "x" | "y">;
 
+function properties(item: CompareItem): Record<string, string | undefined> {
+    const config = item.generationSnapshot;
+    return {
+        来源: item.title, 分辨率: item.naturalWidth ? item.naturalWidth + " × " + item.naturalHeight : undefined,
+        大小: item.bytes ? item.bytes.toLocaleString() + " 字节" : undefined, 格式: item.mimeType,
+        模型: config?.model, 方式: config && (config.generationType === "edit" ? "图片编辑" : "文生图"),
+        请求尺寸: config?.size, 质量: config?.quality, 背景: config?.background, 提示词: config?.prompt,
+    };
+}
+
 function Thumbnail({ item }: { item: CompareItem }) {
     const [url, setUrl] = useState<string>();
     useEffect(() => {
@@ -43,7 +53,26 @@ export default function ImageCompare({ items, close, apply }: {
     items: CompareItem[]; close: () => void; apply: (item: CompareItem) => Promise<void>;
 }) {
     const theme = canvasThemes[useThemeStore(s => s.theme)];
-    const order = items;
+    const [order, setOrder] = useState(items);
+    const [blind, setBlind] = useState(false);
+    const [winner, setWinner] = useState<number>();
+    const [details, setDetails] = useState(false);
+    const [different, setDifferent] = useState(false);
+    function shuffle() {
+        const next = [...items];
+        for (let i = next.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [next[i], next[j]] = [next[j], next[i]];
+        }
+        setDetails(false);
+        setBlind(true);
+        setOrder(next);
+        setWinner(undefined);
+        setA(0);
+        setB(1);
+        setViews([center, center]);
+        setLens(undefined);
+    }
     const [a, setA] = useState(0);
     const [b, setB] = useState(1);
     const [mode, setMode] = useState(innerWidth < 768 ? "滑杆" : "并排");
@@ -102,7 +131,7 @@ export default function ImageCompare({ items, close, apply }: {
             e.stopImmediatePropagation();
             if (e.code === "Space") { e.preventDefault(); setFlash(e.type === "keydown"); }
             if (e.type !== "keydown") return;
-            if (e.key === "Escape") { e.preventDefault(); close(); }
+            if (e.key === "Escape") { e.preventDefault(); if (details) setDetails(false); else close(); }
             if (e.target instanceof HTMLInputElement) return;
             if (e.key === "ArrowLeft") rotate(-1);
             if (e.key === "ArrowRight") rotate(1);
@@ -119,6 +148,7 @@ export default function ImageCompare({ items, close, apply }: {
     const button = "rounded-md px-2 py-1.5 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40";
     const active = (on: boolean) => on ? { background: theme.toolbar.activeBg } : undefined;
     async function choose(index: number) {
+        if (blind) { setWinner(index); return; }
         setBusy(true);
         try { await apply(order[index]); close(); }
         catch { toast.error("图片已失效或操作失败"); }
@@ -131,7 +161,31 @@ export default function ImageCompare({ items, close, apply }: {
             <strong className="mr-auto">图片对比</strong>
             {["并排", "滑杆", "闪切"].map(m => <button key={m} className={button} style={active(mode === m)} onClick={() => setMode(m)}>{m}</button>)}
             <button aria-label="交换基准图与候选图" className={button} onClick={() => { setA(b); setB(a); setViews([views[1], views[0]]); }}><ArrowLeftRight size={16}/></button>
+            {blind ? <button className={button} disabled={winner == null} onClick={() => {
+                if (winner == null) return;
+                if (winner !== a) setB(winner);
+                setBlind(false);
+                setDetails(true);
+            }}>{winner == null ? "请选择最佳" : "揭晓 #" + (winner + 1)}</button> : <>
+                <button className={button} onClick={shuffle}>盲选</button>
+                <button className={button} style={active(details)} onClick={() => setDetails(!details)}>参数</button>
+            </>}
         </header>
+        {details && !blind && <aside className="absolute inset-x-0 bottom-0 z-10 max-h-[65dvh] overflow-auto p-4 shadow-lg md:inset-x-auto md:top-16 md:right-3 md:bottom-auto md:w-96 md:max-h-[80dvh]" style={{ background: theme.node.panel }}>
+            <div className="flex items-center justify-between"><strong>参数对比</strong>
+                <label><input type="checkbox" checked={different} onChange={e => setDifferent(e.target.checked)} /> 仅显示差异</label>
+                <button className={button} aria-label="关闭参数" onClick={() => setDetails(false)}><X size={16}/></button>
+            </div>
+            {winner != null && <button className={button} disabled={busy} onClick={() => void choose(winner)}>应用最佳 #{winner + 1} · {order[winner].title}</button>}
+            <div className="grid grid-cols-[4rem_1fr_1fr] gap-2 py-2"><span/><b>A</b><b>B</b></div>
+            {Object.entries(properties(order[a])).map(([label, left]) => {
+                const right = properties(order[b])[label];
+                if (different && left === right) return null;
+                return <div className="grid grid-cols-[4rem_1fr_1fr] gap-2 whitespace-pre-wrap break-all rounded p-2" key={label} style={active(left !== right)}>
+                    <span style={{ color: theme.node.label }}>{label}</span><span>{left || "未记录"}</span><span>{right || "未记录"}</span>
+                </div>;
+            })}
+        </aside>}
         <div ref={stage} className="relative min-h-0 flex-1 touch-none select-none overflow-hidden"
             onWheel={e => {
                 const rect = e.currentTarget.getBoundingClientRect();
@@ -204,7 +258,7 @@ export default function ImageCompare({ items, close, apply }: {
             <div className="flex flex-1 gap-2 overflow-x-auto">
                 {order.map((item, i) => <button key={i} className={button + " flex shrink-0 items-center gap-1"} style={active(i === a || i === b)}
                     onClick={() => { if (i !== a) setB(i); }}>
-                    <Thumbnail item={item}/>{i === a ? "A " : i === b ? "B " : ""}#{i + 1}
+                    <Thumbnail key={item.nodeId + item.id} item={item}/>{i === a ? "A " : i === b ? "B " : ""}#{i + 1}
                 </button>)}
             </div>
             <button className={button + " shrink-0"} disabled={busy || !sources[1]?.url} onClick={() => void choose(b)}>选 B</button>
