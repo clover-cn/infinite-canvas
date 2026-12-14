@@ -1,7 +1,10 @@
 import { nativeAppVersion, nativeDeviceDetails } from "@workbench/services/workbench-device";
-import { waitForReconnect } from "@workbench/services/storage/lan-sync";
+import { getLanSyncStatus, subscribeLanSyncStatus, waitForReconnect } from "@workbench/services/storage/lan-sync";
+import { cloudCaptureRequest, pairCloudCapture, watchCaptureResults, type CloudPeer } from "@workbench/services/capture-wire";
+import { CloudSyncError } from "@workbench/services/cloud-collaboration";
+import { cloudServerAddress } from "@workbench/services/cloud-runtime";
 import { createParser } from "eventsource-parser";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ScanLine, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import type { CaptureResult, CaptureTarget } from "@infinite-canvas/shared/capture";
@@ -10,13 +13,14 @@ import { storage } from "@workbench/services/storage/runtime";
 import { nativeMediaUrl } from "@workbench/services/storage/mobile-media";
 import { CanvasDialog } from "../canvas/canvas-dialog";
 
-type Device = { address: string; fingerprint: string; token: string };
+type Device = { address: string; fingerprint: string; token: string } | (CloudPeer & { fingerprint: string });
 type Photo = { key: string; mime: string };
 type Draft = { id: string; text: string; photos: Photo[]; target?: CaptureTarget; host?: string };
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
 const empty = (): Draft => ({ id: crypto.randomUUID(), text: "", photos: [] });
 
 async function request(device: Device, path: string, data?: object, photo?: Photo, session?: string, signal?: AbortSignal) {
+    if ("room" in device) return cloudCaptureRequest(device, path, data, photo, session, signal);
     const headers = new Headers();
     if (device.token) headers.set("authorization", "Bearer " + device.token);
     if (session) headers.set("x-canvas-client-id", session);
@@ -83,7 +87,11 @@ export function CaptureButton() {
 
 export function MobileCapture() {
     const [open, setOpen] = useState(false);
-    const [device, setDevice] = useState<Device>();
+    const [paired, setDevice] = useState<Device>();
+    const account = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus).cloudAccount;
+    const device = paired && "room" in paired && (paired.account !== account?.id || paired.address !== cloudServerAddress()) ? undefined : paired;
+    const refreshVersion = useRef(0);
+    const sending = useRef<AbortController | null>(null);
     const [target, setTarget] = useState<CaptureTarget>();
     const [draft, setDraft] = useState<Draft>(empty);
     const [queue, setQueue] = useState<Draft[]>([]);
@@ -92,7 +100,10 @@ export function MobileCapture() {
     const [recording, setRecording] = useState(false);
     const [loaded, setLoaded] = useState(false);
     const scanner = (window as Window & { CanvasLanScan?: Scanner }).CanvasLanScan;
-    const error = (reason: unknown) => toast.error(reason instanceof Error ? reason.message : "请检查局域网连接");
+    const error = (reason: unknown) => {
+        if (reason instanceof Error && reason.name === "AbortError") return;
+        toast.error(reason instanceof Error ? reason.message : "请检查采集连接");
+    };
     const [results, setResults] = useState<CaptureResult[]>([]);
     const [selected, setSelected] = useState<string>();
     const [seen, setSeen] = useState<string[]>([]);
@@ -134,6 +145,20 @@ export function MobileCapture() {
             return rows[0]?.id ?? "empty";
         };
         async function listen(host: Device) {
+            if ("room" in host) {
+                return watchCaptureResults(host, signal, (rows, target) => {
+                    setConnected(true);
+                    for (const row of rows) announce(row);
+                    known = new Set(rows.map(r => r.id));
+                    // 轮询不应让正在播放的视频重新加载。
+                    setResults(prev => {
+                        const existing = new Map(prev.map(r => [r.id, r]));
+                        return rows.map(row => existing.get(row.id) ?? row);
+                    });
+                    setSelected(id => rows.some(r => r.id === id) ? id : undefined);
+                    setTarget(target);
+                });
+            }
             let last = await load();
             if (nativeAppVersion?.platform === "harmony" && (nativeDeviceDetails?.apiLevel ?? 0) < 20) {
                 setConnected(true);
@@ -166,7 +191,17 @@ export function MobileCapture() {
         async function watch(host: Device) {
             for (; !signal.aborted; await waitForReconnect(signal)) {
                 try { await listen(host); }
-                catch { if (signal.aborted) return; }
+                catch (reason) {
+                    if (signal.aborted) return;
+                    if ("room" in host) {
+                        if (reason instanceof CloudSyncError && reason.code === "CAPTURE_REVOKED") {
+                            window.dispatchEvent(new Event("capture-revoked"));
+                            return;
+                        }
+                        setTarget(undefined);
+                        if (reason instanceof CloudSyncError && reason.status === 429) await waitForReconnect(signal, reason.retryAfterMs);
+                    }
+                }
                 if (!signal.aborted) setConnected(false);
             }
         }
@@ -180,8 +215,10 @@ export function MobileCapture() {
         void storage.state.setItem("captureSeen", next).catch(error);
     }, [current, seen]);
     async function refresh(host: Device) {
+        const version = ++refreshVersion.current;
         setTarget(undefined);
-        setTarget(await (await request(host, "target")).json() ?? undefined);
+        const next = await (await request(host, "target")).json();
+        if (version === refreshVersion.current) setTarget(next ?? undefined);
     }
     useEffect(() => {
         void Promise.all([storage.state.getItem<Device>("captureDevice"), storage.state.getItem<Draft[]>("captureQueue")]).then(([host, drafts]) => {
@@ -190,15 +227,26 @@ export function MobileCapture() {
             setLoaded(true);
         }).catch(error);
     }, []);
+    useEffect(() => {
+        setTarget(undefined);
+        setSelected(undefined);
+        setResults([]);
+        return () => { refreshVersion.current++; sending.current?.abort(); };
+    }, [device]);
     useEffect(() => { if (open && device) void refresh(device).catch(error); }, [open, device]);
     useEffect(() => {
         if (!open || !scanner) return;
         async function pair(raw: string) {
             const { address, type, code, fingerprint } = JSON.parse(raw);
-            if (type !== "capture" || !/^https:\/\/[\d.]+:\d+$/.test(address) || !/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error("请扫描电脑上的手机采集二维码");
-            const host = { address, fingerprint, token: "" };
-            const response = await request(host, "pair", { code, name: "星序画布 · 移动端" });
-            host.token = (await response.json()).token;
+            let host: Device;
+            if (type === "web-capture") {
+                host = await pairCloudCapture(raw);
+            } else {
+                if (type !== "capture" || !/^https:\/\/[\d.]+:\d+$/.test(address) || !/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error("请扫描电脑上的手机采集二维码");
+                host = { address, fingerprint, token: "" };
+                const response = await request(host, "pair", { code, name: "星序画布 · 移动端" });
+                host.token = (await response.json()).token;
+            }
             await storage.state.setItem("captureDevice", host);
             setResults([]);
             setDevice(host);
@@ -247,27 +295,34 @@ export function MobileCapture() {
         setQueue(next);
     }
     async function send(item: Draft) {
-        if (!device || !target) return;
+        if (!device || !target || sending.current) return;
         if (item.host && item.host !== device.fingerprint) throw new Error("待发送内容属于另一台电脑，请先重新配对原设备");
+        const controller = sending.current = new AbortController();
+        const submit = (path: string, data?: object, photo?: Photo) =>
+            request(device, path, data, photo, photo ? target.captureSessionId : undefined, controller.signal);
         setBusy(true);
         try {
             const pending = { ...item, target, host: device.fingerprint };
             const rest = queue.filter(d => d.id !== item.id);
             await save([...rest, pending]);
             if (item.id === draft.id) setDraft(current => current === item ? empty() : current);
-            const receipt = await (await request(device, "transfers/" + item.id)).json();
+            let receipt = await (await submit("transfers/" + item.id)).json();
             if (!receipt) {
                 const keys = [];
                 for (const photo of item.photos) {
-                    const res = await request(device, "media/" + photo.key.slice(6), undefined, photo, target.captureSessionId);
+                    const res = await submit("media/" + photo.key.slice(6), undefined, photo);
                     keys.push((await res.json()).key);
                 }
-                await request(device, "transfers", { transferId: item.id, captureSessionId: target.captureSessionId, text: item.text, keys }).then(r => r.json());
+                receipt = await submit("transfers", { transferId: item.id, captureSessionId: target.captureSessionId, text: item.text, keys }).then(r => r.json());
             }
+            if (receipt?.transferId !== item.id || !receipt.nodeIds?.length) throw new Error("未收到画布保存回执，请重试");
             await save(rest);
             for (const photo of item.photos) await storage.images.removeItem(photo.key).catch(error);
             toast.success("已送达电脑画布");
-        } finally { setBusy(false); }
+        } finally {
+            sending.current = null;
+            setBusy(false);
+        }
     }
     return <>
         {current && device && open && <ResultPreview key={current.id} device={device} row={current} close={() => setSelected(undefined)} />}
@@ -277,7 +332,8 @@ export function MobileCapture() {
                     <button className="flex gap-2" onClick={() => scanner?.postMessage ? scanner.postMessage("scan") : scanner?.scan?.()}><ScanLine size={16}/>扫码配对</button>
                     {device && <button onClick={() => void refresh(device).catch(error)}>刷新画布</button>}
                 </div>
-                <p>{device ? device.address + " · " + (target?.title || "暂无接收画布") : "在电脑画布底栏打开手机采集，生成配对码。"}</p>
+                <p>{device ? ("room" in device ? "网页版" : device.address) + " · " + (target?.title || "暂无接收画布")
+                    : paired ? "请登录配对时使用的云账号，或重新扫码。" : "在电脑画布底栏打开手机采集，生成配对码。网页版请登录同一云账号。"}</p>
                 <textarea className="min-h-24 rounded-lg border bg-transparent p-3" placeholder="输入文字灵感或粘贴链接" value={draft.text} onChange={e => setDraft({ ...draft, text: e.target.value })}/>
                 <div className="flex flex-wrap justify-around">
                     <button onClick={() => bridge?.postMessage?.("camera")}>拍照采集</button>

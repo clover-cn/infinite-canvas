@@ -44,6 +44,8 @@ import { nanoid } from "nanoid";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, setLanRunTransport, type WorkspaceRun } from "../lan-workspace";
 import { cloudServerAddress, setCloudUsageSyncEnabled } from "../cloud-runtime";
 import {
+    callCloudAuth,
+    ensureFreshBrowserSession,
     cancelCloudInviteDirect,
     clearCloudWorkspaceDirect,
     CloudSyncError,
@@ -169,6 +171,32 @@ const authBridge: CloudAuthBridge = {
         await directory.setItem(cloudAccountStorageKey, next);
     },
 };
+
+/** 采集复用账号登录状态，无需连接同步空间。 */
+export async function captureCall<T>(room: string, path: string, data?: object, signal?: AbortSignal): Promise<T> {
+    const session = authBridge.getSession();
+    for (;;) {
+        signal?.throwIfAborted();
+        if (!session || authBridge.getSession()?.loginId !== session.loginId) throw new Error("请重新登录云账号。");
+        try {
+            return await callCloudAuth<T>(authBridge, "/capture/" + room + "/" + path, data ? "POST" : "GET", data, signal);
+        } catch (error) {
+            // 大图分片仍计入原有会话额度，按服务端指示等待，不重复上传已完成的分片。
+            if (!(error instanceof CloudSyncError) || error.status !== 429 || error.retryAfterMs === undefined || !signal) throw error;
+            await waitForReconnect(signal, error.retryAfterMs);
+        }
+    }
+}
+
+export async function captureEvents(room: string, signal: AbortSignal) {
+    const session = await ensureFreshBrowserSession(authBridge, signal);
+    const response = await fetch(session.address + "/v1/sync/capture/" + room + "/events", {
+        signal, credentials: "omit", redirect: "error", headers: { Authorization: "Bearer " + session.accessToken },
+    });
+    if (!response.ok) throw await cloudResponseError(response, response.status === 404 ? "云服务尚未更新，请启用支持手机采集的版本。" : undefined);
+    if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("云服务未提供采集事件流。");
+    return response.body;
+}
 
 function scopeKey(accountId: string, workspaceId: string) {
     return `${accountId}:${workspaceId}`;

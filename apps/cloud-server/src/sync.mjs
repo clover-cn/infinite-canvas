@@ -7,6 +7,7 @@ import {
     cloudCipherBytes,
     cloudWorkspaceNameSchema,
 } from "@infinite-canvas/shared/cloud-sync";
+import { mountCaptureRelay } from "./capture.mjs";
 import { AuthError, authenticateSession, initializeAuth, mountAuthRoutes, sweepAuth } from "./auth.mjs";
 import { cloudErrorFields, cloudLog } from "./logger.mjs";
 
@@ -526,7 +527,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         // 已认证的工作区请求按稳定会话分桶，登录/无效凭据继续共享来源 IP 防护。
         // 不能信任客户端声明的设备或令牌：只有数据库中当前有效的会话才有独立额度。
         const ipBucket = createHmac("sha256", secret).update(`sync:${req.ip}`).digest("hex");
-        const bearer = req.path.startsWith("/workspaces") && /^Bearer ([0-9a-f]{64})$/.exec(req.get("authorization") ?? "")?.[1];
+        const bearer = (req.path.startsWith("/workspaces") || req.path.startsWith("/capture/")) && /^Bearer ([0-9a-f]{64})$/.exec(req.get("authorization") ?? "")?.[1];
         const limit = settings.get().requestsPerMinute;
         const { rows } = await pool.query(`
             WITH now_at AS (SELECT extract(epoch FROM statement_timestamp())::numeric AS ts),
@@ -557,6 +558,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
 
     const jsonBytes = 256 * 1024;
     const json = express.json({ limit: jsonBytes });
+    mountCaptureRelay(router, pool, json, sseHeartbeatMs);
 
     // 旧版无账号配对接口明确返回 410，引导客户端升级并通过账号从本机重建。
     router.post(["/devices", "/restore", "/devices/:id/revoke"], (_req, res) => {
