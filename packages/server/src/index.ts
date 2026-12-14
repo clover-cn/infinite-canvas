@@ -12,6 +12,7 @@ import { createCanvasHttpApp, mountEventSockets } from "./server/http.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
 import { logger } from "./utils/logger.js";
+import { captureAdmin, CaptureHost } from "./server/capture.js";
 import { LanAccess, lanAddresses, lanCertificate, lanInterfaces } from "./server/lan.js";
 import { LanSyncClient } from "./server/lan-client.js";
 import { CloudSyncClient } from "./server/cloud-client.js";
@@ -36,7 +37,9 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     const config: ServerConfig = { url: `http://127.0.0.1:${options.port}`, mcp: options.mcp };
     const http = createServer();
     let web: WebHost | undefined;
-    let lan: { access: LanAccess; close: () => Promise<void> } | undefined;
+    let sharing = false;
+    let capturing = false;
+    let lan: { access: LanAccess; capture: CaptureHost; close: () => Promise<void> } | undefined;
     let changeLan = Promise.resolve();
     let closeSockets: (() => void) | undefined;
     let stopping: Promise<void> | undefined;
@@ -49,7 +52,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             ? { electronVersion: process.env.INFINITE_CANVAS_ELECTRON_VERSION || process.versions.electron }
             : {}),
     };
-    const lanSnapshot = () => ({ sharing: Boolean(lan), hostAddress: lan?.access.origin, platform, hostSystem, cloudReleaseChannel, client: lanClient.status(), cloud: cloudClient.status() });
+    const lanSnapshot = () => ({ sharing, hostAddress: sharing ? lan?.access.origin : undefined, platform, hostSystem, cloudReleaseChannel, client: lanClient.status(), cloud: cloudClient.status() });
     const notifyLanState = () => {
         const snapshot = lanSnapshot();
         for (const listener of lanStateListeners) listener(snapshot);
@@ -87,10 +90,10 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         await tasks.ready;
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
-        const host = { storage, web: middleware, plugins, tasks, runs, sharing: () => Boolean(lan), syncing: () => Boolean(lan) || lanClient.active() || cloudClient.active() };
+        const host = { storage, web: middleware, plugins, tasks, runs, sharing: () => sharing, syncing: () => sharing || lanClient.active() || cloudClient.active() };
         const status = () => {
             const interfaces = lanInterfaces();
-            return { addresses: interfaces.map(({ address }) => address), interfaces, address: lan?.access.origin, devices: lan?.access.list() ?? [], client: lanClient.status(), cloud: cloudClient.status() };
+            return { addresses: interfaces.map(({ address }) => address), interfaces, address: sharing ? lan?.access.origin : undefined, devices: sharing ? lan?.access.list() ?? [] : [], client: lanClient.status(), cloud: cloudClient.status() };
         };
         const queueLan = <T>(action: () => Promise<T>) => {
             const task = changeLan.then(action);
@@ -98,20 +101,46 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             return task;
         };
         class LanConflictError extends Error {}
-        async function applyLan(address: string | null) {
-            if (lan?.access.origin === `https://${address}:${(http.address() as { port: number }).port}`) return;
+        async function applyLan(address: string | null, captureMode = false) {
+            const other = captureMode ? sharing : capturing;
+            if (other && address && lan && new URL(lan.access.origin).hostname !== address) throw new LanConflictError("请使用正在监听的网卡。");
+            if (captureMode) capturing = Boolean(address);
+            else sharing = Boolean(address);
+            if (!address && other) {
+                if (captureMode) lan?.capture.close();
+                else lan?.access.close();
+                notifyLanState();
+                return;
+            }
+            if (lan?.access.origin === `https://${address}:${(http.address() as { port: number }).port}`) { notifyLanState(); return; }
             await lan?.close();
             lan = undefined;
             if (address === null) {
                 notifyLanState();
                 return;
             }
+            try {
+                await startLan(address);
+            } catch (error) {
+                sharing = capturing = false;
+                notifyLanState();
+                throw error;
+            }
+        }
+        async function startLan(address: string) {
             const tls = await lanCertificate(storage.directory, address);
             const port = (http.address() as { port: number }).port;
             const access = new LanAccess(`https://${address}:${port}`, tls.cert, storage);
             await access.restoreDevices();
-            const https = createHttpsServer(tls, createLanSyncApp(storage, access, runs));
+            const capture = new CaptureHost(new LanAccess(access.origin, tls.cert, storage, "capture"), storage);
+            await capture.access.restoreDevices();
+            const remote = createLanSyncApp(storage, access, runs, capture, () => sharing);
+            const https = createHttpsServer(tls, (req, res) => {
+                if (!capturing && req.url?.startsWith("/api/lan/capture/")) { res.writeHead(403).end(); return; }
+                remote(req, res);
+            });
             const close = () => new Promise<void>((resolve) => {
+                capture.close();
                 access.close();
                 https.close(() => resolve());
                 https.closeAllConnections();
@@ -121,15 +150,27 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                     https.once("error", reject);
                     https.listen(port, address, () => { https.off("error", reject); resolve(); });
                 });
-                lan = { access, close };
+                lan = { access, capture, close };
                 notifyLanState();
             } catch (error) {
                 await close();
+                capturing = sharing = false;
                 notifyLanState();
                 throw error;
             }
         }
         http.on("request", createCanvasHttpApp(config, session, { ...host, admin: (app) => {
+            app.get(captureAdmin, (_req, res) => res.json({ addresses: lan ? [new URL(lan.access.origin).hostname] : lanAddresses(), capturing }));
+            app.put(captureAdmin, async (req, res) => {
+                const address = req.body?.address;
+                if (address !== null && !lanAddresses().includes(address)) return void res.sendStatus(400);
+                await queueLan(() => applyLan(address, true));
+                res.json({ capturing });
+            });
+            app.use(captureAdmin, (req, res, next) => {
+                if (!capturing || !lan) return void res.sendStatus(409);
+                lan.capture.local(req, res, next);
+            });
             app.get("/api/lan/admin", (_req, res) => res.json(status()));
             app.put("/api/lan/admin", async (req, res) => {
                 const address = req.body?.address;
@@ -152,7 +193,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                 }
             });
             app.post("/api/lan/admin/pairing", async (_req, res) => {
-                if (!lan) return void res.sendStatus(409);
+                if (!sharing || !lan) return void res.sendStatus(409);
                 res.json(await lan.access.pairing());
             });
             app.delete("/api/lan/admin/devices/:id", async (req, res) => {
@@ -167,7 +208,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                 }
                 try {
                     await queueLan(async () => {
-                        if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再连接其他主机。");
+                        if (sharing) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再连接其他主机。");
                         if (cloudClient.active()) await cloudClient.disconnect();
                         await lanClient.pair(address, code, fingerprint);
                     });
@@ -180,7 +221,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             app.post("/api/lan/client/reconnect", async (_req, res) => {
                 try {
                     await queueLan(async () => {
-                        if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再连接其他主机。");
+                        if (sharing) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再连接其他主机。");
                         if (cloudClient.active()) await cloudClient.disconnect();
                         await lanClient.reconnectSaved();
                     });
@@ -221,7 +262,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                 }
                 try {
                     await queueLan(async () => {
-                        const autoConnect = !lan && !lanClient.active();
+                        const autoConnect = !sharing && !lanClient.active();
                         await cloudClient.login(username, password, autoConnect);
                     });
                     res.json(lanSnapshot());
@@ -264,7 +305,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                 }
                 try {
                     await queueLan(async () => {
-                        if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再开启云端同步。");
+                        if (sharing) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再开启云端同步。");
                         if (lanClient.active()) await lanClient.disconnect();
                         await cloudClient.createWorkspace(kind, name);
                     });
@@ -277,7 +318,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             app.post("/api/lan/cloud/workspaces/:id/connect", async (req, res) => {
                 try {
                     await queueLan(async () => {
-                        if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再开启云端同步。");
+                        if (sharing) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再开启云端同步。");
                         if (lanClient.active()) await lanClient.disconnect();
                         const expected = req.body?.resetGeneration;
                         if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0)) {
@@ -328,7 +369,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                 if (typeof code !== "string") return void res.status(400).json({ message: "请输入协同码。" });
                 try {
                     await queueLan(async () => {
-                        if (lan) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再加入协作工作区。");
+                        if (sharing) throw new LanConflictError("本机已开启局域网共享，请先关闭共享后再加入协作工作区。");
                         if (lanClient.active()) await lanClient.disconnect();
                         await cloudClient.redeemInvite(code);
                     });

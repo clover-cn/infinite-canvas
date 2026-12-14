@@ -43,9 +43,9 @@ private fun validCloudSyncQuery(endpoint: URI, method: String): Boolean {
         recordPagePath.containsMatchIn(endpoint.rawPath) && recordPageQuery.matches(query)
 }
 
-private fun localSyncEndpoint(endpoint: URI): Boolean {
+private fun localSyncEndpoint(endpoint: URI, capture: Boolean): Boolean {
     val parts = endpoint.host?.split('.')?.map { it.toIntOrNull() ?: -1 } ?: return false
-    return parts.size == 4 && parts.all { it in 0..255 } && endpoint.path.startsWith("/api/lan/sync/") &&
+    return parts.size == 4 && parts.all { it in 0..255 } && endpoint.rawPath.startsWith(if (capture) "/api/lan/capture/" else "/api/lan/sync/") && endpoint.rawPath == endpoint.path &&
         endpoint.normalize() == endpoint && (parts[0] == 10 || parts[0] == 172 && parts[1] in 16..31 || parts[0] == 192 && parts[1] == 168)
 }
 
@@ -122,7 +122,7 @@ internal class NativeHttp(private val media: NativeMedia) {
                 }
             } ?: body?.let { listOf(BodyPart.Text(it)) }.orEmpty()
             val headers = message.getJSONArray("headers")
-            val fingerprint = message.optString("lanFingerprint").takeIf { purpose == "lan-sync" && it.matches(Regex("[0-9a-f]{64}")) }
+            val fingerprint = message.optString("lanFingerprint").takeIf { (purpose == "lan-sync" || purpose == "lan-capture") && it.matches(Regex("[0-9a-f]{64}")) }
             val cipher = message.optJSONObject("cloudCipher")?.let(::CloudCipher)
             require(cipher == null || purpose == "cloud-asset")
             val supported = endpoint.scheme == "https" && !endpoint.host.isNullOrEmpty() && endpoint.userInfo == null &&
@@ -140,7 +140,7 @@ internal class NativeHttp(private val media: NativeMedia) {
                         headers.length() == 0 && body == null &&
                         (method == "PUT" && destination == null && (parts.singleOrNull() as? BodyPart.Media)?.base64 == false ||
                             method == "GET" && destination != null && parts.isEmpty())
-                    "lan-sync" -> fingerprint != null && localSyncEndpoint(endpoint) && when (method) {
+                    "lan-sync", "lan-capture" -> fingerprint != null && localSyncEndpoint(endpoint, purpose == "lan-capture") && when (method) {
                         "GET" -> parts.isEmpty() && (destination == null || endpoint.path.startsWith("/api/lan/sync/media/"))
                         "HEAD" -> parts.isEmpty() && destination == null
                         "PUT", "POST" -> destination == null
@@ -155,7 +155,7 @@ internal class NativeHttp(private val media: NativeMedia) {
                     val name = field.getString(0)
                     val allow = when (purpose) {
                         "object-upload", "usage", "feedback" -> name == "content-type"
-                        "lan-sync" -> name in syncHeaders
+                        "lan-sync", "lan-capture" -> name in syncHeaders
                         "cloud-sync" -> name in cloudSyncHeaders
                         else -> name in modelHeaders
                     }
@@ -295,7 +295,7 @@ internal class NativeHttp(private val media: NativeMedia) {
             }
             val encoding = contentType.substringAfter("charset=", "").takeIf { it.isNotEmpty() }
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val isSyncEvents = ticket.method == "GET" && (ticket.fingerprint != null && ticket.endpoint.rawPath == syncEventsPath ||
+            val isSyncEvents = ticket.method == "GET" && (ticket.fingerprint != null && (ticket.endpoint.rawPath == syncEventsPath || ticket.endpoint.rawPath == "/api/lan/capture/events") ||
                 ticket.endpoint.rawPath.contains("/v1/sync/") && ticket.endpoint.rawPath.endsWith("/events"))
             if (isSyncEvents && status == 200 && mimeType == "text/event-stream" && stream != null) {
                 ticket.eventStream = stream

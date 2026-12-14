@@ -77,11 +77,11 @@ export class LanAccess {
     private devices = new Map<string, PairedDevice & { streams: Set<Response> }>();
     readonly fingerprint: string;
 
-    constructor(readonly origin: string, cert: string, private storage: FsStorage) {
+    constructor(readonly origin: string, cert: string, private storage: FsStorage, private purpose: "sync" | "capture" = "sync") {
         this.fingerprint = createHash("sha256").update(new X509Certificate(cert).raw).digest("hex");
     }
 
-    private get deviceKey() { return "lan-sync-" + this.fingerprint; }
+    private get deviceKey() { return "lan-" + this.purpose + "-" + this.fingerprint; }
 
     async restoreDevices() {
         const saved = (await this.storage.read<[string, PairedDevice][]>("privateConfig", this.deviceKey))?.value ?? [];
@@ -92,8 +92,10 @@ export class LanAccess {
         return this.storage.save("privateConfig", this.deviceKey, [...this.devices].map(([hash, { id, name, origin }]) => [hash, { id, name, origin }]), "lan");
     }
 
+    cancelPairing() { this.code = ""; }
+
     async pairing() {
-        const info = { address: this.origin, code: this.code = randomBytes(16).toString("hex"), fingerprint: this.fingerprint };
+        const info = { ...(this.purpose === "capture" ? { type: "capture" } : {}), address: this.origin, code: this.code = randomBytes(16).toString("hex"), fingerprint: this.fingerprint };
         return { ...info, qr: await QRCode.toDataURL(JSON.stringify(info)) };
     }
 
@@ -135,7 +137,8 @@ export class LanAccess {
     guard: RequestHandler = (req, res, next) => {
         res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "frame-ancestors 'none'; object-src 'none'; base-uri 'none'" });
         if (req.headers.host !== new URL(this.origin).host) return void res.sendStatus(403);
-        if (req.path.startsWith("/api/lan/sync/")) {
+        const root = "/api/lan/" + this.purpose;
+        if (req.path.startsWith(root + "/")) {
             const origin = req.headers.origin;
             if (origin) {
                 const validOrigin = /^https:\/\/[^\s/]+$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
@@ -146,7 +149,7 @@ export class LanAccess {
                     "Access-Control-Allow-Private-Network": "true" });
                 if (req.method === "OPTIONS") return void res.sendStatus(204);
             }
-            if (req.path === "/api/lan/sync/pair" && req.method === "POST" || this.syncDevice(req)) return next();
+            if (req.path === root + "/pair" && req.method === "POST" || this.syncDevice(req)) return next();
             return void res.sendStatus(401);
         }
         if (req.path === "/" && (req.method === "GET" || req.method === "HEAD")) {

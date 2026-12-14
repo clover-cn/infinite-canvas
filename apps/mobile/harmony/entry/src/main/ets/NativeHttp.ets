@@ -255,7 +255,7 @@ class RequestTicket {
       const headers: rcp.RequestHeaders = { 'accept': '*/*' };
       for (const field of this.request.headers) {
         const name = field[0];
-        if (this.request.purpose === 'lan-sync' ? syncHeaders.includes(name)
+        if ((this.request.purpose === 'lan-sync' || this.request.purpose === 'lan-capture') ? syncHeaders.includes(name)
           : this.request.purpose === 'cloud-sync' ? cloudSyncHeaders.includes(name)
           : this.request.purpose === 'object-upload' || this.request.purpose === 'usage' || this.request.purpose === 'feedback' ? name === 'content-type' : modelHeaders.includes(name)) headers[name] = field[1];
       }
@@ -281,9 +281,9 @@ class RequestTicket {
         }
       }
       if (this.cancelled) return;
-      const lan = this.request.purpose === 'lan-sync';
+      const lan = this.request.purpose === 'lan-sync' || this.request.purpose === 'lan-capture';
       // RCP 从 API 20 起提供独立的响应状态回调，低版本使用完整响应。
-      const syncEvents = lan && this.request.url.endsWith('/api/lan/sync/events') ||
+      const syncEvents = lan && (this.request.url.endsWith('/api/lan/sync/events') || this.request.url.endsWith('/api/lan/capture/events')) ||
         this.request.purpose === 'cloud-sync' && this.request.url.includes('/v1/sync/') && this.request.url.endsWith('/events');
       if (syncEvents && deviceInfo.sdkApiVersion < 20) {
         if (this.head) respond(this.head, 501, '');
@@ -428,7 +428,7 @@ export class NativeHttp {
       if (!/^[0-9a-f-]{36}$/.test(request.id) || this.tickets.has(request.id) || endpoint.protocol !== 'https:' ||
         !endpoint.hostname || endpoint.username || endpoint.password || endpoint.hash ||
         !Array.isArray(request.headers) || (request.body !== null && (typeof request.body !== 'string' ||
-          (request.method !== 'POST' && !((request.purpose === 'lan-sync' || request.purpose === 'cloud-sync') && request.method === 'PUT'))))) return false;
+          (request.method !== 'POST' && !((request.purpose === 'lan-sync' || request.purpose === 'lan-capture' || request.purpose === 'cloud-sync') && request.method === 'PUT'))))) return false;
       const parts = request.parts;
       if (parts && (request.body !== null || !Array.isArray(parts) ||
         parts.some((part: BodyPart) => part.file ? !validMediaTarget(part.file) || part.text !== undefined : typeof part.text !== 'string'))) return false;
@@ -452,7 +452,8 @@ export class NativeHttp {
           request.headers.length === 0 && request.body === null &&
           (request.method === 'GET' && !parts && destination !== undefined || request.method === 'PUT' && !destination &&
             parts?.length === 1 && parts[0].file !== undefined && !parts[0].base64) ||
-        request.purpose === 'lan-sync' && isSyncHost(endpoint.hostname) && endpoint.pathname.startsWith('/api/lan/sync/') &&
+        isSyncHost(endpoint.hostname) && (request.purpose === 'lan-sync' && endpoint.pathname.startsWith('/api/lan/sync/') ||
+          request.purpose === 'lan-capture' && endpoint.pathname.startsWith('/api/lan/capture/')) &&
           /^[a-f0-9]{64}$/.test(request.lanFingerprint ?? '') &&
           (request.method === 'GET' && !parts && (!destination || endpoint.pathname.startsWith('/api/lan/sync/media/')) ||
             request.method === 'HEAD' && !parts && !destination ||

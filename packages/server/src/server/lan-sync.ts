@@ -1,3 +1,4 @@
+import type { CaptureHost } from "./capture.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createHash } from "node:crypto";
 import { lanSingletonKeys, lanSyncCollections, lanSyncCollectionSchema, lanSyncWriteSchema, portableLanValue } from "@infinite-canvas/shared/lan-sync";
@@ -20,10 +21,14 @@ function recordCollection(name: string, key: string) {
     if (!expected || expected === key) return parsed.data;
 }
 
-export function createLanSyncApp(storage: FsStorage, access: LanAccess, runs: WorkspaceRuns) {
+export function createLanSyncApp(storage: FsStorage, access: LanAccess, runs: WorkspaceRuns, capture?: CaptureHost, sharing = () => true) {
     const app = express();
     app.disable("x-powered-by");
-    app.use(access.guard);
+    if (capture) app.use(capture.remote);
+    app.use((req, res, next) => {
+        if (!sharing()) return void res.sendStatus(403);
+        access.guard(req, res, next);
+    });
     const root = "/api/lan/sync";
     const json = express.json({ limit: "30mb" });
     const owner = (req: Request) => {

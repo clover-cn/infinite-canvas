@@ -75,7 +75,8 @@ export function LanSyncDialog({ className, style, open: controlledOpen, onOpenCh
         if (!open || !scanner) return;
         const read = (value: string) => {
             try {
-                const result = JSON.parse(value) as Pairing;
+                const result = JSON.parse(value) as Pairing & { type?: string };
+                if (result.type === "capture") { setError("请在灵感采集中扫描此二维码。"); return; }
                 if (typeof result.address !== "string" || typeof result.code !== "string" || typeof result.fingerprint !== "string") throw new Error();
                 setAddress(result.address);
                 setCode(result.code);
