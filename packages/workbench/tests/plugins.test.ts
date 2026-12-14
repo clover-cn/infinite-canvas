@@ -25,6 +25,8 @@ import { builtinPlugin, pluginRegistry, workspaceBinding } from "../src/lib/plug
 import React from "react";
 import { renderToString } from "react-dom/server";
 
+// 与测试软件源声明的宿主版本保持一致，Node 不会注入构建常量。
+Object.assign(globalThis, { __APP_VERSION__: "1.0.0" });
 initializeStorage(createMemoryStorage());
 const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
 initializeWorkspaceConfig(createMemoryWorkspaceConfig());
@@ -853,7 +855,7 @@ test("下载不阻塞配置和停用，提交保留最新意愿，卸载取消�
     await refreshPlugins();
     const pending = installPlugin(request);
     const cancelled = assert.rejects(pending, { code: "PLUGIN_INACTIVE" });
-    await requested.promise;
+    await Promise.race([requested.promise, cancelled.then(() => assert.fail("应先发起下载再取消安装"))]);
     await uninstallPlugin("download");
     finish.resolve();
     await cancelled;
