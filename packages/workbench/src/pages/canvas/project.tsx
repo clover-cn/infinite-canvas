@@ -1,7 +1,9 @@
 import { models } from "@workbench/services/api/models/runtime";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
+import { compareItems, type CompareItem } from "@workbench/components/canvas/compare-items";
+import { buildImageSlotSelection } from "@workbench/components/canvas/nodes/image-transactions";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ChevronDown, ChevronUp, Group, LoaderCircle, Video } from "lucide-react";
@@ -235,6 +237,18 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const dialogNodeId = dialogPanel?.nodeId;
     const { setNodeId: setDialogNodeId, capture: capturePanel } = useMemo(() => createNodePanelSelection(session, setDialogPanel), [session]);
     const nodeInfo = useNodeInfo(session);
+    const [comparison, setComparison] = useState<CompareItem[]>();
+    useLayoutEffect(() => bindHostActions(session, {
+        compareImages: ({ nodeIds }) => {
+            const items = compareItems(session.getSnapshot().nodes.filter(n => nodeIds.includes(n.id)), nodeIds.length === 1);
+            if (items.length >= 2) setComparison(items);
+        },
+    }), [session]);
+    useEffect(() => {
+        if (!comparison) return;
+        const valid = compareItems(nodes.filter(n => comparison.some(item => item.nodeId === n.id)), comparison[0].nodeId === comparison[1].nodeId);
+        if (comparison.some(item => !valid.some(v => v.nodeId === item.nodeId && v.id === item.id && v.storageKey === item.storageKey && v.content === item.content))) setComparison(undefined);
+    }, [nodes, comparison]);
     const clearConfirmation = useCanvasClearConfirmation(session);
     const [imagePreview, setImagePreview] = useState<ImagePreviewRecord | null>(null);
     const imagePreviewRef = useRef<ImagePreviewRecord | null>(null);
@@ -1385,6 +1399,16 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
                 {imageEditors}
 
+                {comparison && <Suspense fallback={null}><ImageCompare items={comparison} close={() => setComparison(undefined)} apply={async item => {
+                    const node = session.getSnapshot().nodes.find(n => n.id === item.nodeId);
+                    if (!node) throw new PluginError("PLUGIN_NOT_FOUND");
+                    if (comparison[0].nodeId === comparison[1].nodeId) {
+                        await executeCommand(canvasApply, { ops: [buildImageSlotSelection(node, item.id)] }, commandOptions);
+                    } else {
+                        await executeCommand(canvasSelect, { nodeIds: [node.id], connectionId: null }, commandOptions);
+                        await executeCommand(canvasFocusNode, { nodeId: node.id }, commandOptions);
+                    }
+                }}/></Suspense>}
                 <CanvasDialog title={imagePreview?.aiGenerated ? "图片详情 · AI生成" : "图片详情"} open={Boolean(imagePreview)} onClose={() => imagePreview?.close()}>
                     <div className="flex max-h-[80vh] items-center justify-center">
                         {imagePreview?.url ? <img src={imagePreview.url} onContextMenu={imagePreview.aiGenerated ? (event) => event.preventDefault() : undefined} alt={imagePreview.title} className="max-h-[80vh] max-w-full object-contain" /> : imagePreview && <span className="p-6">正在读取图片…</span>}
@@ -1436,3 +1460,5 @@ function CompactInputPanel({ node, renderPanel }: { node: CanvasNodeData; render
         </div>
     );
 }
+
+const ImageCompare = lazy(() => import("@workbench/components/canvas/image-compare"));

@@ -1,4 +1,5 @@
-import { Brush, Camera, Upload, Copy, Download, FileText, FolderPlus, Grid2x2, Info, Lock, LockOpen, Maximize2, RefreshCw, Scissors, Trash2, ZoomIn } from "lucide-react";
+import { compareItems } from "../compare-items";
+import { Columns2, Brush, Camera, Upload, Copy, Download, FileText, FolderPlus, Grid2x2, Info, Lock, LockOpen, Maximize2, RefreshCw, Scissors, Trash2, ZoomIn } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodePreviewImage, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -9,6 +10,9 @@ import { hostActions, runNodeCommand } from "@workbench/lib/canvas/host-actions"
 
 export function registerBuiltinImageTools() {
     const tools: Array<[string, NodeToolContribution["resolve"]]> = [
+        ["compare", (ctx) => compareItems([ctx.node], true).length > 1 ? {
+            title: "对比结果", label: "对比结果", icon: <Columns2 className="size-4" />, run: () => hostActions.compareImages({ nodeIds: [ctx.node.id] }),
+        } : null],
         ["info", (ctx) => ({ title: "查看节点信息", label: "信息", icon: <Info className="size-4" />, run: () => hostActions.nodeOpenInfo({ nodeId: ctx.node.id }) })],
         ["delete", (ctx) => ({ title: "移除节点", label: "删除", icon: <Trash2 className="size-4" />, danger: true, run: runNodeCommand(ctx, canvasApply, { ops: [{ type: "delete_node", ids: [ctx.node.id] }] }) })],
         ["retry", (ctx) => ctx.node.metadata?.status === "error" ? { title: "重新生成", label: "重试", icon: <RefreshCw className="size-4" />, run: runNodeCommand(ctx, nodeRetry, { nodeId: ctx.node.id }) } : null],

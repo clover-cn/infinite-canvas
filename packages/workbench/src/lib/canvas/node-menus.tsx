@@ -1,4 +1,6 @@
-import { Group, Plus, Trash2, Ungroup } from "lucide-react";
+import { compareItems } from "@workbench/components/canvas/compare-items";
+import { hostActions } from "./host-actions";
+import { Columns2, Group, Plus, Trash2, Ungroup } from "lucide-react";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, menus, nodeDuplicate } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
@@ -22,6 +24,9 @@ export function registerCanvasNodeMenus(session: CanvasSession) {
                 const nodeIds = target.location === "canvas.selectionToolbar" ? [...target.nodeIds] : [...canvas.getSelectedIds()];
                 const selected = new Set(nodeIds);
                 const actions: PluginMenuItem[] = [];
+                if (target.location === "canvas.selectionToolbar" && compareItems(canvas.getNodes().filter(n => selected.has(n.id)), false).length > 1) {
+                    actions.push({ id: "builtin:compare", title: "图片对比", type: "action", icon: <Columns2 />, run: () => hostActions.compareImages({ nodeIds }) });
+                }
                 for (const [command, title, tooltip, Icon] of [[canvasGroupNodes, "打组", "用组节点包住选中节点", Group], [canvasUngroupNodes, "解散组", "取消节点分组", Ungroup]] as const) {
                     if (!ctx.commands.canExecute(command, { nodeIds }, options)) continue;
                     actions.push({
