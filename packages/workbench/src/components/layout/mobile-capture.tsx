@@ -4,7 +4,7 @@ import { cloudCaptureRequest, pairCloudCapture, watchCaptureResults, type CloudP
 import { CloudSyncError } from "@workbench/services/cloud-collaboration";
 import { cloudServerAddress } from "@workbench/services/cloud-runtime";
 import { createParser } from "eventsource-parser";
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
     AlertCircle, Bell, Camera, Check, ChevronRight, Columns2, Film, ImageIcon, ImagePlus,
     Loader2, Mic, RefreshCw, RotateCcw, ScanLine, Send, Smartphone, Square, Trash2, X, ZoomIn, ZoomOut,
@@ -172,16 +172,44 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
     </CanvasDialog>;
 }
 
-export function CaptureButton() {
+type CaptureStatus = { connected: boolean; targetTitle?: string };
+let captureStatus: CaptureStatus = { connected: false };
+const captureStatusListeners = new Set<() => void>();
+function setCaptureStatus(next: CaptureStatus) {
+    if (captureStatus.connected === next.connected && captureStatus.targetTitle === next.targetTitle) return;
+    captureStatus = next;
+    for (const listener of captureStatusListeners) listener();
+}
+const subscribeCaptureStatus = (listener: () => void) => {
+    captureStatusListeners.add(listener);
+    return () => { captureStatusListeners.delete(listener); };
+};
+const getCaptureStatus = () => captureStatus;
+
+export function CaptureButton({ className, style }: { className?: string; style?: CSSProperties } = {}) {
+    const status = useSyncExternalStore(subscribeCaptureStatus, getCaptureStatus);
+    const label = status.connected
+        ? (status.targetTitle ? `灵感采集 · 已连接（${status.targetTitle}）` : "灵感采集 · 已连接")
+        : "灵感采集";
     return (
         <button
             type="button"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/5 dark:hover:bg-white/10"
-            aria-label="灵感采集"
-            title="灵感采集"
+            className={cn(
+                "relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10",
+                className,
+            )}
+            style={style}
+            aria-label={label}
+            title={label}
             onClick={() => window.dispatchEvent(new Event("open-capture"))}
         >
-            <Smartphone className="size-[18px]" />
+            <Smartphone className={className ? "size-4" : "size-[18px]"} />
+            {status.connected && (
+                <span className="pointer-events-none absolute right-0.5 top-0.5 flex size-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+                    <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+                </span>
+            )}
         </button>
     );
 }
@@ -212,10 +240,17 @@ export function MobileCapture() {
     const [selected, setSelected] = useState<string>();
     const [seen, setSeen] = useState<string[]>([]);
     const [alerts, setAlerts] = useState(false);
+    const alertsRef = useRef(false);
+    alertsRef.current = alerts;
     const [epoch, setEpoch] = useState(0);
     const [connected, setConnected] = useState(false);
     const current = results.find(r => r.id === selected);
     const unreadCount = results.filter(r => !seen.includes(r.id)).length;
+
+    useEffect(() => {
+        setCaptureStatus({ connected: Boolean(device && (connected || target)), targetTitle: target?.title });
+    }, [device, connected, target]);
+    useEffect(() => () => setCaptureStatus({ connected: false }), []);
 
     useEffect(() => {
         void storage.state.getItem<string[]>("captureSeen").then(ids => setSeen(ids ?? []));
@@ -239,7 +274,7 @@ export function MobileCapture() {
         const { signal } = controller;
         let known: Set<string> | undefined;
         const announce = (row: CaptureResult) => {
-            if (alerts && known && !known.has(row.id)) bridge?.postMessage?.(JSON.stringify({ id: row.id, message: row.title + " · " + resultStatus(row) }));
+            if (alertsRef.current && known && !known.has(row.id)) bridge?.postMessage?.(JSON.stringify({ id: row.id, message: row.title + " · " + resultStatus(row) }));
             known?.add(row.id);
         };
         const load = async () => {
@@ -313,7 +348,7 @@ export function MobileCapture() {
         }
         void watch(device);
         return () => { controller.abort(); setConnected(false); };
-    }, [device, epoch, alerts, bridge]);
+    }, [device, epoch, bridge]);
     useEffect(() => {
         if (!current || seen.includes(current.id)) return;
         const next = [...seen, current.id];
@@ -582,7 +617,9 @@ export function MobileCapture() {
                             <div className="relative">
                                 <Textarea
                                     className="min-h-24 resize-none border-0 bg-transparent px-3.5 py-3 text-sm shadow-none focus-visible:ring-0"
-                                    placeholder="输入文字灵感、备注或粘贴链接…"
+                                    placeholder={draft.photos.length > 0
+                                        ? "描述想对图片做的处理，将自动连线到新图片节点输入框…"
+                                        : "输入文字灵感、生成需求或粘贴链接…"}
                                     value={draft.text}
                                     onChange={e => setDraft({ ...draft, text: e.target.value })}
                                     onKeyDown={e => {
@@ -767,7 +804,7 @@ export function MobileCapture() {
                             <div className="flex items-center gap-2">
                                 <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                                     <span className={cn("inline-block size-1.5 rounded-full", connected ? "bg-emerald-500" : "bg-muted-foreground/50")} />
-                                    {connected ? "已订阅" : "未连接"}
+                                    {connected ? "已连接" : "已断开"}
                                 </span>
                                 <Button type="button" variant="outline" size="xs" onClick={() => setEpoch(n => n + 1)}>
                                     <RefreshCw className="size-3" />

@@ -23,7 +23,7 @@ import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
-import { MobileCapture, CaptureButton } from "@workbench/components/layout/mobile-capture";
+import { MobileCapture } from "@workbench/components/layout/mobile-capture";
 import { isNativeWorkbench, canOpenWorkbenchPath } from "@workbench/services/workbench-device";
 import { finishStartup } from "@workbench/startup/screen";
 
@@ -80,7 +80,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         .filter(({ to }) => canOpenWorkbenchPath(to))
         .map(({ icon, ...item }) => ({ ...item, label: <>{icon}<span>{item.title}</span></> }));
     const items = entries.filter((item) => !item.hidden);
-    const actions = <>{isNativeWorkbench() && <CaptureButton/>}<UserStatusActions /></>;
+    const actions = <UserStatusActions />;
     const navigation = <AppTopNav items={items} brand={brand} actions={actions} />;
     const sidebar = !canvas;
     const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 64rem)").matches);

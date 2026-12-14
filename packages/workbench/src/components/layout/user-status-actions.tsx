@@ -12,9 +12,10 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { useVersionCheck } from "@workbench/hooks/use-version-check";
-import { canOpenWorkbenchPath } from "@workbench/services/workbench-device";
+import { canOpenWorkbenchPath, isNativeWorkbench } from "@workbench/services/workbench-device";
 import { storage } from "@workbench/services/storage/runtime";
 import { AppAnnouncement } from "./app-announcement";
+import { CaptureButton } from "./mobile-capture";
 import { LanSyncDialog } from "./lan-sync-dialog";
 import { CloudSyncDialog } from "./cloud-sync-dialog";
 import { CloudAccountDialog } from "./cloud-account-dialog";
@@ -306,9 +307,14 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
         <AppAnnouncement compact={useCompactOverflow} className={applicationActionClassName} style={style} />
     ) : null;
 
+    const captureButtonNode = region === "status" && variant === "default" && isNativeWorkbench() ? (
+        <CaptureButton className={applicationActionClassName} style={style} />
+    ) : null;
+
     if (useCompactOverflow) {
         return <div data-slot="user-status-actions" data-region={region} className="inline-flex shrink-0 items-center gap-1">
             {announcementNode}
+            {captureButtonNode}
             {!showCloudSync && <LanSyncDialog className={applicationActionClassName} style={style} />}
             {showCloudSync && (
                 <CloudSyncDialog
@@ -333,6 +339,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
 
     return <div data-slot="user-status-actions" data-region={region} className={region === "canvas-leading" ? "flex min-w-0 items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
         {announcementNode}
+        {captureButtonNode}
         {region === "status" && showCloudSync && (
             <CloudSyncDialog
                 className={applicationActionClassName}

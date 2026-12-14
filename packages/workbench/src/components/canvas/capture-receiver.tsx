@@ -14,6 +14,9 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
+import { nodeOpenPanel } from "@infinite-canvas/plugin-sdk/builtin";
+import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
+import { executeCommand } from "@workbench/lib/plugins/commands";
 import { buildImageSlotSelection } from "./nodes/image-transactions";
 import type { CaptureResult, CaptureDevice, CaptureTransfer } from "@infinite-canvas/shared/capture";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
@@ -185,28 +188,70 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                 const { viewport } = session.getSnapshot();
                 const point = cursor.current;
                 const start = point ? { x: (point.x - viewport.x) / viewport.k, y: (point.y - viewport.y) / viewport.k } : view.getCenter();
-                const nodes: ReturnType<typeof createCanvasNode>[] = [];
-                let x = start.x;
+                const promptText = text?.trim() ?? "";
+                const attachTarget = keys.length > 0 && Boolean(promptText);
+                const sourceNodes: ReturnType<typeof createCanvasNode>[] = [];
                 for (const storageKey of keys) {
                     const blob = await readImageBlob(storageKey, undefined, { signal: session.signal });
                     const size = await imageBlobDimensions(blob, session.signal);
                     const node = createCanvasNode("image", start, imageMetadata({ storageKey, ...size, bytes: blob.size, mimeType: blob.type }));
                     Object.assign(node, fitNodeSize(size.width, size.height, node.width, node.height));
-                    node.position = { x: nodes.length ? x : x - node.width / 2, y: start.y - node.height / 2 };
-                    x = node.position.x + node.width + 32;
-                    nodes.push(node);
+                    sourceNodes.push(node);
                 }
-                if (text) {
-                    const node = createCanvasNode("text", start, { content: text, status: "success" });
-                    if (nodes.length) node.position.x = x;
-                    nodes.push(node);
+
+                const nodes: ReturnType<typeof createCanvasNode>[] = [];
+                let targetNode: ReturnType<typeof createCanvasNode> | null = null;
+                if (attachTarget) {
+                    // 图片+文字：左侧保留原图素材，右侧自动建空图片节点、连线作为参考并填充输入框。
+                    targetNode = createCanvasNode("image", start, { composerContent: promptText });
+                    const gapX = 120;
+                    const gapY = 24;
+                    const leftWidth = Math.max(...sourceNodes.map(n => n.width));
+                    const leftHeight = sourceNodes.reduce((sum, n) => sum + n.height, 0) + gapY * (sourceNodes.length - 1);
+                    const totalWidth = leftWidth + gapX + targetNode.width;
+                    const leftX = start.x - totalWidth / 2;
+                    let currentY = start.y - leftHeight / 2;
+                    for (const src of sourceNodes) {
+                        src.position = { x: leftX + (leftWidth - src.width) / 2, y: currentY };
+                        currentY += src.height + gapY;
+                        nodes.push(src);
+                    }
+                    targetNode.position = { x: leftX + leftWidth + gapX, y: start.y - targetNode.height / 2 };
+                    nodes.push(targetNode);
+                } else if (sourceNodes.length) {
+                    let x = start.x;
+                    for (const src of sourceNodes) {
+                        src.position = { x: nodes.length ? x : x - src.width / 2, y: start.y - src.height / 2 };
+                        x = src.position.x + src.width + 32;
+                        nodes.push(src);
+                    }
+                } else if (promptText) {
+                    targetNode = createCanvasNode("text", start, { composerContent: promptText });
+                    nodes.push(targetNode);
                 }
+
                 if (inactive()) throw new Error("接收已停止");
                 const nodeIds = nodes.map((node, i) => node.id = "capture-" + key + "-" + i);
+                const connections = attachTarget && targetNode
+                    ? sourceNodes.map((src, i) => ({ id: "capture-edge-" + key + "-" + i, fromNodeId: src.id, toNodeId: targetNode!.id }))
+                    : [];
                 const existing = session.getSnapshot().nodes.filter(n => nodeIds.includes(n.id));
                 if (existing.length && existing.length !== nodeIds.length) throw new Error("投送记录不完整");
-                if (!existing.length) session.transact(nodes.map(node => ({ type: "add_node", node })), { source: { kind: "ui" } });
+                const selectedIds = targetNode ? [targetNode.id] : nodeIds;
+                if (!existing.length) {
+                    const ops: CanvasDocumentOp[] = [
+                        ...nodes.map(node => ({ type: "add_node" as const, node })),
+                        ...connections.map(connection => ({ type: "connect_nodes" as const, connection })),
+                    ];
+                    session.transact(ops, {
+                        source: { kind: "ui" },
+                        selection: { nodeIds: selectedIds, connectionId: null },
+                    });
+                }
                 await session.flush();
+                if (!existing.length && targetNode) {
+                    void executeCommand(nodeOpenPanel, { nodeId: targetNode.id }, { scope: view.scope, signal: session.signal, session }).catch(() => {});
+                }
                 if (!web) await admin("/receipt", "POST", { ...receipt, nodeIds });
                 toast.success("已接收手机素材");
                 return nodeIds;
