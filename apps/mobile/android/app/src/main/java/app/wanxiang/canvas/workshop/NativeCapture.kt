@@ -1,6 +1,11 @@
 package app.wanxiang.canvas.workshop
 
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.os.Build
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
@@ -36,6 +41,7 @@ internal class NativeCapture(private val activity: Activity, private val media: 
 
     @Suppress("DEPRECATION")
     fun receive(intent: Intent) {
+        intent.getStringExtra("captureResult")?.let { deliver(JSONObject().put("open", it)) }
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
         val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
             else listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
@@ -67,11 +73,25 @@ internal class NativeCapture(private val activity: Activity, private val media: 
         }
     }
 
+    private fun notifyResult(data: JSONObject) {
+        if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0) return
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        val id = data.getString("id")
+        val open = Intent(activity, MainActivity::class.java).putExtra("captureResult", id)
+        val pending = PendingIntent.getActivity(activity, id.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        manager.createNotificationChannel(NotificationChannel("capture", "画布生成结果", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.notify(id, 0, Notification.Builder(activity, "capture")
+            .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle("星序画布")
+            .setContentText(data.getString("message")).setOnlyAlertOnce(true).setAutoCancel(true).setContentIntent(pending).build())
+    }
+
     fun command(raw: String, reply: JavaScriptReplyProxy) {
         channel = reply
         try {
+            if (raw.startsWith("{")) return notifyResult(JSONObject(raw))
             when (raw) {
                 "ready" -> flush()
+                "notifications" -> if (Build.VERSION.SDK_INT >= 33) activity.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 303)
                 "camera" -> {
                     cameraFile.parentFile?.mkdirs()
                     cameraFile.outputStream().close()

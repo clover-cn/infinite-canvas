@@ -1,7 +1,8 @@
+import { createParser } from "eventsource-parser";
 import { useEffect, useState } from "react";
 import { ScanLine, Smartphone } from "lucide-react";
 import { toast } from "sonner";
-import type { CaptureTarget } from "@infinite-canvas/shared/capture";
+import type { CaptureResult, CaptureTarget } from "@infinite-canvas/shared/capture";
 import { network } from "@workbench/services/network/runtime";
 import { storage } from "@workbench/services/storage/runtime";
 import { nativeMediaUrl } from "@workbench/services/storage/mobile-media";
@@ -25,6 +26,8 @@ async function request(device: Device, path: string, data?: object, photo?: Phot
     return response;
 }
 
+const resultStatus = (row: CaptureResult) => row.status === "error" ? "生成失败" : row.status === "partial" ? "部分完成" : "生成完成";
+
 export function MobileCapture() {
     const [open, setOpen] = useState(false);
     const [device, setDevice] = useState<Device>();
@@ -37,6 +40,59 @@ export function MobileCapture() {
     const [loaded, setLoaded] = useState(false);
     const scanner = (window as Window & { CanvasLanScan?: Scanner }).CanvasLanScan;
     const error = (reason: unknown) => toast.error(reason instanceof Error ? reason.message : "请检查局域网连接");
+    const [results, setResults] = useState<CaptureResult[]>([]);
+    const [selected, setSelected] = useState<string>();
+    const [seen, setSeen] = useState<string[]>([]);
+    const [alerts, setAlerts] = useState(false);
+    const [epoch, setEpoch] = useState(0);
+    const [connected, setConnected] = useState(false);
+    const current = results.find(r => r.id === selected);
+    useEffect(() => {
+        void storage.state.getItem<string[]>("captureSeen").then(ids => setSeen(ids ?? []));
+        void storage.state.getItem<boolean>("captureAlerts").then(value => setAlerts(Boolean(value)));
+        const resume = () => { if (document.visibilityState === "visible") setEpoch(n => n + 1); };
+        window.addEventListener("online", resume);
+        document.addEventListener("visibilitychange", resume);
+        return () => { window.removeEventListener("online", resume); document.removeEventListener("visibilitychange", resume); };
+    }, []);
+    useEffect(() => {
+        if (!device) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        const load = async () => {
+            const rows = await (await request(device, "results", undefined, undefined, undefined, signal)).json();
+            if (!signal.aborted) setResults(rows);
+        };
+        async function listen(host: Device) {
+            await load();
+            const stream = await request(host, "events", undefined, undefined, undefined, signal);
+            const reader = stream.body!.getReader();
+            const decoder = new TextDecoder();
+            const parser = createParser({ onEvent: ({ data }) => {
+                if (signal.aborted) return;
+                const event = JSON.parse(data);
+                if (event.type === "ready") { setConnected(true); void load().catch(() => {}); }
+                if (event.type === "clear") setResults([]);
+                if (event.type !== "result") return;
+                const row: CaptureResult = event.result;
+                setResults(prev => [row, ...prev.filter(r => r.id !== row.id)]);
+                if (alerts) bridge?.postMessage?.(JSON.stringify({ id: row.id, message: row.title + " · " + resultStatus(row) }));
+            } });
+            while (!signal.aborted) {
+                const part = await reader.read();
+                if (part.done) break;
+                parser.feed(decoder.decode(part.value, { stream: true }));
+            }
+        }
+        void listen(device).catch(() => {}).finally(() => { if (!signal.aborted) setConnected(false); });
+        return () => { controller.abort(); setConnected(false); };
+    }, [device, epoch, alerts, bridge]);
+    useEffect(() => {
+        if (!current || seen.includes(current.id)) return;
+        const next = [...seen, current.id];
+        setSeen(next);
+        void storage.state.setItem("captureSeen", next).catch(error);
+    }, [current, seen]);
     async function refresh(host: Device) {
         setTarget(undefined);
         setTarget(await (await request(host, "target")).json() ?? undefined);
@@ -58,6 +114,7 @@ export function MobileCapture() {
             const response = await request(host, "pair", { code, name: "星序画布 · 移动端" });
             host.token = (await response.json()).token;
             await storage.state.setItem("captureDevice", host);
+            setResults([]);
             setDevice(host);
             toast.success("配对成功");
         }
@@ -71,6 +128,7 @@ export function MobileCapture() {
         if (!bridge || !loaded) return;
         function receive(raw: string) {
             const data = JSON.parse(raw);
+            if (data.open) { setOpen(true); setSelected(data.open); setEpoch(n => n + 1); return; }
             if (data.error) return toast.info(data.error);
             if (data.recording != null) return setRecording(data.recording);
             setDraft(d => ({ ...d, text: [d.text, data.text].filter(Boolean).join("\n"), photos: [...d.photos, ...(data.photos ?? [])] }));
@@ -147,6 +205,20 @@ export function MobileCapture() {
                     <button disabled={!target} onClick={() => void send(d).catch(error)}>确认重发到 {target?.title}</button>
                     <button onClick={() => void save(queue.filter(q => q.id !== d.id)).catch(error)}>放弃</button>
                 </div>)}
+                {device && <section className="grid gap-2 border-t pt-3">
+                    <div className="flex items-center justify-between"><strong>生成结果</strong>
+                        <button onClick={() => setEpoch(n => n + 1)}>{connected ? "刷新" : "重新连接"}</button>
+                    </div>
+                    <label><input type="checkbox" checked={alerts} onChange={e => {
+                        const enabled = e.target.checked;
+                        if (enabled) bridge?.postMessage?.("notifications");
+                        setAlerts(enabled);
+                        void storage.state.setItem("captureAlerts", enabled).catch(error);
+                    }}/> 本地通知</label>
+                    {results.map(r => <button key={r.id} className="text-left" onClick={() => setSelected(r.id)}>
+                        {seen.includes(r.id) ? "" : "未读 · "}{r.title} · {resultStatus(r)} · {new Date(r.createdAt).toLocaleString()}
+                    </button>)}
+                </section>}
             </fieldset>
         </CanvasDialog>
     </>;

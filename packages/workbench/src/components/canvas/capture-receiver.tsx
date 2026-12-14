@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Smartphone } from "lucide-react";
 import { toast } from "sonner";
-import type { CaptureDevice, CaptureTransfer } from "@infinite-canvas/shared/capture";
+import { buildImageSlotSelection } from "./nodes/image-transactions";
+import type { CaptureResult, CaptureDevice, CaptureTransfer } from "@infinite-canvas/shared/capture";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import type { CanvasViewController } from "@workbench/lib/canvas/canvas-view";
 import { createCanvasNode, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
@@ -30,6 +31,37 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     const [ready, setReady] = useState(false);
     const cursor = useRef<{ x: number; y: number } | null>(null);
     const failed = () => toast.error("手机采集连接失败，请检查网络和接收状态");
+    const [authorized, setAuthorized] = useState<string[]>([]);
+    useEffect(() => {
+        if (!ready || !id || !authorized.length) return;
+        const batches = new Map<string, string>();
+        const publish = () => {
+            for (const node of session.getSnapshot().nodes) {
+                const m = node.metadata;
+                if (!m || node.type !== "image" && node.type !== "video") continue;
+                if (m.status === "loading" || m.images?.some(i => i.status === "loading")) {
+                    if (!batches.has(node.id)) batches.set(node.id, crypto.randomUUID());
+                    continue;
+                }
+                const batch = batches.get(node.id);
+                if (!batch) continue;
+                batches.delete(node.id);
+                if (m.status !== "success" && m.status !== "error") continue;
+                const images = (m.images ?? []).filter(i => i.status === "success" && i.storageKey).map(i => ({
+                    id: i.id, status: i.status, content: "", storageKey: i.storageKey, bytes: i.bytes, mimeType: i.mimeType,
+                    naturalWidth: i.naturalWidth, naturalHeight: i.naturalHeight, generationSnapshot: i.generationSnapshot,
+                }));
+                const result: CaptureResult = {
+                    id: batch, projectId: session.projectId, nodeId: node.id, title: node.title || title,
+                    status: m.status === "error" ? "error" : m.images?.some(i => i.status === "error") ? "partial" : "success",
+                    images, video: node.type === "video" && m.status === "success" ? m.storageKey : undefined, createdAt: Date.now(),
+                };
+                void session.flush().then(() => admin("/results", "POST", { captureSessionId: id, devices: authorized, result })).catch(failed);
+            }
+        };
+        publish();
+        return session.subscribe(publish);
+    }, [ready, id, session, authorized, title]);
     async function refresh() {
         const state = await admin<{ addresses: string[]; capturing: boolean }>("");
         setAddresses(state.addresses);
@@ -94,6 +126,20 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
         stream.onmessage = e => {
             const data = JSON.parse(e.data);
             if (data.type === "ready") setReady(true);
+            else if (data.type === "selection") {
+                const apply = async () => {
+                    if (session.signal.aborted || stream.readyState !== EventSource.OPEN) return toast.error("画布接收已结束");
+                    const node = session.getSnapshot().nodes.find(n => n.id === data.nodeId);
+                    if (!node?.metadata?.images?.some(i => i.id === data.image.id && i.storageKey === data.image.storageKey)) return toast.error("图片已失效");
+                    session.transact([buildImageSlotSelection(node, data.image.id)], { source: { kind: "ui" } });
+                    await session.flush();
+                };
+                const node = session.getSnapshot().nodes.find(n => n.id === data.nodeId);
+                const index = node?.metadata?.images?.findIndex(i => i.id === data.image.id) ?? -1;
+                if (index >= 0) toast("手机推荐「" + node?.title + "」第 " + (index + 1) + " 张", {
+                    action: { label: "设为主图", onClick: () => void apply().catch(failed) },
+                });
+            }
             else if (data.type === "transfer") void receive(data);
         };
         stream.onerror = () => { stream.close(); setReady(false); setId(""); toast.info("手机接收已停止"); };
@@ -122,7 +168,8 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                 {ready && qr && <img src={qr} className="mx-auto w-52" alt="手机采集配对码"/>}
                 {enabled && <>
                     <button onClick={() => void refresh().then(() => setQr("")).catch(failed)}>刷新已配对设备</button>
-                    {devices.map(d => <div className="flex items-center justify-between" key={d.id}>{d.name}<button onClick={() => void admin<CaptureDevice[]>("/devices/" + d.id, "DELETE").then(setDevices).catch(failed)}>解除配对</button></div>)}
+                    {devices.map(d => <div className="flex items-center justify-between" key={d.id}><label><input type="checkbox" checked={authorized.includes(d.id)} onChange={e => setAuthorized(e.target.checked ? [...authorized, d.id] : authorized.filter(v => v !== d.id))}/> 向 {d.name} 发送本画布生成结果及参数</label><button onClick={() => void admin<CaptureDevice[]>("/devices/" + d.id, "DELETE").then(setDevices).catch(failed)}>解除配对</button></div>)}
+                    <button onClick={() => { if (window.confirm("清空所有设备的结果索引？画布原件会保留。")) void admin("/results", "DELETE").then(() => toast.success("已清空结果索引")).catch(failed); }}>清空结果索引</button>
                     <button onClick={() => void admin("", "PUT", { address: null }).then(() => { setEnabled(false); setId(""); setQr(""); }).catch(failed)}>关闭采集服务</button>
                 </>}
             </div>

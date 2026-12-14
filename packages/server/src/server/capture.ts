@@ -1,5 +1,6 @@
 import express, { type Response } from "express";
-import type { CaptureTarget } from "@infinite-canvas/shared/capture";
+import { sendAsset } from "./storage.js";
+import type { CaptureResult, CaptureTarget } from "@infinite-canvas/shared/capture";
 import type { FsStorage } from "../storage/fs-storage.js";
 import type { LanAccess } from "./lan.js";
 
@@ -68,6 +69,58 @@ export class CaptureHost {
                 if (this.pending.get(key) === requests) this.pending.delete(key);
                 for (const response of requests) if (!response.headersSent) response.sendStatus(500);
             }
+        });
+        type Entry = { result: CaptureResult; devices: string[] };
+        const indexKey = "capture-results-" + access.fingerprint;
+        const read = async () => (await storage.read<Entry[]>("privateConfig", indexKey))?.value ?? [];
+        let writing = Promise.resolve();
+        const update = (change: (rows: Entry[]) => Entry[]) => {
+            const next = writing.then(async () => {
+                await storage.save("privateConfig", indexKey, change(await read()), "capture");
+            });
+            writing = next.catch(() => {});
+            return next;
+        };
+        const streams = new Map<Response, string>();
+        remote.get(root + "/events", (req, res) => {
+            const device = access.syncDevice(req)!;
+            device.streams.add(res);
+            streams.set(res, device.id);
+            res.set("Content-Type", "text/event-stream");
+            res.write('data: {"type":"ready"}\n\n');
+            res.once("close", () => { streams.delete(res); device.streams.delete(res); });
+        });
+        local.delete("/results", async (_req, res) => {
+            await update(() => []);
+            for (const stream of streams.keys()) stream.write('data: {"type":"clear"}\n\n');
+            res.sendStatus(204);
+        });
+        local.post("/results", async (req, res) => {
+            const { captureSessionId, devices, result } = req.body;
+            if (!this.target || this.target.captureSessionId !== captureSessionId || result.projectId !== this.target.projectId) return void res.sendStatus(409);
+            const ids = access.list().map(d => d.id).filter(id => devices.includes(id));
+            if (!ids.length) return void res.sendStatus(409);
+            await update(rows => [{ devices: ids, result }, ...rows.filter(r => r.result.id !== result.id)]);
+            for (const [stream, id] of streams) if (ids.includes(id)) stream.write("data: " + JSON.stringify({ type: "result", result }) + "\n\n");
+            res.sendStatus(204);
+        });
+        const list = async (deviceId: string) => (await read()).filter(e => e.devices.includes(deviceId)).map(e => e.result);
+        remote.get(root + "/results", async (req, res) => res.json(await list(access.syncDevice(req)!.id)));
+        remote.get(root + "/results/:id/:slot", async (req, res) => {
+            const result = (await list(access.syncDevice(req)!.id)).find(item => item.id === req.params.id);
+            const video = req.params.slot === "video";
+            const key = video ? result?.video : result?.images.find(i => i.id === req.params.slot)?.storageKey;
+            const asset = key && await storage.openAsset(video ? "media" : "images", key);
+            if (!asset) return void res.sendStatus(404);
+            await sendAsset(req, res, asset);
+        });
+        remote.post(root + "/selections", json, async (req, res) => {
+            const { resultId, imageId } = req.body;
+            const result = (await list(access.syncDevice(req)!.id)).find(item => item.id === resultId);
+            const image = result?.images.find(i => i.id === imageId);
+            if (!image || !result || !this.stream || this.target?.projectId !== result.projectId) return void res.sendStatus(409);
+            this.stream.write("data: " + JSON.stringify({ type: "selection", nodeId: result.nodeId, image }) + "\n\n");
+            res.sendStatus(204);
         });
         local.get("/devices", (_req, res) => res.json(access.list()));
         local.delete("/devices/:id", async (req, res) => {

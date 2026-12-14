@@ -1,4 +1,5 @@
-import { abilityAccessCtrl, common, Want } from '@kit.AbilityKit';
+import { notificationManager } from '@kit.NotificationKit';
+import { wantAgent, abilityAccessCtrl, common, Want } from '@kit.AbilityKit';
 import { camera, cameraPicker } from '@kit.CameraKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { fileIo } from '@kit.CoreFileKit';
@@ -9,7 +10,8 @@ import { audio } from '@kit.AudioKit';
 import { NativeMedia } from './NativeMedia';
 
 interface Photo { key: string; mime: string }
-interface CaptureMessage { text?: string; photos?: Photo[]; error?: string; recording?: boolean }
+interface Notice { id: string; message: string }
+interface CaptureMessage { open?: string; text?: string; photos?: Photo[]; error?: string; recording?: boolean }
 
 class NativeCapture {
   private context?: common.UIAbilityContext;
@@ -41,6 +43,8 @@ class NativeCapture {
   }
 
   async receive(want: Want): Promise<void> {
+    const resultId = want.parameters?.['captureResult'];
+    if (typeof resultId === 'string') this.push({ open: resultId });
     if (want.action !== 'ohos.want.action.sendData' && want.action !== 'ohos.want.action.sendMultipleData') return;
     try {
       const shared = await systemShare.getSharedData(want);
@@ -82,6 +86,25 @@ class NativeCapture {
   }
 
   private async run(command: string): Promise<void> {
+    if (command === 'notifications') {
+      await notificationManager.requestEnableNotification(this.context!);
+      return;
+    }
+    if (command.startsWith('{')) {
+      if (!await notificationManager.isNotificationEnabled()) return;
+      const notice = JSON.parse(command) as Notice;
+      const code = parseInt(notice.id.substring(0, 7), 16);
+      const agent = await wantAgent.getWantAgent({
+        wants: [{ bundleName: this.context!.abilityInfo.bundleName, abilityName: 'WorkbenchAbility', parameters: { 'captureResult': notice.id } }],
+        operationType: wantAgent.OperationType.START_ABILITY, requestCode: code, wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+      });
+      await notificationManager.publish({
+        id: code, wantAgent: agent,
+        content: { notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+          normal: { title: '星序画布', text: notice.message } }
+      });
+      return;
+    }
     if (command === 'camera') {
       const result = await cameraPicker.pick(this.context!, [cameraPicker.PickerMediaType.PHOTO],
         { cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK });
