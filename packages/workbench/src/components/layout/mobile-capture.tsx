@@ -32,6 +32,8 @@ export function MobileCapture() {
     const [draft, setDraft] = useState<Draft>(empty);
     const [queue, setQueue] = useState<Draft[]>([]);
     const [busy, setBusy] = useState(false);
+    const bridge = (window as Window & { CanvasCapture?: Scanner }).CanvasCapture;
+    const [recording, setRecording] = useState(false);
     const [loaded, setLoaded] = useState(false);
     const scanner = (window as Window & { CanvasLanScan?: Scanner }).CanvasLanScan;
     const error = (reason: unknown) => toast.error(reason instanceof Error ? reason.message : "请检查局域网连接");
@@ -64,6 +66,22 @@ export function MobileCapture() {
         window.addEventListener("canvas-lan-scan", receive);
         return () => { window.removeEventListener("canvas-lan-scan", receive); if (scanner.postMessage) scanner.onmessage = undefined; };
     }, [open, scanner]);
+
+    useEffect(() => {
+        if (!bridge || !loaded) return;
+        function receive(raw: string) {
+            const data = JSON.parse(raw);
+            if (data.error) return toast.info(data.error);
+            if (data.recording != null) return setRecording(data.recording);
+            setDraft(d => ({ ...d, text: [d.text, data.text].filter(Boolean).join("\n"), photos: [...d.photos, ...(data.photos ?? [])] }));
+            setOpen(true);
+        }
+        const listener = (e: Event) => receive((e as CustomEvent<string>).detail);
+        window.addEventListener("canvas-capture", listener);
+        if (!scanner?.scan) bridge.onmessage = e => receive(e.data);
+        bridge.postMessage?.("ready");
+        return () => { window.removeEventListener("canvas-capture", listener); if (!scanner?.scan) bridge.onmessage = undefined; };
+    }, [bridge, loaded, scanner]);
 
     async function add(files: File[]) {
         setBusy(true);
@@ -106,7 +124,7 @@ export function MobileCapture() {
     }
     return <>
         <button className="p-2" aria-label="灵感采集" title="灵感采集" onClick={() => setOpen(true)}><Smartphone size={18}/></button>
-        <CanvasDialog open={open} title="灵感采集" onClose={() => setOpen(false)}>
+        <CanvasDialog open={open} title="灵感采集" onClose={() => { if (recording) bridge?.postMessage?.("speech"); setOpen(false); }}>
             <fieldset disabled={busy || !loaded} className="grid max-h-[76dvh] min-w-0 gap-4 overflow-auto p-4 text-sm [&_button]:rounded [&_button]:p-2 [&_button:hover]:bg-accent [&_button:disabled]:opacity-50">
                 <div className="flex items-center justify-between">
                     <button className="flex gap-2" onClick={() => scanner?.postMessage ? scanner.postMessage("scan") : scanner?.scan?.()}><ScanLine size={16}/>扫码配对</button>
@@ -114,7 +132,12 @@ export function MobileCapture() {
                 </div>
                 <p>{device ? device.address + " · " + (target?.title || "暂无接收画布") : "在电脑画布底栏打开手机采集，生成配对码。"}</p>
                 <textarea className="min-h-24 rounded-lg border bg-transparent p-3" placeholder="输入文字灵感或粘贴链接" value={draft.text} onChange={e => setDraft({ ...draft, text: e.target.value })}/>
-                <input type="file" multiple accept="image/*" onChange={e => { void add(Array.from(e.target.files ?? [])).catch(error); e.target.value = ""; }}/>
+                <div className="flex flex-wrap justify-around">
+                    <button onClick={() => bridge?.postMessage?.("camera")}>拍照采集</button>
+                    <button onClick={() => bridge?.postMessage?.("speech")}>{recording ? "结束听写" : "语音输入"}</button>
+                    {scanner?.scan && <button onClick={() => bridge?.postMessage?.("album")}>相册选择</button>}
+                </div>
+                {!scanner?.scan && <input type="file" multiple accept="image/*" onChange={e => { void add(Array.from(e.target.files ?? [])).catch(error); e.target.value = ""; }}/> }
                 <div className="flex gap-2 overflow-auto">{draft.photos.map(photo => <button key={photo.key} title="移除图片" onClick={() => setDraft({ ...draft, photos: draft.photos.filter(p => p !== photo) })}>
                     <img className="size-20 object-contain" src={nativeMediaUrl("images", photo.key)} alt="待发送"/>
                 </button>)}</div>

@@ -1,5 +1,6 @@
 {
   "string": [
+    { "name": "capture_voice", "value": "将语音听写为可编辑的灵感文字" },
     { "name": "aigc_service_provider_code", "value": "蒋桥" }
   ]
 }

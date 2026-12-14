@@ -4,6 +4,7 @@ import { KeyboardAvoidMode, window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { webview, WebNetErrorList } from '@kit.ArkWeb';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { nativeCapture } from '../NativeCapture';
 import { NativeHttp } from '../NativeHttp';
 import { NativeDownloads } from '../NativeDownloads';
 import { isMediaMetadataRequest, NativeMedia } from '../NativeMedia';
@@ -198,7 +199,7 @@ struct Workbench {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!context || this.pluginWorkerHandler) return;
     const manager = context.resourceManager;
-    const media = this.media ?? new NativeMedia(context);
+    const media = nativeCapture.media ?? this.media ?? new NativeMedia(context);
     this.media = media;
     this.nativeHttp.attachMedia(media);
     try {
@@ -317,7 +318,8 @@ struct Workbench {
       this.pluginWorkerHandler = undefined;
     }
     this.mainWindow = undefined;
-    for (const name of ['CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate']) {
+    nativeCapture.connect();
+    for (const name of ['CanvasCapture', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate']) {
       try { this.controller.deleteJavaScriptRegister(name); } catch {
         // Web 组件可能已释放。
       }
@@ -343,6 +345,10 @@ struct Workbench {
           controller: this.controller
         })
         .onControllerAttached(() => {
+          nativeCapture.connect((data: string) => {
+            this.controller.runJavaScript("window.dispatchEvent(new CustomEvent('canvas-capture',{detail:" + JSON.stringify(data) + "}))").catch(() => {});
+          });
+          this.controller.registerJavaScriptProxy(nativeCapture, 'CanvasCapture', ['postMessage'], [], APPEARANCE_PERMISSION);
           this.attachAppearance();
           this.attachLanScanner();
           this.attachMarketUpdate();

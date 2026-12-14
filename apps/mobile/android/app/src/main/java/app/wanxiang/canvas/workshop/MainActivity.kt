@@ -34,6 +34,7 @@ import java.io.IOException
 import org.json.JSONObject
 
 class MainActivity : Activity() {
+    private lateinit var capture: NativeCapture
     private var lanScanReply: JavaScriptReplyProxy? = null
     private lateinit var surface: FrameLayout
     private lateinit var workbench: WebView
@@ -49,6 +50,8 @@ class MainActivity : Activity() {
         formFactor = savedInstanceState?.getString("formFactor") ?: detectFormFactor()
         workbench = WebView(this)
         media = NativeMedia.get(applicationContext)
+        capture = NativeCapture(this, media)
+        if (savedInstanceState == null) capture.receive(intent)
         nativeHttp = NativeHttp(media)
         nativeUpdate = NativeUpdate(this)
         @Suppress("DEPRECATION")
@@ -123,6 +126,9 @@ class MainActivity : Activity() {
             }
             WebViewCompat.addWebMessageListener(workbench, "CanvasNativeUpdate", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
                 if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING) message.data?.let { nativeUpdate.start(it, reply::postMessage) }
+            }
+            WebViewCompat.addWebMessageListener(workbench, "CanvasCapture", setOf("https://$PREVIEW_HOST")) { _, message, _, main, reply ->
+                if (main && message.type == WebMessageCompat.TYPE_STRING) message.data?.let { capture.command(it, reply) }
             }
             WebViewCompat.addWebMessageListener(workbench, "CanvasLanScan", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
                 if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING && message.data == "scan" && lanScanReply == null) {
@@ -206,6 +212,11 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        capture.receive(intent)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("formFactor", formFactor)
         workbench.saveState(outState)
@@ -215,6 +226,7 @@ class MainActivity : Activity() {
     @Deprecated("WebView 文件选择器使用系统返回的文件授权")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        capture.result(requestCode, resultCode, data)
         val scanned = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (scanned != null) {
             val reply = lanScanReply
