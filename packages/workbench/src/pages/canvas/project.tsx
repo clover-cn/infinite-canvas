@@ -55,6 +55,7 @@ import { useImageNodeActions } from "@workbench/pages/canvas/hooks/use-image-nod
 import { useMediaPicker } from "@workbench/pages/canvas/hooks/use-media-picker";
 import { useCanvasView } from "@workbench/pages/canvas/hooks/use-canvas-view";
 import { useVideoFrameCapture } from "@workbench/pages/canvas/hooks/use-video-frame-capture";
+import { useInspirationPlacement } from "@workbench/components/layout/inspiration";
 import { useNodeInfo } from "@workbench/pages/canvas/hooks/use-node-info";
 import { useCanvasClearConfirmation } from "@workbench/pages/canvas/hooks/use-canvas-clear-confirmation";
 import { useCanvasProjectExport } from "@workbench/pages/canvas/hooks/use-canvas-project-export";
@@ -227,6 +228,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
     const { view, hoverNodeId, canvasTool, isMiniMapOpen } = useCanvasView(session, containerRef, setContextMenu);
+    useInspirationPlacement(session, view);
     useLayoutEffect(() => view ? registerCanvasViewCommands(session, view) : undefined, [session, view]);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);

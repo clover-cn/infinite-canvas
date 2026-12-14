@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { isNativeWorkbench } from "@workbench/services/workbench-device";
+import { CaptureButton } from "../layout/mobile-capture";
 import { CaptureReceiver } from "./capture-receiver";
 import { storage } from "@workbench/services/storage/runtime";
 import { PluginError } from "@infinite-canvas/shared/plugins";
@@ -64,6 +66,7 @@ export function CanvasToolbar({ session, view }: { session: CanvasSession; view:
     return (
         <div ref={rootRef} className="pointer-events-none absolute inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 flex justify-center xl:bottom-5 xl:left-[300px]" data-canvas-bottom-toolbar>
             <div className="thin-scrollbar pointer-events-auto flex h-14 max-w-full items-center gap-1 overflow-x-auto rounded-xl border px-2 shadow-lg backdrop-blur [&>*]:shrink-0" style={dockStyle}>
+                {isNativeWorkbench() && <CaptureButton/>}
                 {storage.kind === "server" && <CaptureReceiver session={session} view={view} title={project.title} />}
                 <CanvasToolbarContent target={{ location: "canvas.toolbar" }} items={[]} showLabels={false} />
             </div>

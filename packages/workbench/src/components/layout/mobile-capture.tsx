@@ -74,6 +74,10 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
     </CanvasDialog>;
 }
 
+export function CaptureButton() {
+    return <button className="p-2" aria-label="灵感采集" title="灵感采集" onClick={() => window.dispatchEvent(new Event("open-capture"))}><Smartphone size={18}/></button>;
+}
+
 export function MobileCapture() {
     const [open, setOpen] = useState(false);
     const [device, setDevice] = useState<Device>();
@@ -174,6 +178,8 @@ export function MobileCapture() {
         if (!bridge || !loaded) return;
         function receive(raw: string) {
             const data = JSON.parse(raw);
+            if (data.inspiration) return window.dispatchEvent(new CustomEvent("canvas-inspiration", { detail: data.inspiration }));
+            if (data.info) return toast.info(data.info);
             if (data.open) { setOpen(true); setSelected(data.open); setEpoch(n => n + 1); return; }
             if (data.error) return toast.info(data.error);
             if (data.recording != null) return setRecording(data.recording);
@@ -181,10 +187,12 @@ export function MobileCapture() {
             setOpen(true);
         }
         const listener = (e: Event) => receive((e as CustomEvent<string>).detail);
+        const show = () => { setOpen(true); setEpoch(n => n + 1); };
+        window.addEventListener("open-capture", show);
         window.addEventListener("canvas-capture", listener);
         if (!scanner?.scan) bridge.onmessage = e => receive(e.data);
         bridge.postMessage?.("ready");
-        return () => { window.removeEventListener("canvas-capture", listener); if (!scanner?.scan) bridge.onmessage = undefined; };
+        return () => { window.removeEventListener("open-capture", show); window.removeEventListener("canvas-capture", listener); if (!scanner?.scan) bridge.onmessage = undefined; };
     }, [bridge, loaded, scanner]);
 
     async function add(files: File[]) {
@@ -227,7 +235,6 @@ export function MobileCapture() {
         } finally { setBusy(false); }
     }
     return <>
-        <button className="p-2" aria-label="灵感采集" title="灵感采集" onClick={() => { setOpen(true); setEpoch(n => n + 1); }}><Smartphone size={18}/></button>
         {current && device && open && <ResultPreview key={current.id} device={device} row={current} close={() => setSelected(undefined)} />}
         <CanvasDialog open={open && !current} title="灵感采集" onClose={() => { if (recording) bridge?.postMessage?.("speech"); setOpen(false); }}>
             <fieldset disabled={busy || !loaded} className="grid max-h-[76dvh] min-w-0 gap-4 overflow-auto p-4 text-sm [&_button]:rounded [&_button]:p-2 [&_button:hover]:bg-accent [&_button:disabled]:opacity-50">
