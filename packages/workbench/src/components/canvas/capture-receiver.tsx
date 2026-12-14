@@ -410,13 +410,19 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     return <>
         <button
             type="button"
-            className="inline-flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10"
-            title="手机采集"
-            aria-label="手机采集"
+            className="relative inline-flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+            title={ready ? `手机采集 · 正在接收（${title}）` : "手机采集"}
+            aria-label={ready ? `手机采集 · 正在接收（${title}）` : "手机采集"}
             aria-pressed={ready}
             onClick={() => setOpen(true)}
         >
             <Smartphone className="size-[18px]" />
+            {ready ? (
+                <span
+                    className="pointer-events-none absolute right-1.5 top-1.5 size-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse"
+                    aria-hidden
+                />
+            ) : null}
         </button>
 
         <CanvasDialog
@@ -443,8 +449,8 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                         <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-center gap-2">
                                 <span className={cn(
-                                    "inline-block size-2 shrink-0 rounded-full",
-                                    ready ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" : connecting ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40",
+                                    "inline-block size-1.5 shrink-0 rounded-full",
+                                    ready ? "bg-emerald-500 motion-safe:animate-pulse" : connecting ? "bg-amber-500 motion-safe:animate-pulse" : "bg-muted-foreground/40",
                                 )} />
                                 <span className="font-medium text-foreground">{statusLabel}</span>
                                 <Badge variant={ready ? "default" : "secondary"} className="max-w-[180px] truncate font-normal">
