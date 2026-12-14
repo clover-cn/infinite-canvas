@@ -5,8 +5,17 @@ import { CloudSyncError } from "@workbench/services/cloud-collaboration";
 import { cloudServerAddress } from "@workbench/services/cloud-runtime";
 import { createParser } from "eventsource-parser";
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ScanLine, Smartphone } from "lucide-react";
+import {
+    AlertCircle, Bell, Camera, Check, ChevronRight, Columns2, Film, ImageIcon, ImagePlus,
+    Loader2, Mic, RefreshCw, RotateCcw, ScanLine, Send, Smartphone, Square, Trash2, X, ZoomIn, ZoomOut,
+} from "lucide-react";
 import { toast } from "sonner";
+import { Badge } from "@infinite-canvas/plugin-sdk/ui/badge";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@infinite-canvas/plugin-sdk/ui/tabs";
+import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
+import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { CaptureResult, CaptureTarget } from "@infinite-canvas/shared/capture";
 import { network } from "@workbench/services/network/runtime";
 import { storage } from "@workbench/services/storage/runtime";
@@ -35,6 +44,15 @@ async function request(device: Device, path: string, data?: object, photo?: Phot
 
 const resultStatus = (row: CaptureResult) => row.status === "error" ? "生成失败" : row.status === "partial" ? "部分完成" : "生成完成";
 
+function formatShortTime(timestamp: number) {
+    const date = new Date(timestamp);
+    const now = new Date();
+    const hh = String(date.getHours()).padStart(2, "0");
+    const mm = String(date.getMinutes()).padStart(2, "0");
+    if (date.toDateString() === now.toDateString()) return `今天 ${hh}:${mm}`;
+    return `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`;
+}
+
 const ImageCompare = lazy(() => import("../canvas/image-compare"));
 
 function ResultPreview({ device, row, close }: { device: Device; row: CaptureResult; close: () => void }) {
@@ -43,11 +61,17 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
     const [url, setUrl] = useState("");
     const [missing, setMissing] = useState(false);
     const [scale, setScale] = useState(1);
+    const [recommending, setRecommending] = useState(false);
     const image = row.images[index];
     const read = async (slot: string, signal: AbortSignal) => (await request(device, "results/" + row.id + "/" + encodeURIComponent(slot), undefined, undefined, undefined, signal)).blob();
     const recommend = async (imageId: string) => {
-        await request(device, "selections", { resultId: row.id, imageId });
-        toast.success("已提交，请在桌面确认");
+        setRecommending(true);
+        try {
+            await request(device, "selections", { resultId: row.id, imageId });
+            toast.success("已提交推荐，请在电脑端确认");
+        } finally {
+            setRecommending(false);
+        }
     };
     useEffect(() => {
         if (compare || !row.video && !image) return;
@@ -64,35 +88,115 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
     if (compare) return <Suspense fallback={null}><ImageCompare items={row.images.map(item => ({
         ...item, storageKey: undefined, title: row.title, nodeId: row.nodeId, read: signal => read(item.id, signal),
     }))} close={() => setCompare(false)} apply={item => recommend(item.id)}/></Suspense>;
-    return <CanvasDialog title={row.title + " · " + resultStatus(row)} open onClose={close} width={640}>
-        <div className="grid gap-3 p-2">
-            <div className="max-h-[58dvh] overflow-auto">
-                {missing ? "原件不可用或授权已失效" : url ? row.video
-                    ? <video controls playsInline className="w-full" src={url} onError={() => setMissing(true)}/>
-                    : <img alt="生成结果" className="max-w-none" src={url} style={{ width: scale * 100 + "%" }} onError={() => setMissing(true)} onClick={() => setScale(scale === 1 ? 2 : 1)}/>
-                    : image || row.video ? "正在读取原件…" : "暂无可预览原件"}
+    return <CanvasDialog title={row.title} description={resultStatus(row) + " · " + formatShortTime(row.createdAt)} open onClose={close} width={640}>
+        <div className="mt-3 space-y-3">
+            <div className="relative overflow-hidden rounded-xl border border-border/80 bg-muted/40">
+                <div className="max-h-[54dvh] min-h-[200px] overflow-auto">
+                    {missing ? (
+                        <div className="flex h-[200px] flex-col items-center justify-center gap-2 px-4 text-center text-xs text-muted-foreground">
+                            <AlertCircle className="size-5 text-destructive/80" />
+                            <span>原件不可用或授权已失效</span>
+                        </div>
+                    ) : url ? row.video ? (
+                        <video controls playsInline className="mx-auto max-h-[54dvh] w-full bg-black" src={url} onError={() => setMissing(true)} />
+                    ) : (
+                        <img
+                            alt="生成结果"
+                            className={cn("mx-auto block max-w-none select-none", scale === 1 ? "cursor-zoom-in" : "cursor-zoom-out")}
+                            src={url}
+                            style={{ width: scale * 100 + "%" }}
+                            onError={() => setMissing(true)}
+                            onClick={() => setScale(scale === 1 ? 2 : 1)}
+                        />
+                    ) : image || row.video ? (
+                        <div className="flex h-[200px] items-center justify-center gap-2 text-xs text-muted-foreground">
+                            <Loader2 className="size-4 animate-spin" />
+                            <span>正在读取高清原件…</span>
+                        </div>
+                    ) : (
+                        <div className="flex h-[200px] items-center justify-center text-xs text-muted-foreground">
+                            暂无可预览原件
+                        </div>
+                    )}
+                </div>
+                {url && !row.video && !missing && (
+                    <button
+                        type="button"
+                        onClick={() => setScale(scale === 1 ? 2 : 1)}
+                        className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-xs transition hover:bg-black/75"
+                    >
+                        {scale === 1 ? <ZoomIn className="size-3.5" /> : <ZoomOut className="size-3.5" />}
+                        {scale === 1 ? "100%" : "200%"}
+                    </button>
+                )}
             </div>
-            {!!image && <div className="flex flex-wrap gap-3">
-                {row.images.map((item, i) => <button key={item.id} onClick={() => setIndex(i)} aria-pressed={index === i}>第 {i + 1} 张</button>)}
-                {row.images.length > 1 && <button onClick={() => setCompare(true)}>对比与盲选</button>}
-                <button disabled={!url || missing} onClick={() => void recommend(image.id).catch(() => toast.error("请在桌面打开原画布并开启接收"))}>推荐为主图</button>
-            </div>}
+
+            {row.images.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {row.images.map((item, i) => (
+                        <Button
+                            key={item.id}
+                            type="button"
+                            size="xs"
+                            variant={index === i ? "default" : "outline"}
+                            onClick={() => setIndex(i)}
+                            aria-pressed={index === i}
+                            className="shrink-0"
+                        >
+                            第 {i + 1} 张
+                        </Button>
+                    ))}
+                </div>
+            )}
+
+            {Boolean(image) && (
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-3">
+                    {row.images.length > 1 && (
+                        <Button type="button" variant="outline" size="sm" onClick={() => setCompare(true)}>
+                            <Columns2 className="size-3.5" />
+                            对比与盲选
+                        </Button>
+                    )}
+                    <Button
+                        type="button"
+                        size="sm"
+                        disabled={!url || missing || recommending}
+                        onClick={() => void recommend(image.id).catch(() => toast.error("请在电脑打开原画布并开启接收"))}
+                    >
+                        {recommending ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                        推荐为主图
+                    </Button>
+                </div>
+            )}
         </div>
     </CanvasDialog>;
 }
 
 export function CaptureButton() {
-    return <button className="p-2" aria-label="灵感采集" title="灵感采集" onClick={() => window.dispatchEvent(new Event("open-capture"))}><Smartphone size={18}/></button>;
+    return (
+        <button
+            type="button"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+            aria-label="灵感采集"
+            title="灵感采集"
+            onClick={() => window.dispatchEvent(new Event("open-capture"))}
+        >
+            <Smartphone className="size-[18px]" />
+        </button>
+    );
 }
 
 export function MobileCapture() {
     const [open, setOpen] = useState(false);
+    const [tab, setTab] = useState<"capture" | "results">("capture");
     const [paired, setDevice] = useState<Device>();
     const account = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus).cloudAccount;
     const device = paired && "room" in paired && (paired.account !== account?.id || paired.address !== cloudServerAddress()) ? undefined : paired;
     const refreshVersion = useRef(0);
     const sending = useRef<AbortController | null>(null);
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
     const [target, setTarget] = useState<CaptureTarget>();
+    const [refreshingTarget, setRefreshingTarget] = useState(false);
     const [draft, setDraft] = useState<Draft>(empty);
     const [queue, setQueue] = useState<Draft[]>([]);
     const [busy, setBusy] = useState(false);
@@ -111,6 +215,8 @@ export function MobileCapture() {
     const [epoch, setEpoch] = useState(0);
     const [connected, setConnected] = useState(false);
     const current = results.find(r => r.id === selected);
+    const unreadCount = results.filter(r => !seen.includes(r.id)).length;
+
     useEffect(() => {
         void storage.state.getItem<string[]>("captureSeen").then(ids => setSeen(ids ?? []));
         void storage.state.getItem<boolean>("captureAlerts").then(value => setAlerts(Boolean(value)));
@@ -214,11 +320,18 @@ export function MobileCapture() {
         setSeen(next);
         void storage.state.setItem("captureSeen", next).catch(error);
     }, [current, seen]);
-    async function refresh(host: Device) {
+    async function refresh(host: Device, notify = false) {
         const version = ++refreshVersion.current;
-        setTarget(undefined);
-        const next = await (await request(host, "target")).json();
-        if (version === refreshVersion.current) setTarget(next ?? undefined);
+        setRefreshingTarget(true);
+        try {
+            const next = await (await request(host, "target")).json();
+            if (version === refreshVersion.current) {
+                setTarget(next ?? undefined);
+                if (notify) toast.success(next?.title ? `已连接画布「${next.title}」` : "电脑端暂未开启画布接收");
+            }
+        } finally {
+            if (version === refreshVersion.current) setRefreshingTarget(false);
+        }
     }
     useEffect(() => {
         void Promise.all([storage.state.getItem<Device>("captureDevice"), storage.state.getItem<Draft[]>("captureQueue")]).then(([host, drafts]) => {
@@ -231,6 +344,7 @@ export function MobileCapture() {
         setTarget(undefined);
         setSelected(undefined);
         setResults([]);
+        if (!device) setTab("capture");
         return () => { refreshVersion.current++; sending.current?.abort(); };
     }, [device]);
     useEffect(() => { if (open && device) void refresh(device).catch(error); }, [open, device]);
@@ -262,10 +376,11 @@ export function MobileCapture() {
         if (!bridge || !loaded) return;
         function receive(raw: string) {
             const data = JSON.parse(raw);
-            if (data.open) { setOpen(true); setSelected(data.open); setEpoch(n => n + 1); return; }
+            if (data.open) { setOpen(true); setTab("results"); setSelected(data.open); setEpoch(n => n + 1); return; }
             if (data.error) return toast.info(data.error);
             if (data.recording != null) return setRecording(data.recording);
             setDraft(d => ({ ...d, text: [d.text, data.text].filter(Boolean).join("\n"), photos: [...d.photos, ...(data.photos ?? [])] }));
+            setTab("capture");
             setOpen(true);
         }
         const listener = (e: Event) => receive((e as CustomEvent<string>).detail);
@@ -277,6 +392,14 @@ export function MobileCapture() {
         return () => { window.removeEventListener("open-capture", show); window.removeEventListener("canvas-capture", listener); if (!scanner?.scan) bridge.onmessage = undefined; };
     }, [bridge, loaded, scanner]);
 
+    function triggerScan() {
+        if (scanner?.postMessage) scanner.postMessage("scan");
+        else scanner?.scan?.();
+    }
+    function triggerAlbum() {
+        if (scanner?.scan) bridge?.postMessage?.("album");
+        else fileInputRef.current?.click();
+    }
     async function add(files: File[]) {
         setBusy(true);
         try {
@@ -287,8 +410,12 @@ export function MobileCapture() {
                 await storage.images.setItem(key, file);
                 photos.push({ key, mime: file.type });
             }
-            setDraft(d => ({ ...d, photos: [...d.photos, ...photos] }));
+            if (photos.length) setDraft(d => ({ ...d, photos: [...d.photos, ...photos] }));
         } finally { setBusy(false); }
+    }
+    function removeDraftPhoto(photo: Photo) {
+        setDraft(prev => ({ ...prev, photos: prev.photos.filter(p => p.key !== photo.key) }));
+        void storage.images.removeItem(photo.key).catch(error);
     }
     async function save(next: Draft[]) {
         await storage.state.setItem("captureQueue", next);
@@ -318,55 +445,378 @@ export function MobileCapture() {
             if (receipt?.transferId !== item.id || !receipt.nodeIds?.length) throw new Error("未收到画布保存回执，请重试");
             await save(rest);
             for (const photo of item.photos) await storage.images.removeItem(photo.key).catch(error);
-            toast.success("已送达电脑画布");
+            toast.success(`已送达「${target.title}」`);
         } finally {
             sending.current = null;
             setBusy(false);
         }
     }
+
+    const hasDraftContent = draft.photos.length > 0 || draft.text.trim().length > 0;
+    const hostLabel = device ? ("room" in device ? "网页版加密通道" : device.address.replace(/^https:\/\//, "")) : "";
+    const draftSummary = [
+        draft.photos.length ? `${draft.photos.length} 张图片` : "",
+        draft.text.trim() ? "文字" : "",
+    ].filter(Boolean).join(" + ");
+
+    const sendButtonText = busy
+        ? "正在发送到画布…"
+        : !device
+            ? "请先扫码配对电脑"
+            : !target
+                ? "等待电脑开启「在此画布接收」"
+                : draftSummary
+                    ? `发送到「${target.title}」（${draftSummary}）`
+                    : `发送到「${target.title}」`;
+
     return <>
         {current && device && open && <ResultPreview key={current.id} device={device} row={current} close={() => setSelected(undefined)} />}
-        <CanvasDialog open={open && !current} title="灵感采集" onClose={() => { if (recording) bridge?.postMessage?.("speech"); setOpen(false); }}>
-            <fieldset disabled={busy || !loaded} className="grid max-h-[76dvh] min-w-0 gap-4 overflow-auto p-4 text-sm [&_button]:rounded [&_button]:p-2 [&_button:hover]:bg-accent [&_button:disabled]:opacity-50">
-                <div className="flex items-center justify-between">
-                    <button className="flex gap-2" onClick={() => scanner?.postMessage ? scanner.postMessage("scan") : scanner?.scan?.()}><ScanLine size={16}/>扫码配对</button>
-                    {device && <button onClick={() => void refresh(device).catch(error)}>刷新画布</button>}
+        <CanvasDialog
+            open={open && !current}
+            width={460}
+            title="灵感采集"
+            onClose={() => { if (recording) bridge?.postMessage?.("speech"); setOpen(false); }}
+        >
+            <fieldset disabled={busy || !loaded} className="mt-3 flex max-h-[76dvh] min-w-0 flex-col gap-3.5 overflow-y-auto text-sm">
+                {/* 顶部连接状态卡片 */}
+                <div className="rounded-xl border border-border/80 bg-muted/35 p-3">
+                    {device ? (
+                        <div className="flex items-center justify-between gap-2.5">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex items-center gap-2">
+                                    <span className={cn(
+                                        "inline-block size-2 shrink-0 rounded-full",
+                                        target ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.55)]" : "bg-amber-500",
+                                    )} />
+                                    <span className="truncate font-medium text-foreground">
+                                        {target?.title || "暂无接收画布"}
+                                    </span>
+                                </div>
+                                <p className="truncate pl-4 font-mono text-xs text-muted-foreground">
+                                    {hostLabel}
+                                    {!target && " · 请在电脑开启接收"}
+                                </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                                {scanner && (
+                                    <Button type="button" variant="outline" size="icon-sm" title="重新扫码配对" aria-label="重新扫码配对" onClick={triggerScan}>
+                                        <ScanLine className="size-4" />
+                                    </Button>
+                                )}
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={refreshingTarget}
+                                    onClick={() => void refresh(device, true).catch(error)}
+                                >
+                                    <RefreshCw className={cn("size-3.5", refreshingTarget && "animate-spin")} />
+                                    刷新
+                                </Button>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="space-y-2.5">
+                            <div className="flex items-start gap-2.5">
+                                <div className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                                    <Smartphone className="size-4" />
+                                </div>
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                    <p className="font-medium text-foreground">
+                                        {paired ? "云账号未匹配" : "尚未配对电脑画布"}
+                                    </p>
+                                    <p className="text-xs leading-relaxed text-muted-foreground">
+                                        {paired
+                                            ? "请登录配对时使用的云账号，或重新扫描电脑端配对码。"
+                                            : "在电脑画布底栏点击「手机采集」生成配对码，扫码即可实时投送。"}
+                                    </p>
+                                </div>
+                            </div>
+                            {scanner && (
+                                <Button type="button" size="sm" className="w-full" onClick={triggerScan}>
+                                    <ScanLine className="size-4" />
+                                    扫码配对电脑
+                                </Button>
+                            )}
+                        </div>
+                    )}
                 </div>
-                <p>{device ? ("room" in device ? "网页版" : device.address) + " · " + (target?.title || "暂无接收画布")
-                    : paired ? "请登录配对时使用的云账号，或重新扫码。" : "在电脑画布底栏打开手机采集，生成配对码。网页版请登录同一云账号。"}</p>
-                <textarea className="min-h-24 rounded-lg border bg-transparent p-3" placeholder="输入文字灵感或粘贴链接" value={draft.text} onChange={e => setDraft({ ...draft, text: e.target.value })}/>
-                <div className="flex flex-wrap justify-around">
-                    <button onClick={() => bridge?.postMessage?.("camera")}>拍照采集</button>
-                    <button onClick={() => bridge?.postMessage?.("speech")}>{recording ? "结束听写" : "语音输入"}</button>
-                    {scanner?.scan && <button onClick={() => bridge?.postMessage?.("album")}>相册选择</button>}
-                </div>
-                {!scanner?.scan && <input type="file" multiple accept="image/*" onChange={e => { void add(Array.from(e.target.files ?? [])).catch(error); e.target.value = ""; }}/> }
-                <div className="flex gap-2 overflow-auto">{draft.photos.map(photo => <button key={photo.key} title="移除图片" onClick={() => {
-                    setDraft({ ...draft, photos: draft.photos.filter(p => p !== photo) });
-                    void storage.images.removeItem(photo.key).catch(error);
-                }}>
-                    <img className="size-20 object-contain" src={nativeMediaUrl("images", photo.key)} alt="待发送"/>
-                </button>)}</div>
-                <button disabled={!target || !draft.photos.length && !draft.text.trim()} onClick={() => void send(draft).catch(error)}>{busy ? "处理中…" : "确认发送到当前画布"}</button>
-                {queue.map(d => <div key={d.id} className="border-t py-2">
-                    <p className="truncate">待发送 · {d.target?.title} · {d.photos.length} 张图片 {d.text}</p>
-                    <button disabled={!target} onClick={() => void send(d).catch(error)}>确认重发到 {target?.title}</button>
-                    <button onClick={() => void save(queue.filter(q => q.id !== d.id)).then(() => Promise.all(d.photos.map(p => storage.images.removeItem(p.key)))).catch(error)}>放弃</button>
-                </div>)}
-                {device && <section className="grid gap-2 border-t pt-3">
-                    <div className="flex items-center justify-between"><strong>生成结果</strong>
-                        <button onClick={() => setEpoch(n => n + 1)}>{connected ? "刷新" : "重新连接"}</button>
-                    </div>
-                    <label><input type="checkbox" checked={alerts} onChange={e => {
-                        const enabled = e.target.checked;
-                        if (enabled) bridge?.postMessage?.("notifications");
-                        setAlerts(enabled);
-                        void storage.state.setItem("captureAlerts", enabled).catch(error);
-                    }}/> 本地通知</label>
-                    {results.map(r => <button key={r.id} className="text-left" onClick={() => setSelected(r.id)}>
-                        {seen.includes(r.id) ? "" : "未读 · "}{r.title} · {resultStatus(r)} · {new Date(r.createdAt).toLocaleString()}
-                    </button>)}
-                </section>}
+
+                {/* 分段切换：采集发送 / 生成结果 */}
+                <Tabs value={tab} onValueChange={(v) => setTab(v as "capture" | "results")} className="min-w-0 gap-3">
+                    <TabsList className="grid w-full grid-cols-2">
+                        <TabsTrigger value="capture" className="gap-1.5">
+                            <span>采集发送</span>
+                            {queue.length > 0 && (
+                                <Badge variant="secondary" className="h-4 px-1.5 text-[11px]">{queue.length}</Badge>
+                            )}
+                        </TabsTrigger>
+                        <TabsTrigger value="results" disabled={!device} className="gap-1.5">
+                            <span>生成结果</span>
+                            {unreadCount > 0 && (
+                                <Badge variant="default" className="h-4 px-1.5 text-[11px]">{unreadCount}</Badge>
+                            )}
+                        </TabsTrigger>
+                    </TabsList>
+
+                    {/* Tab 1：采集发送 */}
+                    <TabsContent value="capture" className="mt-0 space-y-3">
+                        {/* 一体化输入与图片预览卡 */}
+                        <div className="overflow-hidden rounded-xl border border-border/80 bg-background/60 transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+                            {recording && (
+                                <div className="flex items-center justify-between border-b border-destructive/20 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+                                    <span className="flex items-center gap-2 font-medium">
+                                        <span className="inline-block size-2 animate-pulse rounded-full bg-destructive" />
+                                        正在语音听写，说话内容将填入下方…
+                                    </span>
+                                    <button
+                                        type="button"
+                                        className="font-medium underline underline-offset-2"
+                                        onClick={() => bridge?.postMessage?.("speech")}
+                                    >
+                                        结束
+                                    </button>
+                                </div>
+                            )}
+
+                            <div className="relative">
+                                <Textarea
+                                    className="min-h-24 resize-none border-0 bg-transparent px-3.5 py-3 text-sm shadow-none focus-visible:ring-0"
+                                    placeholder="输入文字灵感、备注或粘贴链接…"
+                                    value={draft.text}
+                                    onChange={e => setDraft({ ...draft, text: e.target.value })}
+                                    onKeyDown={e => {
+                                        if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && target && hasDraftContent && !busy) {
+                                            e.preventDefault();
+                                            void send(draft).catch(error);
+                                        }
+                                    }}
+                                />
+                                {draft.text.length > 0 && (
+                                    <button
+                                        type="button"
+                                        title="清空文字"
+                                        aria-label="清空文字"
+                                        onClick={() => setDraft({ ...draft, text: "" })}
+                                        className="absolute right-2 top-2 grid size-6 place-items-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                                    >
+                                        <X className="size-3.5" />
+                                    </button>
+                                )}
+                            </div>
+
+                            {/* 待发送图片横向预览条 */}
+                            {draft.photos.length > 0 && (
+                                <div className="flex gap-2 overflow-x-auto border-t border-border/60 bg-muted/20 px-3 py-2.5">
+                                    {draft.photos.map((photo, idx) => (
+                                        <div key={photo.key} className="relative size-20 shrink-0 overflow-hidden rounded-lg border border-border/80 bg-muted/60">
+                                            <img
+                                                className="size-full object-cover"
+                                                src={nativeMediaUrl("images", photo.key)}
+                                                alt={`待发送图片 ${idx + 1}`}
+                                            />
+                                            <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/55 px-1 text-[10px] font-medium text-white">
+                                                {idx + 1}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                title="移除图片"
+                                                aria-label={`移除第 ${idx + 1} 张图片`}
+                                                onClick={() => removeDraftPhoto(photo)}
+                                                className="absolute right-1 top-1 grid size-5 place-items-center rounded-full bg-black/65 text-white transition hover:bg-destructive"
+                                            >
+                                                <X className="size-3" />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+
+                            {/* 底部快捷采集工具条 */}
+                            <div className="grid grid-cols-3 gap-1.5 border-t border-border/60 bg-muted/25 p-2">
+                                <button
+                                    type="button"
+                                    disabled={!bridge}
+                                    onClick={() => bridge?.postMessage?.("camera")}
+                                    className="flex flex-col items-center justify-center gap-1 rounded-lg border border-transparent py-2 text-xs font-medium text-foreground/85 transition hover:border-border/70 hover:bg-background active:scale-[0.98] disabled:opacity-50"
+                                >
+                                    <Camera className="size-4 text-muted-foreground" />
+                                    <span>拍照采集</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={!bridge}
+                                    onClick={() => bridge?.postMessage?.("speech")}
+                                    className={cn(
+                                        "flex flex-col items-center justify-center gap-1 rounded-lg border py-2 text-xs font-medium transition active:scale-[0.98] disabled:opacity-50",
+                                        recording
+                                            ? "border-destructive/40 bg-destructive/10 text-destructive"
+                                            : "border-transparent text-foreground/85 hover:border-border/70 hover:bg-background",
+                                    )}
+                                >
+                                    {recording ? <Square className="size-4 fill-current" /> : <Mic className="size-4 text-muted-foreground" />}
+                                    <span>{recording ? "结束听写" : "语音输入"}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={triggerAlbum}
+                                    className="flex flex-col items-center justify-center gap-1 rounded-lg border border-transparent py-2 text-xs font-medium text-foreground/85 transition hover:border-border/70 hover:bg-background active:scale-[0.98] disabled:opacity-50"
+                                >
+                                    <ImagePlus className="size-4 text-muted-foreground" />
+                                    <span>相册选择</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 隐藏文件选择器，供非原生相册环境由「相册选择」按钮触发 */}
+                        {!scanner?.scan && (
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                multiple
+                                accept="image/*"
+                                className="hidden"
+                                onChange={e => { void add(Array.from(e.target.files ?? [])).catch(error); e.target.value = ""; }}
+                            />
+                        )}
+
+                        {/* 主发送 CTA */}
+                        <Button
+                            type="button"
+                            size="lg"
+                            className="w-full"
+                            disabled={!device || !target || !hasDraftContent || busy}
+                            onClick={() => void send(draft).catch(error)}
+                        >
+                            {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+                            <span className="truncate">{sendButtonText}</span>
+                        </Button>
+
+                        {/* 待重发队列 */}
+                        {queue.length > 0 && (
+                            <div className="space-y-2 border-t border-border/70 pt-3">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-medium text-muted-foreground">待重发队列</span>
+                                    <Badge variant="secondary" className="h-4 px-1.5 text-[11px]">{queue.length}</Badge>
+                                </div>
+                                <div className="space-y-2">
+                                    {queue.map(d => (
+                                        <div key={d.id} className="rounded-xl border border-border/80 bg-muted/25 p-3 space-y-2">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className="min-w-0 flex-1 space-y-0.5">
+                                                    <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                                                        <Badge variant="outline" className="h-4 px-1.5 text-[10px]">待发送</Badge>
+                                                        {d.photos.length > 0 && <span>{d.photos.length} 张图片</span>}
+                                                        {d.target?.title && <span className="truncate text-muted-foreground">· 原目标 {d.target.title}</span>}
+                                                    </div>
+                                                    {d.text && <p className="line-clamp-2 text-xs text-muted-foreground">{d.text}</p>}
+                                                </div>
+                                                {d.photos[0] && (
+                                                    <img
+                                                        src={nativeMediaUrl("images", d.photos[0].key)}
+                                                        alt="缩略图"
+                                                        className="size-10 shrink-0 rounded-md border border-border/70 object-cover"
+                                                    />
+                                                )}
+                                            </div>
+                                            <div className="flex items-center justify-end gap-2">
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="xs"
+                                                    className="text-muted-foreground hover:text-destructive"
+                                                    onClick={() => void save(queue.filter(q => q.id !== d.id)).then(() => Promise.all(d.photos.map(p => storage.images.removeItem(p.key)))).catch(error)}
+                                                >
+                                                    <Trash2 className="size-3" />
+                                                    放弃
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="xs"
+                                                    disabled={!target}
+                                                    onClick={() => void send(d).catch(error)}
+                                                >
+                                                    <RotateCcw className="size-3" />
+                                                    {target ? `重发到「${target.title}」` : "等待画布接收"}
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </TabsContent>
+
+                    {/* Tab 2：生成结果与通知 */}
+                    <TabsContent value="results" className="mt-0 space-y-3">
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/25 px-3 py-2.5">
+                            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                                <Bell className="size-3.5 text-muted-foreground" />
+                                <span>本地完成通知</span>
+                                <Switch
+                                    size="sm"
+                                    checked={alerts}
+                                    onCheckedChange={enabled => {
+                                        if (enabled) bridge?.postMessage?.("notifications");
+                                        setAlerts(enabled);
+                                        void storage.state.setItem("captureAlerts", enabled).catch(error);
+                                    }}
+                                />
+                            </label>
+                            <div className="flex items-center gap-2">
+                                <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                                    <span className={cn("inline-block size-1.5 rounded-full", connected ? "bg-emerald-500" : "bg-muted-foreground/50")} />
+                                    {connected ? "已订阅" : "未连接"}
+                                </span>
+                                <Button type="button" variant="outline" size="xs" onClick={() => setEpoch(n => n + 1)}>
+                                    <RefreshCw className="size-3" />
+                                    {connected ? "刷新" : "重连"}
+                                </Button>
+                            </div>
+                        </div>
+
+                        {results.length === 0 ? (
+                            <div className="rounded-xl border border-dashed border-border/80 px-4 py-8 text-center text-xs leading-relaxed text-muted-foreground">
+                                暂无推送的生成结果。在电脑端「手机采集」里打开对应设备的推送开关后，图片或视频生成完成会同步到这里。
+                            </div>
+                        ) : (
+                            <div className="space-y-2">
+                                {results.map(r => {
+                                    const unread = !seen.includes(r.id);
+                                    const statusVariant = r.status === "error" ? "destructive" : r.status === "partial" ? "secondary" : "outline";
+                                    return (
+                                        <button
+                                            key={r.id}
+                                            type="button"
+                                            onClick={() => setSelected(r.id)}
+                                            className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 px-3.5 py-3 text-left transition hover:border-border hover:bg-accent/50 active:scale-[0.99]"
+                                        >
+                                            <div className="min-w-0 flex-1 space-y-1">
+                                                <div className="flex items-center gap-2">
+                                                    {unread && <span className="inline-block size-2 shrink-0 rounded-full bg-primary" />}
+                                                    <span className="truncate font-medium text-foreground">{r.title}</span>
+                                                    <Badge variant={statusVariant} className="h-4 px-1.5 text-[10px]">
+                                                        {resultStatus(r)}
+                                                    </Badge>
+                                                </div>
+                                                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                                    <span className="inline-flex items-center gap-1">
+                                                        {r.video ? <Film className="size-3" /> : <ImageIcon className="size-3" />}
+                                                        {r.video ? "视频" : `${r.images.length} 张图片`}
+                                                    </span>
+                                                    <span>·</span>
+                                                    <span>{formatShortTime(r.createdAt)}</span>
+                                                </div>
+                                            </div>
+                                            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </TabsContent>
+                </Tabs>
             </fieldset>
         </CanvasDialog>
     </>;

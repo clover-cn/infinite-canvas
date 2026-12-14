@@ -3,8 +3,17 @@ import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/st
 import { storage } from "@workbench/services/storage/runtime";
 import { cloudServerAddress } from "@workbench/services/cloud-runtime";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Smartphone } from "lucide-react";
+import { AlertCircle, Loader2, Pause, Play, Power, QrCode, RefreshCw, Smartphone, Trash2, Unlink, Wifi } from "lucide-react";
 import { toast } from "sonner";
+import {
+    AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+    AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
+import { Badge } from "@infinite-canvas/plugin-sdk/ui/badge";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
+import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
+import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { buildImageSlotSelection } from "./nodes/image-transactions";
 import type { CaptureResult, CaptureDevice, CaptureTransfer } from "@infinite-canvas/shared/capture";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
@@ -40,6 +49,13 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     const [enabled, setEnabled] = useState(false);
     const [id, setId] = useState("");
     const [ready, setReady] = useState(false);
+    const [starting, setStarting] = useState(false);
+    const [pairingBusy, setPairingBusy] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
+    const [revokingId, setRevokingId] = useState<string | null>(null);
+    const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+    const [confirmRevokeDevice, setConfirmRevokeDevice] = useState<CaptureDevice | null>(null);
+    const autoPairPending = useRef(false);
     const cursor = useRef<{ x: number; y: number } | null>(null);
     const failed = (error: unknown) => {
         const message = web && error instanceof Error ? error.message : "手机采集连接失败，请检查网络和接收状态";
@@ -55,6 +71,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
         setEnabled(false);
         setQr("");
         setFailure("");
+        autoPairPending.current = false;
     }, [web]);
     useEffect(() => {
         if (!ready || !id || !authorized.length) return;
@@ -93,18 +110,34 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
         return () => { active = false; stop(); };
     }, [ready, id, session, authorized, title, web]);
     async function refresh() {
-        if (web) {
-            if (ready) setDevices(web.devices());
-            return;
+        setRefreshing(true);
+        try {
+            if (web) {
+                if (ready) {
+                    const list = web.devices();
+                    setDevices(list);
+                    return list;
+                }
+                return [];
+            }
+            const state = await admin<{ addresses: string[]; capturing: boolean }>("");
+            setAddresses(state.addresses);
+            setAddress(prev => prev && state.addresses.includes(prev) ? prev : (state.addresses[0] ?? ""));
+            setEnabled(state.capturing);
+            if (state.capturing) {
+                const list = await admin<CaptureDevice[]>("/devices");
+                setDevices(list);
+                return list;
+            }
+            setDevices([]);
+            return [];
+        } finally {
+            setRefreshing(false);
         }
-        const state = await admin<{ addresses: string[]; capturing: boolean }>("");
-        setAddresses(state.addresses);
-        setAddress(state.addresses[0] ?? "");
-        setEnabled(state.capturing);
-        if (state.capturing) setDevices(await admin<CaptureDevice[]>("/devices"));
     }
     useEffect(() => {
         if (!open) return;
+        setFailure("");
         void refresh().catch(failed);
         return () => {
             pairing.current++;
@@ -114,10 +147,21 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     }, [open, id, web]);
     async function pair() {
         const version = ++pairing.current;
-        setQr("");
-        const data = web ? { qr: await web.pairing() } : await admin<{ qr: string }>("/pairing", "POST", { id });
-        if (version === pairing.current) setQr(data.qr);
+        setPairingBusy(true);
+        setFailure("");
+        try {
+            const data = web ? { qr: await web.pairing() } : await admin<{ qr: string }>("/pairing", "POST", { id });
+            if (version === pairing.current) setQr(data.qr);
+        } finally {
+            if (version === pairing.current) setPairingBusy(false);
+        }
     }
+    // 首次开启接收且尚无已配对设备时自动展开配对码，减少一次多余点击。
+    useEffect(() => {
+        if (!open || !ready || !autoPairPending.current) return;
+        autoPairPending.current = false;
+        if (devices.length === 0 && !qr) void pair().catch(failed);
+    }, [open, ready, devices.length, qr]);
     useEffect(() => {
         if (!id || unavailable) return;
         const target = { clientId: workspaceClientId, projectId: session.projectId, captureSessionId: id, title };
@@ -180,6 +224,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             if (data.type === "ready") setReady(true);
             else if (data.type === "paired") {
                 setQr("");
+                toast.success("新手机已配对连接");
                 if (web) { pairing.current++; setDevices(web.devices()); }
                 else void refresh().catch(failed);
             }
@@ -190,6 +235,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                     if (!node?.metadata?.images?.some(i => i.id === data.image.id && i.storageKey === data.image.storageKey)) return toast.error("图片已失效");
                     session.transact([buildImageSlotSelection(node, data.image.id)], { source: { kind: "ui" } });
                     await session.flush();
+                    toast.success("已设为主图");
                 };
                 const node = session.getSnapshot().nodes.find(n => n.id === data.nodeId);
                 const index = node?.metadata?.images?.findIndex(i => i.id === data.image.id) ?? -1;
@@ -232,30 +278,368 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     }, [session, view, id, title, web, unavailable]);
     async function start() {
         setFailure("");
-        if (web) setDevices(await web.prepare());
-        else await admin("", "PUT", { address });
-        setId(crypto.randomUUID());
-        await refresh();
+        setStarting(true);
+        try {
+            if (web) {
+                const list = await web.prepare();
+                setDevices(list);
+                autoPairPending.current = list.length === 0;
+            } else {
+                await admin("", "PUT", { address });
+                const list = await refresh();
+                autoPairPending.current = list.length === 0;
+            }
+            setId(crypto.randomUUID());
+        } finally {
+            setStarting(false);
+        }
     }
+    function pauseReceiving() {
+        const currentId = id;
+        setId("");
+        setQr("");
+        autoPairPending.current = false;
+        if (web) setEnabled(false);
+        else if (currentId) void admin("/pairing", "DELETE", { id: currentId }).catch(failed);
+    }
+    async function handleAddressChange(nextAddress: string) {
+        setAddress(nextAddress);
+        if (!id) return;
+        // 接收中切换网卡时重新绑定监听地址，确保手机访问的是新地址。
+        setFailure("");
+        setQr("");
+        setStarting(true);
+        try {
+            await admin("", "PUT", { address: nextAddress });
+            setId(crypto.randomUUID());
+            await refresh();
+            toast.success("已切换局域网地址");
+        } catch (error) {
+            failed(error);
+        } finally {
+            setStarting(false);
+        }
+    }
+    async function revokeDevice(device: CaptureDevice) {
+        setRevokingId(device.id);
+        try {
+            const next = web ? await web.revoke(device.id) : await admin<CaptureDevice[]>("/devices/" + device.id, "DELETE");
+            setDevices(next);
+            setAuthorized(prev => prev.filter(v => v !== device.id));
+            toast.success(`已解除与「${device.name}」的配对`);
+        } catch (error) {
+            failed(error);
+        } finally {
+            setRevokingId(null);
+            setConfirmRevokeDevice(null);
+        }
+    }
+    async function clearResults() {
+        try {
+            if (web) await web.publish();
+            else await admin("/results", "DELETE");
+            toast.success("已清空结果索引");
+        } catch (error) {
+            failed(error);
+        } finally {
+            setConfirmClearOpen(false);
+        }
+    }
+    async function shutdownService() {
+        try {
+            await admin("", "PUT", { address: null });
+            setEnabled(false);
+            setId("");
+            setQr("");
+            setDevices([]);
+            setAuthorized([]);
+            toast.info("已关闭采集服务");
+        } catch (error) {
+            failed(error);
+        }
+    }
+
+    const connecting = Boolean(id && !ready);
+    const statusLabel = ready ? "正在接收" : connecting ? "正在连接" : enabled ? "已暂停接收" : "未开启";
+
     return <>
-        <button className="rounded p-2 hover:bg-black/5 dark:hover:bg-white/10" title="手机采集" aria-label="手机采集" aria-pressed={ready} onClick={() => setOpen(true)}><Smartphone size={18}/></button>
-        <CanvasDialog open={open} width={480} title="手机采集" onClose={() => { setOpen(false); setQr(""); }}>
-            <div className="grid gap-4 p-5 text-sm [&_button]:rounded [&_button]:p-2 [&_button:hover]:bg-accent">
-                {web && <p className="leading-relaxed">使用手机 App 的「灵感采集」扫码，图片和文字加密传输，无需开启工作区同步。两端请登录同一云账号。</p>}
-                {unavailable || failure ? <p role="alert" className="text-destructive">{unavailable || failure}</p> : null}
-                <p>{ready ? "正在接收 · " + title : web ? id ? "正在连接云服务…" : account?.username : "仅接收已配对手机发送的素材，无需开启工作区同步。"}</p>
-                {!web && <select className="bg-transparent" value={address} onChange={e => setAddress(e.target.value)}>{addresses.map(a => <option key={a}>{a}</option>)}</select>}
-                {id ? <button onClick={() => { setId(""); setQr(""); if (web) setEnabled(false); else void admin("/pairing","DELETE", { id }).catch(failed); }}>暂停接收</button>
-                    : <button disabled={web ? !!unavailable : !address} onClick={() => void start().catch(failed)}>在此画布接收</button>}
-                {ready && <button onClick={() => void pair().catch(failed)}>生成一次性配对码</button>}
-                {ready && qr && <img src={qr} className="mx-auto w-52" alt="手机采集配对码"/>}
-                {enabled && <>
-                    <button onClick={() => void refresh().catch(failed)}>刷新已配对设备</button>
-                    {devices.map(d => <div className="flex items-center justify-between" key={d.id}><label><input type="checkbox" checked={authorized.includes(d.id)} onChange={e => setAuthorized(e.target.checked ? [...authorized, d.id] : authorized.filter(v => v !== d.id))}/> 向 {d.name} 发送本画布生成结果及参数</label><button onClick={() => void (web ? web.revoke(d.id) : admin<CaptureDevice[]>("/devices/" + d.id, "DELETE")).then(setDevices).catch(failed)}>解除配对</button></div>)}
-                    <button onClick={() => { if (window.confirm("清空所有设备的结果索引？画布原件会保留。")) void (web ? web.publish() : admin("/results", "DELETE")).then(() => toast.success("已清空结果索引")).catch(failed); }}>清空结果索引</button>
-                    {!web && <button onClick={() => void admin("", "PUT", { address: null }).then(() => { setEnabled(false); setId(""); setQr(""); }).catch(failed)}>关闭采集服务</button>}
-                </>}
+        <button
+            type="button"
+            className={cn(
+                "relative inline-flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10",
+                ready && "bg-black/5 text-foreground dark:bg-white/10",
+            )}
+            title={ready ? `手机采集 · 正在接收（${title}）` : "手机采集"}
+            aria-label="手机采集"
+            aria-pressed={ready}
+            onClick={() => setOpen(true)}
+        >
+            <Smartphone className="size-[18px]" />
+            {ready && (
+                <span className="pointer-events-none absolute right-1.5 top-1.5 flex size-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+                    <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+                </span>
+            )}
+        </button>
+
+        <CanvasDialog
+            open={open}
+            width={500}
+            title="手机采集"
+            description={web
+                ? "使用手机 App「灵感采集」扫码加密传输素材，无需开启工作区同步。"
+                : "仅接收已配对手机发送的图片和文字，无需开启工作区同步。"}
+            onClose={() => { setOpen(false); setQr(""); }}
+        >
+            <div className="mt-4 space-y-4 text-sm">
+                {/* 错误与不可用提示 */}
+                {(unavailable || failure) && (
+                    <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2.5 text-xs leading-relaxed text-destructive">
+                        <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                        <span>{unavailable || failure}</span>
+                    </div>
+                )}
+
+                {/* 主状态卡片 + 核心启停操作 */}
+                <div className="rounded-xl border border-border/80 bg-muted/35 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2">
+                                <span className={cn(
+                                    "inline-block size-2 shrink-0 rounded-full",
+                                    ready ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" : connecting ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40",
+                                )} />
+                                <span className="font-medium text-foreground">{statusLabel}</span>
+                                <Badge variant={ready ? "default" : "secondary"} className="max-w-[180px] truncate font-normal">
+                                    {title}
+                                </Badge>
+                            </div>
+                            <p className="truncate text-xs text-muted-foreground">
+                                {ready
+                                    ? "手机发送的图片与文字将直接落入当前画布"
+                                    : connecting
+                                        ? (web ? "正在连接云端加密通道…" : "正在启动局域网接收会话…")
+                                        : web
+                                            ? (account?.username ? `云账号：${account.username}（两端需登录同一账号）` : "请先登录云账号后开启接收")
+                                            : "开启后，已配对手机可直接向此画布投送素材"}
+                            </p>
+                        </div>
+
+                        {id ? (
+                            <Button type="button" variant="outline" size="sm" onClick={pauseReceiving}>
+                                <Pause className="size-3.5" />
+                                暂停接收
+                            </Button>
+                        ) : (
+                            <Button
+                                type="button"
+                                size="sm"
+                                disabled={starting || (web ? Boolean(unavailable) : !address)}
+                                onClick={() => void start().catch(failed)}
+                            >
+                                {starting ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                                {starting ? "正在开启…" : "在此画布接收"}
+                            </Button>
+                        )}
+                    </div>
+
+                    {/* 局域网网卡地址选择 */}
+                    {!web && (
+                        <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3">
+                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                <Wifi className="size-3.5 shrink-0" />
+                                <span>局域网地址</span>
+                            </div>
+                            {addresses.length > 0 ? (
+                                <Select value={address} onValueChange={(val) => void handleAddressChange(val)} disabled={starting}>
+                                    <SelectTrigger size="sm" className="w-[180px] font-mono text-xs">
+                                        <SelectValue placeholder="选择本机 IP" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {addresses.map(a => (
+                                            <SelectItem key={a} value={a} className="font-mono text-xs">{a}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            ) : (
+                                <span className="text-xs text-muted-foreground">未检测到局域网 IP</span>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {/* 配对二维码区域 */}
+                {ready && (
+                    <div className="rounded-xl border border-border/80 bg-card/40 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                                <QrCode className="size-4 text-muted-foreground" />
+                                <span className="font-medium">扫码配对新手机</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                {qr && (
+                                    <Button type="button" variant="ghost" size="xs" onClick={() => setQr("")}>
+                                        收起
+                                    </Button>
+                                )}
+                                <Button type="button" variant="outline" size="xs" disabled={pairingBusy} onClick={() => void pair().catch(failed)}>
+                                    {pairingBusy ? <Loader2 className="size-3 animate-spin" /> : <QrCode className="size-3" />}
+                                    {qr ? "刷新配对码" : "生成配对码"}
+                                </Button>
+                            </div>
+                        </div>
+
+                        {qr ? (
+                            <div className="mt-3 flex flex-col items-center gap-2.5 border-t border-border/60 pt-3.5">
+                                {/* 固定白底安全区，保证深色主题下二维码也能高对比度识别 */}
+                                <div className="rounded-xl border border-black/10 bg-white p-3 shadow-xs">
+                                    <img src={qr} className="size-44 select-none" alt="手机采集配对码" />
+                                </div>
+                                <p className="text-center text-xs text-muted-foreground">
+                                    打开手机端「灵感采集 → 扫码配对」，此码仅单次有效
+                                </p>
+                            </div>
+                        ) : (
+                            <p className="mt-1.5 text-xs text-muted-foreground">
+                                配对码仅用于建立独立素材投送通道，不共享你的模型密钥与工作区数据。
+                            </p>
+                        )}
+                    </div>
+                )}
+
+                {/* 已配对设备列表 */}
+                {enabled && (
+                    <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <span className="text-xs font-medium text-muted-foreground">已配对设备</span>
+                                <Badge variant="secondary" className="h-4 px-1.5 text-[11px]">{devices.length}</Badge>
+                            </div>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="xs"
+                                disabled={refreshing}
+                                onClick={() => void refresh().catch(failed)}
+                            >
+                                <RefreshCw className={cn("size-3", refreshing && "animate-spin")} />
+                                刷新
+                            </Button>
+                        </div>
+
+                        {devices.length === 0 ? (
+                            <div className="rounded-xl border border-dashed border-border/80 px-4 py-6 text-center text-xs text-muted-foreground">
+                                暂无已配对手机{ready ? "，点击上方「生成配对码」即可添加" : "，开启接收后可扫码配对"}
+                            </div>
+                        ) : (
+                            <div className="space-y-2">
+                                {devices.map(d => {
+                                    const pushed = authorized.includes(d.id);
+                                    return (
+                                        <div key={d.id} className="rounded-xl border border-border/80 bg-muted/25 p-3 transition-colors">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div className="flex min-w-0 items-center gap-2">
+                                                    <div className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                                                        <Smartphone className="size-3.5" />
+                                                    </div>
+                                                    <span className="truncate font-medium text-foreground">{d.name}</span>
+                                                </div>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="xs"
+                                                    className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                                    disabled={revokingId === d.id}
+                                                    onClick={() => setConfirmRevokeDevice(d)}
+                                                >
+                                                    <Unlink className="size-3" />
+                                                    解除配对
+                                                </Button>
+                                            </div>
+                                            <label className="mt-2.5 flex cursor-pointer items-center justify-between gap-3 border-t border-border/50 pt-2.5 text-xs text-muted-foreground">
+                                                <span>同步推送本画布生成结果与参数（用于手机预览挑图）</span>
+                                                <Switch
+                                                    size="sm"
+                                                    checked={pushed}
+                                                    onCheckedChange={checked => setAuthorized(prev => checked ? (prev.includes(d.id) ? prev : [...prev, d.id]) : prev.filter(v => v !== d.id))}
+                                                />
+                                            </label>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* 底部管理操作栏 */}
+                {enabled && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="text-muted-foreground hover:text-foreground"
+                            onClick={() => setConfirmClearOpen(true)}
+                        >
+                            <Trash2 className="size-3.5" />
+                            清空结果索引
+                        </Button>
+                        {!web && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                onClick={() => void shutdownService()}
+                            >
+                                <Power className="size-3.5" />
+                                关闭采集服务
+                            </Button>
+                        )}
+                    </div>
+                )}
             </div>
         </CanvasDialog>
+
+        {/* 清空结果索引确认弹窗 */}
+        <AlertDialog open={confirmClearOpen} onOpenChange={setConfirmClearOpen}>
+            <AlertDialogContent size="sm">
+                <AlertDialogHeader>
+                    <AlertDialogTitle>清空结果索引？</AlertDialogTitle>
+                    <AlertDialogDescription>
+                        将清除所有已配对手机上可见的生成结果记录，画布中的原始图片与视频会完整保留。
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel>取消</AlertDialogCancel>
+                    <AlertDialogAction variant="destructive" onClick={() => void clearResults()}>
+                        确认清空
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
+
+        {/* 解除配对确认弹窗 */}
+        <AlertDialog open={Boolean(confirmRevokeDevice)} onOpenChange={(next) => { if (!next) setConfirmRevokeDevice(null); }}>
+            <AlertDialogContent size="sm">
+                <AlertDialogHeader>
+                    <AlertDialogTitle>解除设备配对？</AlertDialogTitle>
+                    <AlertDialogDescription>
+                        解除后「{confirmRevokeDevice?.name}」将立即断开连接，无法再向此电脑投送素材或查看生成结果。
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel>取消</AlertDialogCancel>
+                    <AlertDialogAction
+                        variant="destructive"
+                        onClick={() => { if (confirmRevokeDevice) void revokeDevice(confirmRevokeDevice); }}
+                    >
+                        确认解除
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
     </>;
 }
