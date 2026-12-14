@@ -83,6 +83,7 @@ export class ModelTasks {
             for (const wake of this.observers.get(taskId) ?? []) wake();
         };
         const started = request ? Promise.resolve() : save({ status: "running", code: undefined, message: undefined });
+        const { track, release } = this.storage.protectGeneratedAssets();
         const run = async () => {
             let pendingWrite = Promise.resolve();
             let latestText = record.snapshot.text;
@@ -98,7 +99,7 @@ export class ModelTasks {
             try {
                 await started;
                 if (request) {
-                    const result = await executeModel(this.storage, request, signal, onText, { taskId, onUpstream: (entry) => upstream.push(entry) });
+                    const result = await executeModel(this.storage, request, signal, onText, { taskId, track, onUpstream: (entry) => upstream.push(entry) });
                     await pendingWrite;
                     if (typeof result === "object" && "upstreamId" in result) {
                         record.remote = result;
@@ -112,7 +113,7 @@ export class ModelTasks {
                 const remote = record.remote!;
                 for (let attempt = 0; attempt < 120; attempt++) {
                     signal.throwIfAborted();
-                    const result = await executeModel(this.storage, { action: "video-query", call: remote.call }, signal, onText, { taskId, remote });
+                    const result = await executeModel(this.storage, { action: "video-query", call: remote.call }, signal, onText, { taskId, remote, track });
                     if (typeof result === "object" && "collection" in result) {
                         await save({ status: "completed", result });
                         return;
@@ -136,7 +137,10 @@ export class ModelTasks {
             this.writeFailures.add(taskId);
             for (const wake of this.observers.get(taskId) ?? []) wake();
             logger.error("Task could not be saved", { taskId, error });
-        }).finally(() => this.workers.delete(taskId));
+        }).finally(() => {
+            release();
+            this.workers.delete(taskId);
+        });
         this.workers.set(taskId, { controller, started, done });
         return started;
     }

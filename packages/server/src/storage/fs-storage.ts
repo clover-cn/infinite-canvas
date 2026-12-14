@@ -57,6 +57,15 @@ async function readNames(directory: string) {
     });
 }
 
+/** 只把原件不存在视为可恢复的缺件，其他磁盘错误交给调用方处理。 */
+async function assetSize(file: string) {
+    try { return (await stat(file)).size; }
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+    }
+}
+
 /** 读取目录中的 .json 记录；二进制集合的 .json 是元数据，同名文件按 mime 后缀保存原件。 */
 async function readRows(directory: string) {
     const names = (await readNames(directory)).filter((name) => name.endsWith(".json"));
@@ -64,6 +73,22 @@ async function readRows(directory: string) {
 }
 
 export class FsStorage {
+    private generating = new Set<string>();
+
+    /** 每次生成分配独立的新键，任务回执落盘或请求结束后统一解除保护。 */
+    protectGeneratedAssets() {
+        const keys: string[] = [];
+        return {
+            track: (key: string) => {
+                keys.push(key);
+                this.generating.add(key);
+            },
+            release: () => {
+                for (const key of keys) this.generating.delete(key);
+            },
+        };
+    }
+
     private queue: Promise<unknown> = Promise.resolve();
     private listeners = new Set<(event: StorageChange) => void>();
     private closing = false;
@@ -118,7 +143,8 @@ export class FsStorage {
         return Promise.all(records.map(async (record): Promise<StorageEntry> => {
             const binary = isBinary(collection);
             const file = binary ? this.binaryPath(collection, record.key, (record.value as { mime: string }).mime) : this.recordPath(collection, record.key);
-            return { key: record.key, name: record.key, bytes: (await stat(file)).size, mimeType: binary ? (record.value as { mime: string }).mime : null };
+            const bytes = binary ? await assetSize(file) : (await stat(file)).size;
+            return { key: record.key, name: bytes === null ? `${record.key}（原件缺失）` : record.key, bytes: bytes ?? 0, missing: bytes === null, mimeType: binary ? (record.value as { mime: string }).mime : null };
         }));
     }
 
@@ -190,9 +216,11 @@ export class FsStorage {
             let files = 0, bytes = 0;
             for (const directory of [...binaryDirectories, ...fileDirectories]) {
                 for (const { base, row } of await readRows(path.join(this.directory, directory))) {
-                    if (used.has(row.key)) continue;
+                    if (used.has(row.key) || this.generating.has(row.key)) continue;
                     const file = binaryFile(base, (row.value as { mime: string }).mime);
-                    bytes += (await stat(file)).size;
+                    const size = await assetSize(file);
+                    if (size === null) continue;
+                    bytes += size;
                     files += 1;
                     await rm(`${base}.json`);
                     await rm(file);

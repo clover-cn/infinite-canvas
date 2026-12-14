@@ -77,10 +77,14 @@ export function mountStorage(app: Express, storage: FsStorage, shared = () => fa
     app.post("/api/storage-inspection/cleanup", async (_req, res) => {
         res.json(await storage.cleanup());
     });
-    app.post("/api/storage-inspection/open-folder", (_req, res) => {
+    app.post("/api/storage-inspection/open-folder", (_req, res, next) => {
         const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
-        spawn(command, [storage.directory], { detached: true, stdio: "ignore" }).unref();
-        res.status(204).end();
+        const child = spawn(command, [storage.directory], { detached: true, stdio: "ignore" });
+        child.once("error", () => next(new StorageError("STORAGE_UNAVAILABLE")));
+        child.once("spawn", () => {
+            child.unref();
+            res.status(204).end();
+        });
     });
     app.get("/api/storage-inspection/:collection", async (req, res) => {
         res.json(await storage.inspectEntries(req.params.collection));

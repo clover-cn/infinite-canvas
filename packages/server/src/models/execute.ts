@@ -11,9 +11,9 @@ import type { FsStorage } from "../storage/fs-storage.js";
 import { findChannelGroup } from "./channels.js";
 
 export type RemoteVideo = { upstreamId: string; channelFingerprint: string; call: LocalModelRequest["call"] };
-type TaskOptions = { taskId?: string; remote?: RemoteVideo; onUpstream?: (entry: ModelCallUpstream) => void };
+type TaskOptions = { taskId?: string; remote?: RemoteVideo; onUpstream?: (entry: ModelCallUpstream) => void; track: (key: string) => void };
 
-export async function executeModel(storage: FsStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream }: TaskOptions = {}): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
+export async function executeModel(storage: FsStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream, track }: TaskOptions): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
     if (remote && (!taskId || !remote.channelFingerprint)) throw new ModelExecutionError("MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
     const { channel, group } = await findChannelGroup(storage, request.call.groupId);
     if (remote && remote.channelFingerprint !== await modelConnectionFingerprint(taskId!, channel, group)) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
@@ -67,6 +67,7 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
             const bytes = Buffer.from(await blob.arrayBuffer());
             signal.throwIfAborted();
             const file = files[index];
+            track(file.key);
             await storage.saveAsset(collection, file.key, Readable.from(bytes), blob.type, "models");
             return { ...file, mimeType: blob.type };
         }));

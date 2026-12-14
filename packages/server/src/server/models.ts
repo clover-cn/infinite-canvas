@@ -129,8 +129,9 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
         const send = (event: unknown) => { if (!signal.aborted) res.write(`data: ${JSON.stringify(event)}\n\n`); };
         const upstream: ModelCallUpstream[] = [];
         const sendUpstream = () => { if (!options?.remote && upstream.length) send({ type: "upstream", upstream }); };
+        const { track, release } = storage.protectGeneratedAssets();
         try {
-            const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), { onUpstream: (entry) => upstream.push(entry) });
+            const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), { track, onUpstream: (entry) => upstream.push(entry) });
             sendUpstream();
             send({ type: "result", result });
         } catch (error) {
@@ -142,6 +143,8 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
                 send({ type: "error", ...modelErrorInfo(error) });
             }
         } finally {
+            if (res.destroyed) release();
+            else res.once("close", release);
             res.end();
         }
     });

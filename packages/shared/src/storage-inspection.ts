@@ -52,6 +52,8 @@ export type StorageUsage = {
 };
 
 export type StorageEntry = {
+    /** 索引存在但原件缺失，可等待同步恢复。 */
+    missing?: boolean;
     /**
      * 内容在分类中的标识。
      */
