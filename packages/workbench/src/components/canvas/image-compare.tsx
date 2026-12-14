@@ -37,7 +37,7 @@ function useOriginal(item: CompareItem) {
         const controller = new AbortController();
         let url = "";
         void (async () => {
-            const blob = await readImageBlob(item.storageKey, item.content, { signal: controller.signal });
+            const blob = item.read ? await item.read(controller.signal) : await readImageBlob(item.storageKey, item.content, { signal: controller.signal });
             controller.signal.throwIfAborted();
             const img = new Image();
             img.src = url = URL.createObjectURL(blob);
@@ -132,7 +132,10 @@ export default function ImageCompare({ items, close, apply }: {
             if (e.code === "Space") { e.preventDefault(); setFlash(e.type === "keydown"); }
             if (e.type !== "keydown") return;
             if (e.key === "Escape") { e.preventDefault(); if (details) setDetails(false); else close(); }
-            if (e.target instanceof HTMLInputElement) return;
+            if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLElement && e.target.getAttribute("role") === "slider")) {
+                if (e.key === "ArrowLeft" || e.key === "ArrowRight") setSplit(s => Math.min(100, Math.max(0, s + (e.key === "ArrowLeft" ? -1 : 1))));
+                return;
+            }
             if (e.key === "ArrowLeft") rotate(-1);
             if (e.key === "ArrowRight") rotate(1);
         }

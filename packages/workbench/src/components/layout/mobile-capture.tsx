@@ -1,5 +1,5 @@
 import { createParser } from "eventsource-parser";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { ScanLine, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import type { CaptureResult, CaptureTarget } from "@infinite-canvas/shared/capture";
@@ -27,6 +27,52 @@ async function request(device: Device, path: string, data?: object, photo?: Phot
 }
 
 const resultStatus = (row: CaptureResult) => row.status === "error" ? "生成失败" : row.status === "partial" ? "部分完成" : "生成完成";
+
+const ImageCompare = lazy(() => import("../canvas/image-compare"));
+
+function ResultPreview({ device, row, close }: { device: Device; row: CaptureResult; close: () => void }) {
+    const [index, setIndex] = useState(0);
+    const [compare, setCompare] = useState(false);
+    const [url, setUrl] = useState("");
+    const [missing, setMissing] = useState(false);
+    const [scale, setScale] = useState(1);
+    const image = row.images[index];
+    const read = async (slot: string, signal: AbortSignal) => (await request(device, "results/" + row.id + "/" + encodeURIComponent(slot), undefined, undefined, undefined, signal)).blob();
+    const recommend = async (imageId: string) => {
+        await request(device, "selections", { resultId: row.id, imageId });
+        toast.success("已提交，请在桌面确认");
+    };
+    useEffect(() => {
+        if (compare || !row.video && !image) return;
+        const controller = new AbortController();
+        let local = "";
+        setMissing(false);
+        setUrl("");
+        setScale(1);
+        void read(row.video ? "video" : image.id, controller.signal).then(blob => {
+            if (!controller.signal.aborted) setUrl(local = URL.createObjectURL(blob));
+        }).catch(() => { if (!controller.signal.aborted) setMissing(true); });
+        return () => { controller.abort(); if (local) URL.revokeObjectURL(local); };
+    }, [device, row, image, compare]);
+    if (compare) return <Suspense fallback={null}><ImageCompare items={row.images.map(item => ({
+        ...item, storageKey: undefined, title: row.title, nodeId: row.nodeId, read: signal => read(item.id, signal),
+    }))} close={() => setCompare(false)} apply={item => recommend(item.id)}/></Suspense>;
+    return <CanvasDialog title={row.title + " · " + resultStatus(row)} open onClose={close} width={640}>
+        <div className="grid gap-3 p-2">
+            <div className="max-h-[58dvh] overflow-auto">
+                {missing ? "原件不可用或授权已失效" : url ? row.video
+                    ? <video controls playsInline className="w-full" src={url} onError={() => setMissing(true)}/>
+                    : <img alt="生成结果" className="max-w-none" src={url} style={{ width: scale * 100 + "%" }} onError={() => setMissing(true)} onClick={() => setScale(scale === 1 ? 2 : 1)}/>
+                    : image || row.video ? "正在读取原件…" : "暂无可预览原件"}
+            </div>
+            {!!image && <div className="flex flex-wrap gap-3">
+                {row.images.map((item, i) => <button key={item.id} onClick={() => setIndex(i)} aria-pressed={index === i}>第 {i + 1} 张</button>)}
+                {row.images.length > 1 && <button onClick={() => setCompare(true)}>对比与盲选</button>}
+                <button disabled={!url || missing} onClick={() => void recommend(image.id).catch(() => toast.error("请在桌面打开原画布并开启接收"))}>推荐为主图</button>
+            </div>}
+        </div>
+    </CanvasDialog>;
+}
 
 export function MobileCapture() {
     const [open, setOpen] = useState(false);
@@ -181,8 +227,9 @@ export function MobileCapture() {
         } finally { setBusy(false); }
     }
     return <>
-        <button className="p-2" aria-label="灵感采集" title="灵感采集" onClick={() => setOpen(true)}><Smartphone size={18}/></button>
-        <CanvasDialog open={open} title="灵感采集" onClose={() => { if (recording) bridge?.postMessage?.("speech"); setOpen(false); }}>
+        <button className="p-2" aria-label="灵感采集" title="灵感采集" onClick={() => { setOpen(true); setEpoch(n => n + 1); }}><Smartphone size={18}/></button>
+        {current && device && open && <ResultPreview key={current.id} device={device} row={current} close={() => setSelected(undefined)} />}
+        <CanvasDialog open={open && !current} title="灵感采集" onClose={() => { if (recording) bridge?.postMessage?.("speech"); setOpen(false); }}>
             <fieldset disabled={busy || !loaded} className="grid max-h-[76dvh] min-w-0 gap-4 overflow-auto p-4 text-sm [&_button]:rounded [&_button]:p-2 [&_button:hover]:bg-accent [&_button:disabled]:opacity-50">
                 <div className="flex items-center justify-between">
                     <button className="flex gap-2" onClick={() => scanner?.postMessage ? scanner.postMessage("scan") : scanner?.scan?.()}><ScanLine size={16}/>扫码配对</button>

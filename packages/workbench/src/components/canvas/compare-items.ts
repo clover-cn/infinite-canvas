@@ -1,7 +1,7 @@
 import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { CanvasNodeImage } from "@infinite-canvas/shared/canvas/schema/canvas";
 
-export type CompareItem = CanvasNodeImage & { nodeId: string; title: string };
+export type CompareItem = CanvasNodeImage & { nodeId: string; title: string; read?: (signal: AbortSignal) => Promise<Blob> };
 
 export function compareItems(nodes: readonly ReadonlyCanvasNode[], all: boolean): CompareItem[] {
     return nodes.flatMap((node): CompareItem[] => {
