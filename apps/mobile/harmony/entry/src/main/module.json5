@@ -17,7 +17,6 @@
         "startWindowIcon": "$media:app_start_icon",
         "startWindowBackground": "$color:launch_background",
         "exported": true,
-        "continuable": true,
         "skills": [
           {
             "actions": ["ohos.want.action.sendData", "ohos.want.action.sendMultipleData"],

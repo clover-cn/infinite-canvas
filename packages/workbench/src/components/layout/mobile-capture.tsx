@@ -214,8 +214,6 @@ export function MobileCapture() {
         if (!bridge || !loaded) return;
         function receive(raw: string) {
             const data = JSON.parse(raw);
-            if (data.inspiration) return window.dispatchEvent(new CustomEvent("canvas-inspiration", { detail: data.inspiration }));
-            if (data.info) return toast.info(data.info);
             if (data.open) { setOpen(true); setSelected(data.open); setEpoch(n => n + 1); return; }
             if (data.error) return toast.info(data.error);
             if (data.recording != null) return setRecording(data.recording);

@@ -1,5 +1,5 @@
 import { notificationManager } from '@kit.NotificationKit';
-import { AbilityConstant, wantAgent, abilityAccessCtrl, common, Want } from '@kit.AbilityKit';
+import { wantAgent, abilityAccessCtrl, common, Want } from '@kit.AbilityKit';
 import { camera, cameraPicker } from '@kit.CameraKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { fileIo } from '@kit.CoreFileKit';
@@ -11,7 +11,7 @@ import { NativeMedia } from './NativeMedia';
 
 interface Photo { key: string; mime: string }
 interface Notice { id: string; message: string }
-interface CaptureMessage { inspiration?: string; info?: string; open?: string; text?: string; photos?: Photo[]; error?: string; recording?: boolean }
+interface CaptureMessage { open?: string; text?: string; photos?: Photo[]; error?: string; recording?: boolean }
 
 class NativeCapture {
   private context?: common.UIAbilityContext;
@@ -21,13 +21,6 @@ class NativeCapture {
   private ready: boolean = false;
   private mic?: audio.AudioCapturer;
   private engine?: speechRecognizer.SpeechRecognitionEngine;
-  continuation: string = '';
-
-  receiveContinuation(want: Want): void {
-    const inspiration = want.parameters?.['canvasInspiration'];
-    if (typeof inspiration === 'string') this.push({ inspiration });
-  }
-
   private session: string = '';
 
   attach(context: common.UIAbilityContext): void {
@@ -93,15 +86,6 @@ class NativeCapture {
   }
 
   private async run(command: string): Promise<void> {
-    if (command.startsWith('continue:')) {
-      this.continuation = command.slice('continue:'.length);
-      const state = this.continuation ? AbilityConstant.ContinueState.ACTIVE : AbilityConstant.ContinueState.INACTIVE;
-      try {
-        await this.context!.setMissionContinueState(state);
-        if (this.continuation) this.push({ info: '已准备好，请在附近平板的系统接续入口打开星序画布' });
-      } catch (_) { this.push({ error: '暂时无法接续，请检查跨设备设置' }); }
-      return;
-    }
     if (command === 'notifications') {
       await notificationManager.requestEnableNotification(this.context!);
       return;

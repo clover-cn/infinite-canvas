@@ -42,8 +42,7 @@ import { CreateHistory } from "./components/create-history";
 import { CreatePromptMarquee } from "./components/create-prompt-marquee";
 import { useCreateAgentEnabled, useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { SendInspiration } from "@workbench/components/layout/inspiration";
-import { nativeAppVersion, workbenchFormFactor, isNativeWorkbench, requiresGeneratedExport } from "@workbench/services/workbench-device";
+import { isNativeWorkbench, requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
 
 const COMPACT_CREATE_QUERY = "(max-width: 63.99rem)";
@@ -561,8 +560,6 @@ export default function CreatePage() {
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">
             <section className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)]">
-                {nativeAppVersion?.platform === "harmony" && workbenchFormFactor() === "phone" &&
-                    <SendInspiration key={activeSessionId} items={agentThread?.items} logs={entries} draft={prompt} references={references}/>}
                 {blank ? (compactCreate ? (
                     <div className="relative flex min-h-0 flex-1 flex-col">
                         <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-4 pb-4 pt-12 sm:px-6">

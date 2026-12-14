@@ -23,9 +23,8 @@ import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
-import { ReceiveInspiration } from "@workbench/components/layout/inspiration";
 import { MobileCapture, CaptureButton } from "@workbench/components/layout/mobile-capture";
-import { isNativeWorkbench, nativeAppVersion, workbenchFormFactor, canOpenWorkbenchPath } from "@workbench/services/workbench-device";
+import { isNativeWorkbench, canOpenWorkbenchPath } from "@workbench/services/workbench-device";
 import { finishStartup } from "@workbench/startup/screen";
 
 const brand = <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
@@ -122,7 +121,6 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                     <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation}>{page}</LayoutFrame>
                 </PluginBoundary> : standard}
             </div>
-            {nativeAppVersion?.platform === "harmony" && workbenchFormFactor() === "tablet" && <ReceiveInspiration/>}
             {isNativeWorkbench() && <MobileCapture/>}
             {createPortal(children, pageRoot)}
             <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} />}</StorageNotice>
