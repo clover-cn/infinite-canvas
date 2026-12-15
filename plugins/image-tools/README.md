@@ -14,3 +14,10 @@ pnpm --dir plugins/image-tools dev
 pnpm --dir plugins/image-tools build
 pnpm --dir plugins/image-tools test
 ```
+
+构建与打包：
+
+```bash
+pnpm --dir plugins/image-tools build
+pnpm --dir plugins/image-tools pack
+```
