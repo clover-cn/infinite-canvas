@@ -1,0 +1,25 @@
+{
+  "name": "canvas-plugin-image-tools",
+  "version": "1.0.0",
+  "type": "module",
+  "files": [
+    "dist",
+    "plugin.json",
+    "icon.svg",
+    "GUIDE.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@infinite-canvas/plugin-sdk": "workspace:*",
+    "@types/react": "19.1.12",
+    "lucide-react": "^1.16.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5"
+  },
+  "license": "MIT"
+}
