@@ -133,9 +133,18 @@ async function getGenerationStatus(input: SiteToolInput, { canvasSnapshot, signa
         canvasSnapshot.nodes.forEach((node) => {
             const status = normalizeCanvasGenerationStatus(node.metadata?.status);
             if (!status || (nodeIds.size && !nodeIds.has(node.id))) return;
-            const metadata = node.metadata || {};
+            const metadata = node.metadata;
+            if (!metadata) return;
             if (!nodeIds.size && status !== "running" && status !== "failed" && !metadata.generationType && !metadata.model) return;
-            tasks.push({ id: node.id, source: "canvas", status, kind: node.type, title: node.title, error: status === "failed" ? "生成未完成，请检查生成设置后重试。" : undefined });
+            const slots = node.type === "image" ? metadata.images : node.type === "text" ? metadata.texts : undefined;
+            const failures = slots?.flatMap((slot, index) => slot.status === "error" ? [{ index: index + 1, error: slot.errorDetails || "生成失败" }] : []) ?? [];
+            const paused = metadata.webVideoTask?.paused || (node.type === "video" && status === "failed" && metadata.tasks?.length);
+            tasks.push({
+                id: node.id, source: "canvas", status: paused ? "paused" : status, kind: node.type, title: node.title,
+                error: status === "failed" ? metadata.errorDetails || failures[0]?.error || "生成未完成，请检查生成设置后重试。" : undefined,
+                ...(metadata.model && { model: metadata.model }),
+                ...(slots?.length && { successCount: slots.filter((slot) => slot.status === "success").length, failCount: failures.length, failures }),
+            });
         });
     }
 

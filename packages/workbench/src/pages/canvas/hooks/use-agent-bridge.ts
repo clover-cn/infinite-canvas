@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
+import type { CanvasAgentRun } from "@workbench/lib/agent/generation-report";
 import { executeCanvasAgentOps, type CanvasAgentSnapshot } from "@workbench/lib/canvas/canvas-agent-ops";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import type { ContextMenuState } from "@workbench/types/canvas";
@@ -16,8 +17,8 @@ export function useAgentBridge({ session, title, setContextMenu }: AgentBridgePa
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const setAgentCanvasContext = useAgentStore((state) => state.setCanvasContext);
     const agentSnapshot = useMemo<CanvasAgentSnapshot>(() => ({ projectId: session.projectId, title, nodes: snapshot.nodes, connections: snapshot.connections, selectedNodeIds: snapshot.selection.nodeIds, viewport: snapshot.viewport }), [session, snapshot, title]);
-    const applyAgentOps = useCallback(async (ops: CanvasAgentOp[] = []) => {
-        const snapshot = await executeCanvasAgentOps(session, title, ops);
+    const applyAgentOps = useCallback(async (ops: CanvasAgentOp[] = [], run?: CanvasAgentRun) => {
+        const snapshot = await executeCanvasAgentOps(session, title, ops, run);
         session.signal.throwIfAborted();
         setContextMenu(null);
         return snapshot;

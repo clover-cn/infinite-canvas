@@ -5,8 +5,10 @@ import type { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin, pluginRegistry } from "./registry";
 import { canvasFor } from "./runtime";
+import type { GenerationReport } from "../agent/generation-report";
 
-type CommandOptions = { scope: ScopeBinding; signal?: AbortSignal; session?: CanvasSession; source?: CanvasChangeSource; owner?: PluginScope };
+export type HostCommandContext = CommandContext & { generationReport?: GenerationReport };
+type CommandOptions = { scope: ScopeBinding; signal?: AbortSignal; session?: CanvasSession; source?: CanvasChangeSource; owner?: PluginScope; generationReport?: GenerationReport };
 
 function prepareCommand<I, O>(command: Command<I, O>, input: I, options: CommandOptions) {
     const owner = options.owner ?? builtinPlugin.scope;
@@ -23,7 +25,8 @@ function prepareCommand<I, O>(command: Command<I, O>, input: I, options: Command
     signal.throwIfAborted();
     const scope = Object.freeze({ ...options.scope, signal });
     const needsCanvas = command.scope === "project" || command.scope === "view" && scope.projectId;
-    const context: CommandContext = { scope, signal, canvas: needsCanvas ? canvasFor(owner, options.source ?? { kind: "ui" }, options.session, scope, entry) : null };
+    const context: HostCommandContext = { scope, signal, canvas: needsCanvas ? canvasFor(owner, options.source ?? { kind: "ui" }, options.session, scope, entry) : null };
+    if (options.generationReport && entry.instanceId === builtinPlugin.instanceId) context.generationReport = options.generationReport;
     return { owner, entry, context, input: parsed.data };
 }
 

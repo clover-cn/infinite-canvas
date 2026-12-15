@@ -4,8 +4,9 @@ import type { AgentChatItem } from "./use-agent-chat-store";
 
 import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
 import type { CanvasAgentSnapshot } from "@workbench/lib/canvas/canvas-agent-ops";
+import type { CanvasAgentRun } from "@workbench/lib/agent/generation-report";
 
-export type AgentCanvasContext = { signal: AbortSignal; snapshot: CanvasAgentSnapshot; applyOps: (ops?: CanvasAgentOp[]) => Promise<CanvasAgentSnapshot> };
+export type AgentCanvasContext = { signal: AbortSignal; snapshot: CanvasAgentSnapshot; applyOps: (ops?: CanvasAgentOp[], run?: CanvasAgentRun) => Promise<CanvasAgentSnapshot> };
 type AgentStore = {
     width: number;
     panelOpen: boolean;

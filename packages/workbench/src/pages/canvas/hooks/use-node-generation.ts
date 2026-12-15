@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { nanoid } from "nanoid";
 import type { CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
+import type { HostCommandContext } from "@workbench/lib/plugins/commands";
+import { generationParams, recordGenerationError } from "@workbench/lib/agent/generation-report";
 import { bindHostActions } from "@workbench/lib/canvas/host-actions";
 import { commands, nodeGenerate, nodeRetry, nodeStop, nodeOpenPanel, nodeSetTextContent } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError, getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
@@ -242,11 +244,18 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         return true;
     }, [projectId, session, task.finish]);
 
-    const releaseWebSubmission = useCallback((nodeId: string, submissionId: string) => {
+    const releaseWebSubmission = useCallback((nodeId: string, submissionId: string, error?: unknown) => {
         if (readCanvasProjectNodes(projectId).find((node) => node.id === nodeId)?.metadata?.webVideoSubmissionId !== submissionId) return;
         const request = getCanvasProjectRequests(projectId).get(nodeId);
         if (request?.webVideoSubmissionId === submissionId) request.webVideoSubmissionId = undefined;
-        setGenerationNodes((nodes) => nodes.map((node) => node.id === nodeId ? resetWebVideoSubmission(node) : node));
+        setGenerationNodes((nodes) => nodes.map((node) => {
+            if (node.id !== nodeId || node.metadata?.webVideoSubmissionId !== submissionId) return node;
+            const reset = resetWebVideoSubmission(node);
+            if (error instanceof ModelExecutionError && !isGenerationCanceled(error)) {
+                return { ...reset, metadata: { ...reset.metadata, errorDetails: error.message } };
+            }
+            return reset;
+        }));
     }, [projectId, setGenerationNodes]);
 
     const mediaReceipt = useCallback((nodeId: string, signal: AbortSignal, taskId: string | undefined, onAccepted: () => void) => {
@@ -273,7 +282,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const current = readCanvasProjectNodes(projectId).find((node) => node.id === binding.nodeId);
             if (!current || !isWebVideoTaskOwner(projectId, current, binding) || !sameWebVideoTask(current.metadata?.webVideoTask, binding) || getCanvasProjectRequests(projectId).get(binding.nodeId) !== request) throw new PluginError("PLUGIN_INACTIVE", { cause: error });
             const failed = isVideoTaskFailed(error);
-            const errorDetails = generationErrorMessage(failed ? new ModelExecutionError("MODEL_TASK_FAILED") : error);
+            const errorDetails = generationErrorMessage(error);
             setGenerationNodes((nodes) => nodes.map((node) => node.id === binding.nodeId
                 ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails, webVideoTask: failed ? undefined : { ...binding, paused: true } } } : node));
             throw error;
@@ -435,13 +444,18 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
 
 
     const handleGenerateNode = useCallback(
-        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, commandContext: CommandContext) => {
+        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, commandContext: HostCommandContext) => {
             const commitCanvas = (ops: CanvasDocumentOp[], nodeIds?: string[]) => commitHostTransaction(commandContext.canvas!, ops, nodeIds ? { selection: { nodeIds, connectionId: null } } : undefined);
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             if (!sourceNode) throw new PluginError("PLUGIN_NOT_FOUND");
             const definition = getNodeDefinition(sourceNode.type);
             if ((definition?.useBuiltinPanel && definition.useBuiltinPanel.mode !== mode) || sourceNode.type === CanvasNodeType.Group) throw new PluginError("PLUGIN_OPERATION_FAILED");
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
+            const report = commandContext.generationReport;
+            if (report) {
+                report.model = generationConfig.model;
+                report.params = generationParams(mode, generationConfig, getGenerationCount(mode === "text" ? String(sourceNode.metadata?.textCount || 1) : generationConfig.count));
+            }
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true, "builtin:channels", generationConfig.model);
                 throw new ModelExecutionError("MODEL_CONFIG_MISSING");
@@ -458,6 +472,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 const fixedRatio = builtinPanel.imageAspectRatio;
                 const scale = inferMediaScale(generationConfig.size);
                 const imageConfig = fixedRatio ? { ...generationConfig, size: computeMediaSize(scale === "auto" ? "2k" : scale, fixedRatio) } : generationConfig;
+                if (report) report.params = generationParams(mode, imageConfig, 1);
                 const context = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, fullPrompt, commandContext.scope);
                 setRunningNodeId(nodeId);
                 const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), AbortSignal.any([commandContext.signal, context.signal]));
@@ -544,7 +559,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     let hasFailure = false;
                     let firstError = "";
                     const completed = await Promise.allSettled(
-                        imageIds.map(async (imageId) => {
+                        imageIds.map(async (imageId, index) => {
                             const slot = new AbortController();
                             const options = task.options(rootId, nodeId, controller.signal, imageId, slot);
                             const signal = options.signal!;
@@ -588,10 +603,12 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                 }, () => { accepted = true; resultAccepted = true; });
                                 if (!applied) throw new PluginError("PLUGIN_INACTIVE");
                                 signal.throwIfAborted();
+                                report?.succeeded.push(index + 1);
                                 return true;
                             } catch (error) {
                                 if (accepted) throw error;
                                 if (signal.aborted || isGenerationCanceled(error)) return false;
+                                if (report) recordGenerationError(report, error, index + 1);
                                 const errorDetails = generationErrorMessage(error);
                                 if (!firstError) firstError = errorDetails;
                                 hasFailure = true;
@@ -643,7 +660,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 });
                 setDialogNodeId(nodeId);
                 const results = await Promise.all(
-                    textIds.map(async (textId): Promise<CanvasNodeText | null> => {
+                    textIds.map(async (textId, index): Promise<CanvasNodeText | null> => {
                         let streamed = "";
                         try {
                             const options = task.options(rootId, nodeId, controller.signal, textId);
@@ -686,9 +703,11 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                 ),
                                 options.taskId,
                             );
+                            report?.succeeded.push(index + 1);
                             return { id: textId, status: NODE_STATUS_SUCCESS, content } satisfies CanvasNodeText;
                         } catch (error) {
                             if (controller.signal.aborted || isGenerationCanceled(error)) return null;
+                            if (report) recordGenerationError(report, error, index + 1);
                             const errorDetails = generationErrorMessage(error);
                             setGenerationNodes((prev) => prev.map((node) => (node.id === rootId ? { ...node, metadata: { ...node.metadata, texts: node.metadata?.texts?.map((item) => (item.id === textId ? { ...item, status: NODE_STATUS_ERROR, errorDetails } : item)) } } : node)));
                             return { id: textId, status: NODE_STATUS_ERROR, content: "", errorDetails } satisfies CanvasNodeText;
@@ -710,10 +729,10 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                 metadata: {
                                     ...node.metadata,
                                     content: primaryText?.content || "",
-                                    texts: models.tasks ? node.metadata?.texts : completedTexts,
+                                    texts: models.tasks ? node.metadata?.texts : results.filter((item) => item !== null),
                                     primaryTextId: primaryText?.id,
                                     status: primaryText ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR,
-                                    errorDetails: primaryText ? undefined : "生成失败",
+                                    errorDetails: primaryText ? undefined : failedTexts[0]?.errorDetails || "生成失败",
                                 },
                             };
                         }
@@ -725,10 +744,11 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             } catch (error) {
                 if (webVideoSubmissionId) {
                     workOutcome = "error";
-                    releaseWebSubmission(rootId, webVideoSubmissionId);
+                    if (report && readCanvasProjectNodes(projectId).find((node) => node.id === rootId)?.metadata?.webVideoTask?.paused) report.paused = true;
+                    releaseWebSubmission(rootId, webVideoSubmissionId, error);
                     throw error;
                 }
-                if (resultAccepted || controller.signal.aborted || isGenerationCanceled(error)) throw error;
+                if (workOutcome === "error" || resultAccepted || controller.signal.aborted || isGenerationCanceled(error)) throw error;
                 workOutcome = "error";
                 const errorDetails = generationErrorMessage(error);
                 setGenerationNodes((prev) => prev.map((node) => node.id === rootId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails } } : node));
@@ -909,7 +929,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             } catch (error) {
                 if (webVideoSubmissionId) {
                     workOutcome = "error";
-                    releaseWebSubmission(node.id, webVideoSubmissionId);
+                    releaseWebSubmission(node.id, webVideoSubmissionId, error);
                     throw error;
                 }
                 if (resultAccepted || controller.signal.aborted || isGenerationCanceled(error)) throw error;

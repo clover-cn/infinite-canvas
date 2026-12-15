@@ -10,6 +10,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import type { CanvasSession } from "./canvas-session";
+import { recordGenerationError, type CanvasAgentRun, type GenerationReport } from "../agent/generation-report";
 
 export type CanvasAgentSnapshot = {
     projectId: string;
@@ -80,19 +81,41 @@ export function prepareCanvasAgentOps(snapshot: CanvasAgentSnapshot, ops: Canvas
     return { snapshot: { ...snapshot, ...graph, selectedNodeIds, viewport }, documentOps, generations };
 }
 
-export async function executeCanvasAgentOps(session: CanvasSession, title: string, ops: CanvasAgentOp[]) {
+export async function executeCanvasAgentOps(session: CanvasSession, title: string, ops: CanvasAgentOp[], run?: CanvasAgentRun) {
     session.signal.throwIfAborted();
     const before = session.getSnapshot();
     const prepared = prepareCanvasAgentOps({ projectId: session.projectId, title, nodes: before.nodes, connections: before.connections, selectedNodeIds: before.selection.nodeIds, viewport: before.viewport }, ops);
     const scope = Object.freeze({ ...workspaceBinding, kind: "project" as const, projectId: session.projectId, signal: session.signal });
     const controller = new AbortController();
-    const signal = AbortSignal.any([session.signal, controller.signal]);
+    const signal = AbortSignal.any([session.signal, controller.signal, ...(run?.signal ? [run.signal] : [])]);
     const unsubscribe = session.on("document.committed", (event) => { if (event.operation !== "transact") controller.abort(new PluginError("PLUGIN_INACTIVE")); });
     try {
         await executeCommand(canvasApply, { ops: prepared.documentOps, selection: { nodeIds: prepared.snapshot.selectedNodeIds, connectionId: null }, viewport: prepared.snapshot.viewport }, { scope, session, signal, source: { kind: "agent" } });
         await session.flush();
         signal.throwIfAborted();
-        for (const operation of prepared.generations) void executeCommand(nodeGenerate, operation, { scope, session, signal, source: { kind: "agent" } }).catch((error) => console.error("[canvas] generation command", error));
+        // 内置会话等待本次结果，外部 MCP 保留提交后按节点查询的协议。
+        const pending = prepared.generations.map(async (operation) => {
+            const report: GenerationReport = { nodeId: operation.nodeId, mode: operation.mode, succeeded: [], errors: [] };
+            run?.reports.push(report);
+            try {
+                await executeCommand(nodeGenerate, operation, { scope, session, signal, source: { kind: "agent" }, generationReport: run && report });
+                if (!report.errors.length && !report.succeeded.length) report.succeeded.push(1);
+            } catch (error) {
+                if (!report.errors.length) recordGenerationError(report, error);
+            }
+            report.errors.sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+            report.succeeded.sort((a, b) => a - b);
+        });
+        if (run && pending.length) {
+            // 网页允许已提交的生成在后台继续，停止对话时立即结束本轮等待。
+            signal.throwIfAborted();
+            let stop!: () => void;
+            const stopped = new Promise<void>((resolve) => { stop = resolve; });
+            signal.addEventListener("abort", stop, { once: true });
+            try { await Promise.race([Promise.all(pending), stopped]); }
+            finally { signal.removeEventListener("abort", stop); }
+            signal.throwIfAborted();
+        }
         const current = session.getSnapshot();
         return { projectId: session.projectId, title, nodes: current.nodes, connections: current.connections, selectedNodeIds: current.selection.nodeIds, viewport: current.viewport };
     } finally { unsubscribe(); }

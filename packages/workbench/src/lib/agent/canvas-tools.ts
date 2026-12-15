@@ -9,8 +9,9 @@ import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
 import { isSiteTool, readViewImage, runSiteTool } from "./agent-site-tools";
 import { discoverAgentTools } from "./plugin-tools";
 import { pluginProjectBinding } from "@workbench/lib/plugins/runtime";
+import type { GenerationReport } from "./generation-report";
 
-export async function executeCanvasTool(name: ToolName, input: unknown, projectId: string, signal?: AbortSignal) {
+export async function executeCanvasTool(name: ToolName, input: unknown, projectId: string, signal?: AbortSignal, reports?: GenerationReport[]) {
     signal?.throwIfAborted();
     const context = useAgentStore.getState().canvasContext;
     if (context?.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
@@ -21,7 +22,7 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
     if (isSiteTool(name)) return runSiteTool(name, args, { canvasSnapshot: snapshot, signal });
     const request = buildCanvasToolRequest(name, args, snapshot, nanoid);
     const ops = request.input.ops as CanvasAgentOp[];
-    const next = await context.applyOps(ops);
+    const next = await context.applyOps(ops, reports ? { signal, reports } : undefined);
     signal?.throwIfAborted();
     if (useAgentStore.getState().canvasContext?.applyOps !== context.applyOps) throw new Error("CANVAS_CHANGED");
     useAgentStore.getState().setCanvasContext({ ...context, snapshot: next });
@@ -30,7 +31,9 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
 
 export async function createCanvasTools(projectId: string, signal?: AbortSignal): Promise<ToolSet> {
     const builtins = Object.fromEntries(toolNames.map((name) => [name, tool({
-        description: toolDescriptions[name],
+        description: name === "canvas_create_generation_flow"
+            ? "创建生成流程，mode 选择 text/image/video/audio，referenceNodeIds 复用已有素材。autoRun=true 等待生成回执 generations，省略或 false 只创建流程。生成失败也会保留已创建节点。"
+            : toolDescriptions[name],
         inputSchema: zodSchema(toolInputSchemas[name]),
         ...(name === "canvas_view_image" && {
             toModelOutput: async ({ output }: { output: unknown }) => {
@@ -42,7 +45,17 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal)
         }),
         execute: async (input, { abortSignal }) => {
             try {
-                return { ok: true, result: await executeCanvasTool(name, input, projectId, abortSignal) };
+                const generations: GenerationReport[] = [];
+                const current = signal && abortSignal ? AbortSignal.any([signal, abortSignal]) : abortSignal ?? signal;
+                const result = await executeCanvasTool(name, input, projectId, current, generations);
+                if (!generations.length) return { ok: true, result };
+                const failed = generations.filter((item) => item.errors.length);
+                if (!failed.length) return { ok: true, result, generations };
+                const message = failed.flatMap((item) => item.errors.map((failure) => {
+                    const label = [item.model, failure.index && `第 ${failure.index} 项`, item.paused && "任务已暂停"].filter(Boolean).join(" · ");
+                    return label ? `${label}：${failure.message}` : failure.message;
+                })).join("\n");
+                return { ok: false, result, generations, error: { code: "GENERATION_INCOMPLETE", message } };
             } catch (error) {
                 return { ok: false, error: canvasToolError(error) };
             }

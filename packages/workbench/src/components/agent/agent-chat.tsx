@@ -122,6 +122,7 @@ export function AgentChat() {
                     {items.map((item) => item.role === "tool" ? (
                         <Tool key={item.id} className="mb-0" title={item.text}>
                             <ToolHeader type={`tool-${item.toolName}`} state={item.status === "running" ? "input-available" : item.status === "failed" ? "output-error" : "output-available"} title={toolLabels[item.toolName!] ?? "画布操作"} />
+                            {item.status === "failed" && item.text && <p role="status" className="whitespace-pre-wrap break-words px-3 pb-2 text-sm leading-6" style={{ color: theme.node.muted }}>{item.text}</p>}
                         </Tool>
                     ) : item.role === "user" ? (
                         <Message key={item.id} from="user" className="max-w-[85%]">
