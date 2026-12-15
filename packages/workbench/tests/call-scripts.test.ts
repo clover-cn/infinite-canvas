@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lexer, walkTokens } from "marked";
 import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
-import { executeModel, type ModelRun } from "@infinite-canvas/model-runtime/execute";
+import { executeModel, toModelError, type ModelRun } from "@infinite-canvas/model-runtime/execute";
+import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import type { ScriptHost } from "@infinite-canvas/model-runtime/script";
 import type { CallScript } from "@infinite-canvas/shared/models";
 
@@ -959,6 +960,22 @@ test("生成脚本保留完整上游错误，过滤凭据和无关响应字段",
             assert.deepEqual(state, { status: "failed", message, providerError: error });
         }
     }
+});
+
+test("对话模型错误保留参数与嵌套诊断，排除密钥、请求头和无关响应", () => {
+    const error = Object.assign(new Error("内部异常"), {
+        statusCode: 400,
+        responseBody: JSON.stringify({
+            error: { message: "Param Incorrect", param: "voice: nova", details: [{ reason: "unsupported", apiKey: "test-key" }], headers: { authorization: "test-key" } },
+            debug: "无关响应",
+        }),
+    });
+    const mapped = toModelError(error, undefined, "test-key");
+    assert.ok(mapped instanceof ModelExecutionError);
+    assert.equal(mapped.message, "Param Incorrect · voice: nova");
+    assert.deepEqual(mapped.providerError, { message: "Param Incorrect", param: "voice: nova", details: [{ reason: "unsupported", apiKey: "***" }], headers: "***" });
+    error.responseBody = JSON.stringify({ message: "Param Incorrect", param: "voice: nova" });
+    assert.match(String(toModelError(error)), /Param Incorrect · voice: nova/);
 });
 
 test("音频执行入口校验脚本能力、原生占位符大小和日志脱敏", async () => {

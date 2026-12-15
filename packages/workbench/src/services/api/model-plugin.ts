@@ -123,8 +123,8 @@ export async function runModelPlugin<T = unknown>(args: RunPluginArgs): Promise<
             },
         });
     } catch (error) {
-        if (args.tools) throw error;
-        throw toModelError(error, host.proxied);
+        if (args.tools && !(error instanceof Error && "responseBody" in error && "statusCode" in error)) throw error;
+        throw toModelError(error, host.proxied, args.config.apiKey);
     }
 }
 

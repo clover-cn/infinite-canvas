@@ -34,13 +34,13 @@ export function getModelErrorMessage(data: unknown): string | undefined {
     if (!data || typeof data !== "object") return undefined;
     const payload = data as { error?: { message?: unknown; param?: unknown } | string; message?: unknown };
     const message = typeof payload.error === "string" ? payload.error : payload.error?.message ?? payload.message;
-    const param = typeof payload.error === "object" ? payload.error?.param : undefined;
+    const param = typeof payload.error === "object" ? payload.error?.param : "param" in payload ? payload.param : undefined;
     const text = typeof message === "string" ? message : "";
     return typeof param === "string" && param.trim() && !text.includes(param) ? [text, param].filter(Boolean).join(" · ") : text || undefined;
 }
 
 /** 只提取服务返回的错误字段，不转发请求配置、凭据或响应中的其他数据。 */
-function providerFailure(data: unknown, apiKey?: string) {
+export function providerFailure(data: unknown, apiKey?: string) {
     if (data instanceof ArrayBuffer) {
         const text = new TextDecoder().decode(data);
         data = text.trimStart().startsWith("{") ? text : undefined;
@@ -77,7 +77,10 @@ function isAbort(error: unknown) {
 export function toModelError(error: unknown, proxied?: ScriptHost["proxied"], apiKey?: string) {
     if (error instanceof ModelExecutionError || isAbort(error)) return error;
     if (axios.isAxiosError(error) && !error.response && error.code === "ERR_NETWORK" && error.config?.url && proxied?.(error.config.url)) return new ModelExecutionError("MODEL_PROXY");
-    const response = axios.isAxiosError(error) ? error.response : error instanceof Error ? error.cause as { status?: number; data?: unknown } | undefined : undefined;
+    const response = axios.isAxiosError(error) ? error.response
+        : error instanceof Error && "responseBody" in error && "statusCode" in error
+            ? { status: error.statusCode, data: error.responseBody }
+            : error instanceof Error ? error.cause as { status?: number; data?: unknown } | undefined : undefined;
     const status = response?.status;
     const networkCode = axios.isAxiosError(error) ? error.code : undefined;
     console.warn("Model call failed", { status, code: networkCode, name: error instanceof Error ? error.name : "Error" });

@@ -4,6 +4,7 @@ import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiC
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
 import { runModelCall } from "@workbench/services/api/model-plugin";
+import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { hasToolCall, type ModelMessage } from "ai";
 import type { TextAgentResult } from "@workbench/services/api/text-agent";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -264,6 +265,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
             if (removedRef.current.has(sessionId)) return;
             const aborted = signal.aborted;
             const message = aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
+                : error instanceof ModelExecutionError ? error.message
                 : error instanceof Error && error.message === "TEXT_TOOLS_UNSUPPORTED" ? "当前调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本模型或调用方式。"
                     : error instanceof Error && error.message === "TEXT_CONFIG_MISSING" ? "请先在渠道设置中选择可用的文本模型。"
                         : error instanceof Error && error.message === "CHAT_COMPACTION_FAILED" ? "上下文压缩没有完成，本次运行已停止。可稍后重试，或新建对话继续。"

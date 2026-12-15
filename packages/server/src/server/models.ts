@@ -16,7 +16,7 @@ import { appendFile } from "node:fs/promises";
 import path from "node:path";
 import type { WorkspaceRuns } from "./workspace-runs.js";
 import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
-import type { SavedCallScripts } from "@infinite-canvas/model-runtime/execute";
+import { providerFailure, type SavedCallScripts } from "@infinite-canvas/model-runtime/execute";
 import { requestSignal } from "./request-signal.js";
 
 /** 模型失败的完整诊断只写私有日志；页面只收到错误码与模型服务返回的错误说明。 */
@@ -167,7 +167,10 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
             const url = protocol === "gemini" ? `${googleRoot}/models/${encodeURIComponent(model)}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}` : buildModelApiUrl(base, protocol === "responses" ? "/responses" : protocol === "anthropic" ? "/messages" : "/chat/completions");
             const headers = protocol === "gemini" ? { "x-goog-api-key": group.apiKey } : protocol === "anthropic" ? { "x-api-key": group.apiKey, "anthropic-version": "2023-06-01" } : { Authorization: `Bearer ${group.apiKey}` };
             const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers, ...input.data.protocolHeaders }, body: JSON.stringify(protocol === "gemini" ? body : { ...body, model }), signal });
-            if (!response.ok) return void res.status(response.status).type(response.headers.get("content-type") ?? "application/json").send(await response.text());
+            if (!response.ok) {
+                const { message, providerError } = providerFailure(await response.text(), group.apiKey);
+                return void res.status(response.status).json({ error: providerError ?? { message: message || response.statusText } });
+            }
             if (!response.headers.get("content-type")?.includes("text/event-stream")) {
                 const data = await response.json();
                 return void res.json(data);
@@ -176,7 +179,9 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
             res.flushHeaders();
             const parser = createParser({ onEvent: (event) => {
                 if (event.data === "[DONE]") { res.write("data: [DONE]\n\n"); return; }
-                const data = JSON.parse(event.data);
+                let data = JSON.parse(event.data);
+                if (data?.type === "error") data = providerFailure({ error: data }, group.apiKey).providerError;
+                else if (data?.error) data.error = providerFailure(data, group.apiKey).providerError;
                 res.write(`${event.event ? `event: ${event.event}\n` : ""}data: ${JSON.stringify(data)}\n\n`);
             } });
             const decoder = new TextDecoder();
