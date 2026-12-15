@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
     AlertCircle, Check, Columns2, Copy, Crop, Download, Eraser, Hand, ImageIcon, Loader2,
-    PenTool, PlusCircle, RotateCcw, ShieldCheck, Stamp, Trash2, Undo2, Upload, ZoomIn, ZoomOut,
+    PenTool, PlusCircle, RotateCcw, ShieldCheck, Stamp, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { Badge } from "@infinite-canvas/plugin-sdk/ui/badge";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -609,10 +609,14 @@ export function ImageToolsWorkspace({
         setStageMode("preview");
     };
 
+    // 取消框选并恢复全图抠图预览（若此前已生效框选则同步清空基于局部坐标的擦除笔迹）。
     const resetCrop = () => {
+        const hadAppliedCrop = cropRect !== null;
         setCropRect(null);
         setDraftCrop(null);
-        setEraserStrokes([]);
+        if (hadAppliedCrop) {
+            setEraserStrokes([]);
+        }
         setPanTool(false);
         resetView();
         setStageMode("preview");
@@ -913,6 +917,17 @@ export function ImageToolsWorkspace({
                                     <Crop className="size-3.5" />
                                     {stageMode === "crop" ? "完成框选" : cropRect ? "重选区域" : "框选区域"}
                                 </Button>
+                                {stageMode !== "crop" && cropRect ? (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="xs"
+                                        onClick={resetCrop}
+                                    >
+                                        <X className="size-3.5" />
+                                        取消框选
+                                    </Button>
+                                ) : null}
                                 <Button
                                     type="button"
                                     variant={stageMode === "eraser" ? "default" : eraserStrokes.length > 0 ? "secondary" : "outline"}
@@ -959,11 +974,10 @@ export function ImageToolsWorkspace({
                                     双指或滚轮可放大移动；按住空格或点右上角「抓手」拖动画布，直接拖拽拉框
                                 </span>
                                 <div className="image-tools-toolbar-group">
-                                    {cropRect || draftCrop ? (
-                                        <Button type="button" variant="ghost" size="xs" onClick={resetCrop}>
-                                            选全图
-                                        </Button>
-                                    ) : null}
+                                    <Button type="button" variant="ghost" size="xs" onClick={resetCrop}>
+                                        <X className="size-3.5" />
+                                        取消框选
+                                    </Button>
                                     <Button type="button" size="xs" disabled={!hasValidDraftCrop} onClick={applyDraftCrop}>
                                         <Check className="size-3.5" />
                                         应用框选
