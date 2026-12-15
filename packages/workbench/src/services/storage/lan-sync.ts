@@ -215,10 +215,23 @@ export async function captureEvents(room: string, signal: AbortSignal) {
         return response.body;
     }
     const session = await ensureFreshBrowserSession(authBridge, signal);
-    const response = await fetch(session.address + "/v1/sync/capture/" + room + "/events", {
-        signal, credentials: "omit", redirect: "error", headers: { Authorization: "Bearer " + session.accessToken },
-    });
-    if (!response.ok) throw await cloudResponseError(response, response.status === 404 ? "云服务尚未更新，请启用支持手机采集的版本。" : undefined);
+    const url = session.address + "/v1/sync/capture/" + room + "/events";
+    const init = {
+        signal, credentials: "omit" as const, redirect: "error" as const,
+        headers: { Authorization: "Bearer " + session.accessToken },
+    };
+    // 移动端包内工作台须经原生网络桥接访问云端，避免 canvas-preview.invalid 触发 CORS 拦截。
+    const response = isNativeWorkbench() && network.request
+        ? await network.request(url, init, "cloud-sync")
+        : await fetch(url, init);
+    if (!response.ok) {
+        const fallback = response.status === 404
+            ? "云服务尚未更新，请启用支持手机采集的版本。"
+            : response.status === 501
+                ? "当前系统版本暂不支持云端实时接收，请更新系统或改用局域网投送。"
+                : undefined;
+        throw await cloudResponseError(response, fallback);
+    }
     if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("云服务未提供采集事件流。");
     return response.body;
 }
