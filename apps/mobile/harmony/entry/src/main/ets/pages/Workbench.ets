@@ -338,6 +338,8 @@ struct Workbench {
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .fileAccess(false)
+        // 禁止 ArkWeb 页面级双指缩放，保留画布与图片对比的自定义双指手势。
+        .zoomAccess(false)
         .javaScriptProxy({
           object: this.nativeHttp,
           name: 'CanvasNativeHttp',

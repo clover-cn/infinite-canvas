@@ -92,6 +92,10 @@ class MainActivity : Activity() {
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
+            // 禁止 WebView 页面级双指缩放，画布与图片对比的自定义双指手势仍正常生效。
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
         }
         workbench.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
