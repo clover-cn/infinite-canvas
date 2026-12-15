@@ -331,10 +331,7 @@
                 </div>
                 <form id="plugin-upload" class="panel plugin-upload">
                     <h2>上传插件</h2>
-                    <div class="pair">
-                        <label>插件包<input name="package" type="file" accept=".tgz" required></label>
-                        <label>兼容的软件版本<input name="host" placeholder="例如 &gt;=1.0.0 &lt;2.0.0" required></label>
-                    </div>
+                    <label>插件包<input name="package" type="file" accept=".tgz" required></label>
                     <div class="form-actions">
                         <button class="primary" type="submit">上传并发布</button>
                         <p id="plugin-upload-message" class="message" role="status"></p>
@@ -346,7 +343,7 @@
                     <p id="plugin-visibility-message" class="message" role="status"></p>
                     <div class="table-wrap" role="region" tabindex="0" aria-label="已发布插件列表，宽表可横向滚动">
                         <table>
-                            <thead><tr><th scope="col">插件</th><th scope="col">版本</th><th scope="col">兼容范围</th><th scope="col">插件 API</th><th scope="col">来源</th><th scope="col">客户端可见</th></tr></thead>
+                            <thead><tr><th scope="col">插件</th><th scope="col">版本</th><th scope="col">插件 API</th><th scope="col">来源</th><th scope="col">客户端可见</th></tr></thead>
                             <tbody id="plugin-rows"></tbody>
                         </table>
                     </div>

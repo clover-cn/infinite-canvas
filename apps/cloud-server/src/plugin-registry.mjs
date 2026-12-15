@@ -74,6 +74,19 @@ export async function createCloudPluginRegistry(directory = "data/plugins") {
     let index = pluginIndexSchema.parse(persisted.index);
     let uploaded = new Set(persisted.uploaded);
     let disabled = new Set(persisted.disabled);
+    // 手动上传的插件统一按全版本兼容（*）分发，避免旧记录因填写具体版本号被客户端过滤。
+    let normalized = false;
+    for (const entry of index.plugins) {
+        for (const [version, release] of Object.entries(entry.versions)) {
+            if (uploaded.has(versionKey(entry.name, version)) && release.host !== "*") {
+                release.host = "*";
+                normalized = true;
+            }
+        }
+    }
+    if (normalized) {
+        await replaceFile(statePath, JSON.stringify({ index, uploaded: [...uploaded], disabled: [...disabled] }));
+    }
     let queue = Promise.resolve();
     let operation;
     let timer;
@@ -166,11 +179,11 @@ export async function createCloudPluginRegistry(directory = "data/plugins") {
         return operation;
     }
 
-    function upload(bytes, host) {
+    function upload(bytes, host = "*") {
         return enqueue(async () => {
             if (!Buffer.isBuffer(bytes) || !bytes.length) throw new PluginError("PLUGIN_PACKAGE_INVALID");
             if (bytes.length > PLUGIN_PACKAGE_MAX_BYTES) throw new PluginError("PLUGIN_PACKAGE_TOO_LARGE");
-            if (!host || !validRange(host)) throw new PluginUploadError("请输入有效的软件兼容版本范围。");
+            const effectiveHost = host && validRange(host) ? host : "*";
             let files;
             try {
                 const tar = await decompress(bytes, { maxOutputLength: unpackLimit });
@@ -192,11 +205,10 @@ export async function createCloudPluginRegistry(directory = "data/plugins") {
             if (clientFiles.files.some((file) => !files.has(file))) throw new PluginError("PLUGIN_INVALID");
             const next = structuredClone(index);
             let entry = next.plugins.find((item) => item.name === pkg.name);
-            if (entry && Object.hasOwn(entry.versions, pkg.version)) throw new PluginUploadError(`${pkg.name}@${pkg.version} 已发布，请提升版本号。`);
             if (!entry) next.plugins.push(entry = { name: pkg.name, title, versions: {} });
             const checksum = digest(bytes);
             const tarball = await storeObject(bytes, ".tgz", checksum);
-            entry.versions[pkg.version] = { tarball, integrity: `sha512-${checksum.toString("base64")}`, host, pluginApi: PLUGIN_API_VERSION };
+            entry.versions[pkg.version] = { tarball, integrity: `sha512-${checksum.toString("base64")}`, host: effectiveHost, pluginApi: PLUGIN_API_VERSION };
             if (newest(entry) === pkg.version) {
                 const localIcon = icon && await storeObject(files.get(icon), path.extname(icon));
                 Object.assign(entry, { title, description: pkg.description, author: pkg.author, icon: localIcon });

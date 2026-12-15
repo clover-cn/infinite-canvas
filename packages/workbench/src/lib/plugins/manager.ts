@@ -1,4 +1,4 @@
-import { readPluginClientFiles, readPluginPackage, PluginError, type InstalledPlugin, type PluginInstall } from "@infinite-canvas/shared/plugins";
+import { readPluginClientFiles, readPluginPackage, selectPluginVersion, PluginError, type InstalledPlugin, type PluginIndex, type PluginInstall } from "@infinite-canvas/shared/plugins";
 import { plugins } from "@workbench/services/plugins/runtime";
 import { storage } from "@workbench/services/storage/runtime";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
@@ -134,7 +134,43 @@ export function ensurePluginsLoaded() {
             } catch (error) { console.error("[plugins] development discovery failed", error); }
         }
         await refreshPlugins();
+        void syncInstalledPlugins();
     })().catch((error) => { startup = undefined; throw error; });
+}
+
+let syncingUpdates: Promise<void> | undefined;
+
+/**
+ * 检查插件源中已安装插件的最新版本，发现新版本时自动拉取覆盖并热重载。
+ * 仅更新从下载源安装的插件（不覆盖本地源码开发插件），离线或异常时静默跳过。
+ */
+export function syncInstalledPlugins(prefetched?: PluginIndex) {
+    if (recovery) return Promise.resolve();
+    if (syncingUpdates) return syncingUpdates;
+    const task = (async () => {
+        try {
+            const index = prefetched ?? await plugins.index();
+            const installed = usePluginStore.getState().plugins;
+            for (const record of installed) {
+                if (record.local || !record.registry) continue;
+                const entry = index.plugins.find((item) => item.name === record.package.name);
+                if (!entry) continue;
+                const latest = selectPluginVersion(entry, "latest", APP_VERSION);
+                if (!latest || latest === record.package.version) continue;
+                try {
+                    await installPlugin({ name: entry.name, version: latest });
+                } catch (error) {
+                    console.warn(`[plugins] auto update failed for ${entry.name}@${latest}`, error);
+                }
+            }
+        } catch (error) {
+            console.warn("[plugins] auto update check skipped", error);
+        } finally {
+            if (syncingUpdates === task) syncingUpdates = undefined;
+        }
+    })();
+    syncingUpdates = task;
+    return task;
 }
 
 const installations = new Map<string, AbortController>();

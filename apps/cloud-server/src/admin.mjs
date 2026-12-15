@@ -186,7 +186,7 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
     });
     admin.post("/plugins", express.raw({ type: "application/octet-stream", limit: PLUGIN_PACKAGE_MAX_BYTES, inflate: false }), async (req, res) => {
         try {
-            const host = typeof req.query.host === "string" ? req.query.host.trim() : "";
+            const host = typeof req.query.host === "string" && req.query.host.trim() ? req.query.host.trim() : "*";
             await plugins.upload(req.body, host);
             res.status(201).json(plugins.snapshot());
         } catch (error) {

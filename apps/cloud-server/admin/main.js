@@ -394,7 +394,7 @@ function renderPlugins(data) {
         const row = document.createElement("tr");
         const name = element("td", release.title);
         name.append(document.createElement("br"), element("small", release.name));
-        row.append(name, ...[release.version, release.host, release.pluginApi, release.source === "upload" ? "手动上传" : "GitHub"].map((value) => element("td", value)));
+        row.append(name, ...[release.version, release.pluginApi, release.source === "upload" ? "手动上传" : "GitHub"].map((value) => element("td", value)));
         const versions = versionCounts.get(release.name);
         if (versions) {
             versionCounts.delete(release.name);
@@ -501,12 +501,12 @@ $("plugins-refresh").addEventListener("click", () => void loadPlugins());
 pluginUpload.addEventListener("submit", async (event) => {
     event.preventDefault();
     const active = session;
-    const { host, package: file } = Object.fromEntries(new FormData(pluginUpload));
+    const { package: file } = Object.fromEntries(new FormData(pluginUpload));
     const button = pluginUpload.querySelector("button[type=submit]");
     button.disabled = true;
     status("plugin-upload-message", "正在上传并校验插件包…");
     try {
-        await request(`plugins?${new URLSearchParams({ host })}`, {
+        await request("plugins", {
             method: "POST",
             headers: { "Content-Type": "application/octet-stream" },
             body: file,

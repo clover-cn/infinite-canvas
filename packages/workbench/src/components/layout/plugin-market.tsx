@@ -4,7 +4,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Puzzle } from "lucide-react";
 import { getPluginErrorMessage, selectPluginVersion, type PluginIndex } from "@infinite-canvas/shared/plugins";
 import { APP_VERSION } from "@workbench/constant/env";
-import { installPlugin } from "@workbench/lib/plugins/manager";
+import { installPlugin, syncInstalledPlugins } from "@workbench/lib/plugins/manager";
 import { network, requestNetwork } from "@workbench/services/network/runtime";
 import { plugins as adapter } from "@workbench/services/plugins/runtime";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
@@ -58,7 +58,13 @@ export function PluginMarket() {
     const [error, setError] = useState<string>();
     useEffect(() => {
         let active = true;
-        adapter.index().then((value) => { if (active) setIndex(value); }, (reason) => { if (active) setError(getPluginErrorMessage(reason)); });
+        adapter.index().then((value) => {
+            if (!active) return;
+            setIndex(value);
+            void syncInstalledPlugins(value);
+        }, (reason) => {
+            if (active) setError(getPluginErrorMessage(reason));
+        });
         return () => { active = false; };
     }, []);
     const install = async (name: string) => {
