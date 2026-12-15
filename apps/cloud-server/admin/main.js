@@ -24,6 +24,7 @@ let pluginRequest;
 let currentReleases = [];
 let observedBuilds = [];
 const pendingPluginVisibility = new Set();
+const pendingPluginVersion = new Set();
 const announcementAdmin = setupAnnouncementAdmin(request, () => session);
 const feedbackAdmin = setupFeedbackAdmin(request, () => session);
 const promptAdmin = setupPromptAdmin(request, () => session);
@@ -385,38 +386,103 @@ function renderPlugins(data) {
         : data.syncError ? `同步失败：${data.syncError}`
         : lastSync ? `最近同步成功：${lastSync}` : "尚未完成首次同步。";
     status("plugins-status", message, !data.syncing && Boolean(data.syncError));
-    status("plugin-list-message", data.releases.length ? "" : "暂无已发布插件。");
+    const list = Array.isArray(data.plugins) ? data.plugins : [];
+    status("plugin-list-message", list.length ? "" : "暂无已发布插件。");
     const focusedPlugin = document.activeElement?.dataset.pluginVisibility;
-    const versionCounts = new Map();
-    for (const { name } of data.releases) versionCounts.set(name, (versionCounts.get(name) ?? 0) + 1);
     let focusTarget;
-    const rows = data.releases.map((release) => {
+    const rows = list.map((plugin) => {
         const row = document.createElement("tr");
-        const name = element("td", release.title);
-        name.append(document.createElement("br"), element("small", release.name));
-        row.append(name, ...[release.version, release.pluginApi, release.source === "upload" ? "手动上传" : "GitHub"].map((value) => element("td", value)));
-        const versions = versionCounts.get(release.name);
-        if (versions) {
-            versionCounts.delete(release.name);
-            const cell = document.createElement("td");
-            cell.rowSpan = versions;
-            const button = element("button", release.enabled ? "已启用" : "已禁用");
-            button.type = "button";
-            button.className = "secondary";
-            button.dataset.pluginVisibility = release.name;
-            button.setAttribute("role", "switch");
-            button.setAttribute("aria-label", `${release.title}在客户端可见`);
-            button.setAttribute("aria-checked", String(release.enabled));
-            if (pendingPluginVisibility.has(release.name)) button.setAttribute("aria-disabled", "true");
-            button.addEventListener("click", () => void setPluginVisibility(release, button));
-            if (focusedPlugin === release.name) focusTarget = button;
-            cell.append(button);
-            row.append(cell);
+
+        const nameCell = element("td", plugin.title);
+        nameCell.append(document.createElement("br"), element("small", plugin.name));
+
+        const currentCell = document.createElement("td");
+        const currentWrap = document.createElement("div");
+        currentWrap.className = "plugin-current-version";
+        const versionBadge = element("span", `v${plugin.activeVersion}`);
+        versionBadge.className = "badge badge-ok";
+        currentWrap.append(versionBadge, element("small", `API ${plugin.pluginApi}`));
+        currentCell.append(currentWrap);
+
+        const switchCell = document.createElement("td");
+        if (plugin.versions.length <= 1) {
+            const single = element("span", "仅 1 个版本");
+            single.className = "hint";
+            switchCell.append(single);
+        } else {
+            const picker = document.createElement("div");
+            picker.className = "plugin-version-picker";
+            const select = document.createElement("select");
+            select.setAttribute("aria-label", `选择 ${plugin.title} 的生效版本`);
+            for (const item of plugin.versions) {
+                const option = document.createElement("option");
+                option.value = item.version;
+                option.selected = item.active;
+                const tag = item.active ? "（当前）" : "";
+                option.textContent = `v${item.version}${tag}`;
+                select.append(option);
+            }
+            const applyButton = element("button", "切换版本");
+            applyButton.type = "button";
+            applyButton.className = "secondary";
+            const syncButtonState = () => {
+                const unchanged = select.value === plugin.activeVersion;
+                const busy = pendingPluginVersion.has(plugin.name);
+                applyButton.disabled = unchanged || busy;
+                applyButton.textContent = busy ? "切换中…" : unchanged ? "当前版本" : "切换版本";
+            };
+            select.addEventListener("change", syncButtonState);
+            applyButton.addEventListener("click", () => void switchPluginVersion(plugin, select.value, applyButton));
+            syncButtonState();
+            picker.append(select, applyButton);
+            switchCell.append(picker);
         }
+
+        const sourceCell = element("td", plugin.source === "upload" ? "手动上传" : "GitHub");
+
+        const visibilityCell = document.createElement("td");
+        const toggleButton = element("button", plugin.enabled ? "已启用" : "已禁用");
+        toggleButton.type = "button";
+        toggleButton.className = "secondary";
+        toggleButton.dataset.pluginVisibility = plugin.name;
+        toggleButton.setAttribute("role", "switch");
+        toggleButton.setAttribute("aria-label", `${plugin.title}在客户端可见`);
+        toggleButton.setAttribute("aria-checked", String(plugin.enabled));
+        if (pendingPluginVisibility.has(plugin.name)) toggleButton.setAttribute("aria-disabled", "true");
+        toggleButton.addEventListener("click", () => void setPluginVisibility(plugin, toggleButton));
+        if (focusedPlugin === plugin.name) focusTarget = toggleButton;
+        visibilityCell.append(toggleButton);
+
+        row.append(nameCell, currentCell, switchCell, sourceCell, visibilityCell);
         return row;
     });
     $("plugin-rows").replaceChildren(...rows);
     focusTarget?.focus();
+}
+
+async function switchPluginVersion(plugin, version, button) {
+    const active = session;
+    if (!version || version === plugin.activeVersion || pendingPluginVersion.has(plugin.name)) return;
+    pendingPluginVersion.add(plugin.name);
+    button.disabled = true;
+    button.textContent = "切换中…";
+    status("plugin-visibility-message", `正在将「${plugin.title}」切换为 v${version}…`);
+    try {
+        const data = await request("plugins/version", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: plugin.name, version }),
+        }, active);
+        if (session === active) {
+            status("plugin-visibility-message", `「${plugin.title}」已切换为 v${version}，客户端将自动同步该版本。`);
+            renderPlugins(data);
+        }
+    } catch (error) {
+        if (session === active) status("plugin-visibility-message", error.message, true);
+    } finally {
+        pendingPluginVersion.delete(plugin.name);
+        if (session === active) await loadPlugins();
+    }
 }
 
 async function setPluginVisibility(release, button) {

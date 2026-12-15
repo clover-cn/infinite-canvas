@@ -180,6 +180,14 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
         if (!await plugins.setEnabled(name, enabled)) return void res.status(404).json({ error: "找不到该插件。" });
         res.json(plugins.snapshot());
     });
+    admin.put("/plugins/version", express.json(), async (req, res) => {
+        const { name, version } = req.body ?? {};
+        if (typeof name !== "string" || !name || typeof version !== "string" || !version) {
+            return void res.status(400).json({ error: "请提供插件名称和目标版本号。" });
+        }
+        if (!await plugins.activateVersion(name, version)) return void res.status(404).json({ error: "找不到对应的插件版本。" });
+        res.json(plugins.snapshot());
+    });
     admin.post("/plugins/sync", (_req, res) => {
         void plugins.sync();
         res.status(202).json(plugins.snapshot());

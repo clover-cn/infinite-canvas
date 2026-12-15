@@ -331,6 +331,7 @@
                 </div>
                 <form id="plugin-upload" class="panel plugin-upload">
                     <h2>上传插件</h2>
+                    <p class="hint">手动上传默认保留最近 3 个版本，发布后立即设为当前生效版本并向客户端同步更新。</p>
                     <label>插件包<input name="package" type="file" accept=".tgz" required></label>
                     <div class="form-actions">
                         <button class="primary" type="submit">上传并发布</button>
@@ -343,7 +344,7 @@
                     <p id="plugin-visibility-message" class="message" role="status"></p>
                     <div class="table-wrap" role="region" tabindex="0" aria-label="已发布插件列表，宽表可横向滚动">
                         <table>
-                            <thead><tr><th scope="col">插件</th><th scope="col">版本</th><th scope="col">插件 API</th><th scope="col">来源</th><th scope="col">客户端可见</th></tr></thead>
+                            <thead><tr><th scope="col">插件</th><th scope="col">当前生效版本</th><th scope="col">版本切换 / 回退</th><th scope="col">来源</th><th scope="col">客户端可见</th></tr></thead>
                             <tbody id="plugin-rows"></tbody>
                         </table>
                     </div>
