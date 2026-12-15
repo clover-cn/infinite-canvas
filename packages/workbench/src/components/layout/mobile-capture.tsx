@@ -8,7 +8,7 @@ import { cloudServerAddress } from "@workbench/services/cloud-runtime";
 import { createParser } from "eventsource-parser";
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
-    AlertCircle, Bell, Camera, Check, ChevronRight, Columns2, Film, ImageIcon, ImagePlus,
+    AlertCircle, Bell, Camera, Check, ChevronRight, Clock, Columns2, Film, ImageIcon, ImagePlus,
     Loader2, Mic, RefreshCw, RotateCcw, ScanLine, Send, Smartphone, Square, Trash2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -30,6 +30,8 @@ type Photo = { key: string; mime: string };
 type Draft = { id: string; text: string; photos: Photo[]; target?: CaptureTarget; host?: string };
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
 const empty = (): Draft => ({ id: crypto.randomUUID(), text: "", photos: [] });
+/** 离线直连回执码有效倒计时（秒），与 WebView 底层 ICE 握手超时窗口匹配。 */
+const answerTimeoutSeconds = 25;
 
 async function request(device: Device, path: string, data?: object, photo?: Photo, session?: string, signal?: AbortSignal) {
     if ("room" in device) return cloudCaptureRequest(device, path, data, photo, session, signal);
@@ -200,6 +202,8 @@ export function MobileCapture() {
     const [active, setActive] = useState("");
     const [preferCloud, setPreferCloud] = useState(false);
     const [answerQr, setAnswerQr] = useState("");
+    const [answerExpired, setAnswerExpired] = useState(false);
+    const [answerRemaining, setAnswerRemaining] = useState(0);
     const pendingAnswer = useRef("");
     const paired = active ? hosts.find(h => h.fingerprint === active) : hosts[0];
     const account = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus).cloudAccount;
@@ -398,15 +402,21 @@ export function MobileCapture() {
                 try {
                     directLinks.get(id)?.close();
                     link = new CaptureDirect(id, open => {
-                        if (pendingAnswer.current === id) {
-                            pendingAnswer.current = "";
-                            setAnswerQr("");
-                        }
+                        const wasPending = pendingAnswer.current === id;
+                        if (wasPending) pendingAnswer.current = "";
                         if (open) {
+                            setAnswerQr("");
+                            setAnswerExpired(false);
+                            setAnswerRemaining(0);
                             toast.success("已建立局域网直连");
                         } else {
                             directLinks.delete(id);
                             setHosts(prev => prev.filter(h => h.cloud?.id !== id || h.cloud?.token || h.lan));
+                            // 底层 WebRTC 提前超时断开时切到失效提示卡，避免回执码静默消失。
+                            if (wasPending) {
+                                setAnswerExpired(true);
+                                setAnswerRemaining(0);
+                            }
                         }
                         setEpoch(n => n + 1);
                     });
@@ -435,6 +445,8 @@ export function MobileCapture() {
                 const image = await captureQr({ type: "capture-answer", id, answer });
                 if (!link.open && directLinks.has(id)) {
                     pendingAnswer.current = id;
+                    setAnswerExpired(false);
+                    setAnswerRemaining(answerTimeoutSeconds);
                     setAnswerQr(image);
                 }
             }
@@ -477,9 +489,35 @@ export function MobileCapture() {
         return () => { window.removeEventListener("open-capture", show); window.removeEventListener("canvas-capture", listener); if (!scanner?.scan) bridge.onmessage = undefined; };
     }, [bridge, loaded, scanner]);
 
-    function triggerScan() {
+    useEffect(() => {
+        if (!answerQr || answerExpired) return;
+        const deadline = Date.now() + answerTimeoutSeconds * 1000;
+        setAnswerRemaining(answerTimeoutSeconds);
+        const timer = window.setInterval(() => {
+            const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+            setAnswerRemaining(left);
+            if (left > 0) return;
+            window.clearInterval(timer);
+            const pendingId = pendingAnswer.current;
+            if (!pendingId) return;
+            pendingAnswer.current = "";
+            setAnswerExpired(true);
+            const pendingLink = directLinks.get(pendingId);
+            if (pendingLink && !pendingLink.open) pendingLink.close();
+        }, 250);
+        return () => window.clearInterval(timer);
+    }, [answerQr, answerExpired]);
+
+    function cancelPendingAnswer() {
+        pendingAnswer.current = "";
         setAnswerQr("");
+        setAnswerExpired(false);
+        setAnswerRemaining(0);
         for (const link of directLinks.values()) if (!link.open) link.close();
+    }
+
+    function triggerScan() {
+        cancelPendingAnswer();
         if (scanner?.postMessage) scanner.postMessage("scan");
         else scanner?.scan?.();
     }
@@ -580,24 +618,96 @@ export function MobileCapture() {
             title="灵感采集"
             onClose={() => {
                 if (recording) bridge?.postMessage?.("speech");
-                if (answerQr) {
-                    setAnswerQr("");
-                    for (const link of directLinks.values()) if (!link.open) link.close();
-                }
+                if (answerQr || answerExpired) cancelPendingAnswer();
                 setOpen(false);
             }}
         >
             <fieldset disabled={busy || !loaded} className="mt-3 flex max-h-[76dvh] min-w-0 flex-col gap-3.5 overflow-y-auto text-sm">
-                {answerQr && <div className="space-y-2 text-center text-xs">
-                    <p>在平板上点「扫描手机回执码」，扫描下方二维码完成离线直连。</p>
-                    <img className="mx-auto w-72 max-w-full" src={answerQr} alt="手机直连回执码" />
-                    <Button type="button" variant="outline" size="sm" onClick={triggerScan}>重新扫码</Button>
-                </div>}
+                {(answerQr || answerExpired) ? (
+                    <div className="space-y-3">
+                        {/* 离线直连两步进度提示 */}
+                        <div className="flex items-center justify-center gap-2 text-xs">
+                            <div className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
+                                <span className="grid size-5 place-items-center rounded-full bg-emerald-500/15">
+                                    <Check className="size-3" />
+                                </span>
+                                <span>已扫平板配对码</span>
+                            </div>
+                            <div className={cn("h-px w-8", answerExpired ? "bg-amber-500/40" : "bg-emerald-500/40")} />
+                            <div className={cn(
+                                "inline-flex items-center gap-1.5 font-medium",
+                                answerExpired ? "text-amber-600 dark:text-amber-400" : "text-foreground",
+                            )}>
+                                <span className={cn(
+                                    "grid size-5 place-items-center rounded-full text-[11px]",
+                                    answerExpired ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-foreground text-background",
+                                )}>
+                                    {answerExpired ? "!" : "2"}
+                                </span>
+                                <span>{answerExpired ? "回执码已失效" : "等待平板扫回执码"}</span>
+                            </div>
+                        </div>
+
+                        {answerExpired ? (
+                            <div className="flex flex-col items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-6 text-center">
+                                <div className="grid size-10 place-items-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                                    <AlertCircle className="size-5" />
+                                </div>
+                                <div className="space-y-1">
+                                    <p className="text-sm font-medium text-foreground">回执码已超时失效</p>
+                                    <p className="text-xs leading-relaxed text-muted-foreground">
+                                        离线直连需在有效时间内由平板扫描回执码。请先在平板刷新配对码，再用手机重新扫码。
+                                    </p>
+                                </div>
+                                <div className="mt-1 flex items-center gap-2">
+                                    <Button type="button" size="sm" onClick={triggerScan}>
+                                        <ScanLine className="size-4" />
+                                        重新扫码
+                                    </Button>
+                                    <Button type="button" variant="ghost" size="sm" onClick={cancelPendingAnswer}>
+                                        返回
+                                    </Button>
+                                </div>
+                            </div>
+                        ) : (
+                            <>
+                                <div className="flex items-start gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2.5 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
+                                    <Check className="mt-0.5 size-4 shrink-0" />
+                                    <span>扫码成功！请在平板上点击「手机已扫码，扫描回执码」，扫描下方二维码完成离线直连。</span>
+                                </div>
+
+                                <div className="flex flex-col items-center gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
+                                    <div className="rounded-xl border border-black/10 bg-white p-2.5 shadow-xs">
+                                        <img className="w-64 max-w-full select-none" src={answerQr} alt="手机直连回执码" />
+                                    </div>
+                                    <div className={cn(
+                                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium",
+                                        answerRemaining <= 8
+                                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                            : "bg-muted text-muted-foreground",
+                                    )}>
+                                        <Clock className="size-3.5" />
+                                        <span>请尽快用平板扫码，剩余 {answerRemaining} 秒有效</span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <Button type="button" variant="outline" size="sm" onClick={triggerScan}>
+                                            <ScanLine className="size-3.5" />
+                                            重新扫码
+                                        </Button>
+                                        <Button type="button" variant="ghost" size="sm" onClick={cancelPendingAnswer}>
+                                            取消配对
+                                        </Button>
+                                    </div>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                ) : (
+                    <>
                 {hosts.length > 0 && <Select value={paired?.fingerprint ?? ""} disabled={busy} onValueChange={value => {
-                    for (const link of directLinks.values()) if (!link.open) link.close();
+                    cancelPendingAnswer();
                     setActive(value);
                     setPreferCloud(false);
-                    setAnswerQr("");
                 }}>
                     <SelectTrigger aria-label="接收设备" className="w-full"><SelectValue placeholder="请选择接收设备" /></SelectTrigger>
                     <SelectContent>{hosts.map(h => <SelectItem key={h.fingerprint} value={h.fingerprint}>{h.name}</SelectItem>)}</SelectContent>
@@ -942,6 +1052,8 @@ export function MobileCapture() {
                         )}
                     </TabsContent>
                 </Tabs>
+                    </>
+                )}
             </fieldset>
         </CanvasDialog>
     </>;

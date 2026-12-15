@@ -49,13 +49,16 @@ export class BrowserCapture {
             this.room = await storage.state.getItem<string>(key) ?? await storage.state.setItem(key, crypto.randomUUID());
         }
         this.peers = await storage.state.getItem<Peer[]>(this.prefix + "devices") ?? [];
-        return this.devices();
+        return this.devices(offline ? "direct" : "cloud");
     }
 
-    devices() {
-        const devices = this.peers.map(({ id, name }) => ({ id, name }));
-        for (const [id, link] of this.links) if (link.open && !devices.some(d => d.id === id)) devices.push({ id, name: "直连手机 " + id.slice(0, 6) });
-        return devices;
+    devices(mode: "cloud" | "direct" = "cloud") {
+        if (mode === "direct") {
+            return Array.from(this.links.entries())
+                .filter(([, link]) => link.open)
+                .map(([id]) => ({ id, name: "直连手机 " + id.slice(0, 6) }));
+        }
+        return this.peers.map(({ id, name }) => ({ id, name }));
     }
     cancel() {
         const id = this.code?.id;
@@ -79,7 +82,8 @@ export class BrowserCapture {
         await link.accept(answer);
         this.code = undefined;
     }
-    async pairing(tablet: boolean, lan?: object, id: string = crypto.randomUUID()) {
+    async pairing(options: { direct?: boolean; platform: "桌面" | "平板" | "网页"; lan?: object; id?: string }) {
+        const { direct = false, platform, lan, id = crypto.randomUUID() } = options;
         if (this.online) this.check();
         this.cancel();
         const code = toHex(randomBytesWeb(32));
@@ -87,7 +91,7 @@ export class BrowserCapture {
         const binding = this.binding;
         if (!binding || binding.signal.aborted) throw new Error("请重新开启接收");
         let offer: string | undefined;
-        if (tablet && typeof RTCPeerConnection !== "undefined") {
+        if (direct && typeof RTCPeerConnection !== "undefined") {
             const connect = () => new CaptureDirect(id, (open) => {
                 if (!open) this.links.delete(id);
                 if (binding.signal.aborted) return;
@@ -109,18 +113,23 @@ export class BrowserCapture {
         if (!offer && !this.online && !lan) throw new Error("当前系统不支持局域网直连，请更新系统网页组件或登录云端。");
         return captureQr({
             type: "web-capture", room: this.room, id, code, offer, lan,
-            title: binding.target.title, platform: tablet ? "平板" : lan || storage.kind === "server" ? "桌面" : "网页",
+            title: binding.target.title, platform,
             ...(this.online && { account: this.account, address: this.address }),
         });
     }
 
-    async revoke(id: string) {
+    async revoke(id: string, mode: "cloud" | "direct" = "cloud") {
+        if (mode === "direct") {
+            this.links.get(id)?.close();
+            for (const key of this.uploads.keys()) if (key.startsWith(id + ":")) this.uploads.delete(key);
+            return this.devices("direct");
+        }
         this.links.get(id)?.close();
         this.peers = this.peers.filter(d => d.id !== id);
         await storage.state.setItem(this.prefix + "devices", this.peers);
         for (const key of this.uploads.keys()) if (key.startsWith(id + ":")) this.uploads.delete(key);
         await this.notify();
-        return this.devices();
+        return this.devices("cloud");
     }
 
     private async notify() {
