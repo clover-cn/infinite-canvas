@@ -49,8 +49,8 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     const [failure, setFailure] = useState("");
     const [selectedMode, setSelectedMode] = useState<DeliveryMode | null>(null);
     const cloudUnavailable = !cloudAddress ? "未配置云服务" : !account ? "登录同一云账号后可用" : !window.isSecureContext ? "请使用 HTTPS 或 localhost" : "";
-    // 桌面和平板未手动指定时：云端可用默认走云端，否则回落局域网。
-    const mode: DeliveryMode = !canSwitchMode ? "cloud" : (selectedMode ?? (cloudUnavailable && (desktop || directSupported) ? "lan" : "cloud"));
+    // 桌面和平板未手动指定时优先使用局域网投送；不支持直连的旧平板再回落云端。
+    const mode: DeliveryMode = !canSwitchMode ? "cloud" : (selectedMode ?? (desktop || directSupported ? "lan" : "cloud"));
     const [cloud, setCloud] = useState<"idle" | "connecting" | "ready" | "failed">("idle");
     const [lanReady, setLanReady] = useState(false);
     const [lanEnabled, setLanEnabled] = useState(false);
@@ -566,25 +566,9 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             onClose={() => { setOpen(false); setQr(""); setDirectStep("qr"); }}
         >
             <div className="mt-4 space-y-4 text-sm">
-                {/* 投送方式切换：云端投送与局域网投送互斥 */}
+                {/* 投送方式切换：局域网投送优先，与云端投送互斥 */}
                 {canSwitchMode && (
                     <div role="tablist" aria-label="投送方式" className="grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-muted/50 p-1">
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={mode === "cloud"}
-                            disabled={starting}
-                            onClick={() => switchMode("cloud")}
-                            className={cn(
-                                "flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-all disabled:pointer-events-none disabled:opacity-50",
-                                mode === "cloud"
-                                    ? "bg-background text-foreground shadow-xs"
-                                    : "text-muted-foreground hover:text-foreground",
-                            )}
-                        >
-                            <Cloud className="size-3.5" />
-                            <span>云端投送</span>
-                        </button>
                         <button
                             type="button"
                             role="tab"
@@ -600,6 +584,22 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                         >
                             <Wifi className="size-3.5" />
                             <span>局域网投送</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={mode === "cloud"}
+                            disabled={starting}
+                            onClick={() => switchMode("cloud")}
+                            className={cn(
+                                "flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-all disabled:pointer-events-none disabled:opacity-50",
+                                mode === "cloud"
+                                    ? "bg-background text-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground",
+                            )}
+                        >
+                            <Cloud className="size-3.5" />
+                            <span>云端投送</span>
                         </button>
                     </div>
                 )}
