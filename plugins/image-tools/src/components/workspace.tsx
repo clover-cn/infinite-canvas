@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
-    AlertCircle, Check, Columns2, Copy, Crop, Download, Eraser, ImageIcon, Loader2,
-    PenTool, PlusCircle, RotateCcw, ShieldCheck, Stamp, Trash2, Undo2, Upload,
+    AlertCircle, Check, Columns2, Copy, Crop, Download, Eraser, Hand, ImageIcon, Loader2,
+    PenTool, PlusCircle, RotateCcw, ShieldCheck, Stamp, Trash2, Undo2, Upload, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { Badge } from "@infinite-canvas/plugin-sdk/ui/badge";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -21,9 +21,13 @@ import type { ImageToolId } from "../lib/state";
 type BackdropMode = "checker" | "light" | "dark";
 type StageMode = "preview" | "crop" | "eraser";
 type CropHandle = "draw" | "move" | "nw" | "ne" | "sw" | "se";
+type StageView = { x: number; y: number; scale: number };
 
 const PREVIEW_MAX_EDGE = 1280;
 const MIN_CROP_SPAN = 0.02;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 8;
+const DEFAULT_VIEW: StageView = { x: 0, y: 0, scale: 1 };
 
 const stampSwatches = [
     { label: "公章红", hex: "#d92121" },
@@ -45,22 +49,26 @@ const toolCatalog = [
         icon: Stamp,
         subtitle: "提取红蓝印泥并自动过滤白纸与黑色印刷字，输出透明底镂空印章",
         emptyTitle: "上传图片开始印章抠图",
-        emptyDesc: "支持点击上传、拖拽或 Ctrl+V 粘贴；合同或发票照片上传后可先框选印章再精修",
-        step2Desc: "自动去底，可框选印章或用橡皮擦去掉周边杂点",
+        emptyDesc: "支持点击上传、拖拽或 Ctrl+V 粘贴；合同或发票照片上传后可先放大并框选印章再精修",
+        step2Desc: "自动去底，支持双指/滚轮放大后框选或擦除杂点",
     },
     {
         id: "signature" as const,
         name: "签名抠图",
         icon: PenTool,
-        subtitle: "自适应消除拍照纸面阴影，整页合同可框选签名并用橡皮擦去掉周边杂字",
+        subtitle: "自适应消除拍照纸面阴影，整页合同可先放大再框选签名并用橡皮擦精修",
         emptyTitle: "上传图片开始签名抠图",
-        emptyDesc: "支持点击上传、拖拽或 Ctrl+V 粘贴；整页合同照片上传后直接框出签名即可提取",
-        step2Desc: "框出签名区域、擦除冒号或印刷字并微调笔迹浓淡",
+        emptyDesc: "支持点击上传、拖拽或 Ctrl+V 粘贴；整页合同照片可放大后精准框出签名",
+        step2Desc: "双指或滚轮放大签名区域，框选并擦除周边杂字",
     },
 ] as const;
 
 function clamp01(value: number) {
     return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+function clamp(value: number, min: number, max: number) {
+    return value < min ? min : value > max ? max : value;
 }
 
 export type ImageToolsWorkspaceProps = {
@@ -98,6 +106,12 @@ export function ImageToolsWorkspace({
     const [liveStroke, setLiveStroke] = useState<Array<{ x: number; y: number }>>([]);
     const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
 
+    // 预览舞台缩放与平移视图状态（双指捏合、鼠标滚轮、抓手/空格拖拽共用）。
+    const [view, setView] = useState<StageView>(DEFAULT_VIEW);
+    const [panTool, setPanTool] = useState(false);
+    const [spaceDown, setSpaceDown] = useState(false);
+    const [isPanning, setIsPanning] = useState(false);
+
     const [backdrop, setBackdrop] = useState<BackdropMode>("checker");
     const [compareMode, setCompareMode] = useState(false);
     const [splitPercent, setSplitPercent] = useState(50);
@@ -117,11 +131,16 @@ export function ImageToolsWorkspace({
     const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
     const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const canvasAreaRef = useRef<HTMLDivElement | null>(null);
     const stageRef = useRef<HTMLDivElement | null>(null);
     const cropStageRef = useRef<HTMLDivElement | null>(null);
+    const viewRef = useRef<StageView>(DEFAULT_VIEW);
+    viewRef.current = view;
+
     const draggingSplit = useRef(false);
     const erasingRef = useRef(false);
     const liveStrokeRef = useRef<Array<{ x: number; y: number }>>([]);
+    const cropBeforeDragRef = useRef<NormalizedRect | null>(null);
     const cropDragRef = useRef<{
         handle: CropHandle;
         startX: number;
@@ -129,7 +148,63 @@ export function ImageToolsWorkspace({
         origin: NormalizedRect;
     } | null>(null);
 
+    // 多指触摸缩放与拖拽平移追踪状态。
+    const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+    const pinchRef = useRef<{
+        midX: number;
+        midY: number;
+        distance: number;
+        startView: StageView;
+    } | null>(null);
+    const panDragRef = useRef<{
+        pointerId: number;
+        startX: number;
+        startY: number;
+        originX: number;
+        originY: number;
+    } | null>(null);
+
     const currentTool = toolCatalog.find((item) => item.id === tool) ?? toolCatalog[0];
+    const panActive = panTool || spaceDown || (stageMode === "preview" && !compareMode);
+
+    const clampView = useCallback((next: StageView): StageView => {
+        const scale = clamp(next.scale, MIN_ZOOM, MAX_ZOOM);
+        if (scale <= 1.005) return DEFAULT_VIEW;
+        const rect = canvasAreaRef.current?.getBoundingClientRect();
+        const limitX = (rect?.width ?? 400) * scale * 0.6;
+        const limitY = (rect?.height ?? 400) * scale * 0.6;
+        return {
+            scale,
+            x: clamp(next.x, -limitX, limitX),
+            y: clamp(next.y, -limitY, limitY),
+        };
+    }, []);
+
+    const resetView = useCallback(() => {
+        setView(DEFAULT_VIEW);
+    }, []);
+
+    /** 以指定屏幕坐标为锚点缩放视图，保持目标像素点不跳动。 */
+    const zoomAtPoint = useCallback((factor: number, clientX?: number, clientY?: number) => {
+        const rect = canvasAreaRef.current?.getBoundingClientRect();
+        const cur = viewRef.current;
+        const nextScale = clamp(cur.scale * factor, MIN_ZOOM, MAX_ZOOM);
+        if (!rect || nextScale <= 1.005) {
+            setView(DEFAULT_VIEW);
+            return;
+        }
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const px = (clientX ?? cx) - cx;
+        const py = (clientY ?? cy) - cy;
+        const ux = (px - cur.x) / cur.scale;
+        const uy = (py - cur.y) / cur.scale;
+        setView(clampView({
+            scale: nextScale,
+            x: px - ux * nextScale,
+            y: py - uy * nextScale,
+        }));
+    }, [clampView]);
 
     // 同步画布快捷入口切换的初始图片。
     useEffect(() => {
@@ -139,7 +214,7 @@ export function ImageToolsWorkspace({
         setTool(initialTool);
     }, [mode, initialBlob, initialName, initialTool]);
 
-    // 更换原图时重置框选、橡皮擦与预览状态，并生成原图预览地址供框选模式使用。
+    // 更换原图时重置框选、橡皮擦、缩放与预览状态。
     useEffect(() => {
         setCropRect(null);
         setDraftCrop(null);
@@ -147,6 +222,8 @@ export function ImageToolsWorkspace({
         setLiveStroke([]);
         setStageMode("preview");
         setCompareMode(false);
+        setPanTool(false);
+        setView(DEFAULT_VIEW);
         if (!sourceBlob) {
             setSourcePreviewUrl("");
             return;
@@ -155,6 +232,47 @@ export function ImageToolsWorkspace({
         setSourcePreviewUrl(url);
         return () => URL.revokeObjectURL(url);
     }, [sourceBlob]);
+
+    // 桌面端按住空格键可临时切为抓手拖拽平移图片。
+    useEffect(() => {
+        if (!sourceBlob) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.code !== "Space" || event.repeat) return;
+            const target = event.target as HTMLElement | null;
+            if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+            if (stageMode === "crop" || stageMode === "eraser") {
+                event.preventDefault();
+                setSpaceDown(true);
+            }
+        };
+        const onKeyUp = (event: KeyboardEvent) => {
+            if (event.code === "Space") setSpaceDown(false);
+        };
+        const onBlur = () => setSpaceDown(false);
+        window.addEventListener("keydown", onKeyDown);
+        window.addEventListener("keyup", onKeyUp);
+        window.addEventListener("blur", onBlur);
+        return () => {
+            window.removeEventListener("keydown", onKeyDown);
+            window.removeEventListener("keyup", onKeyUp);
+            window.removeEventListener("blur", onBlur);
+        };
+    }, [sourceBlob, stageMode]);
+
+    // 预览区域监听非被动 wheel 事件，支持桌面端鼠标滚轮 / 触控板缩放并阻止页面误滚。
+    useEffect(() => {
+        const el = canvasAreaRef.current;
+        if (!el || !sourceBlob) return;
+        const onWheel = (event: WheelEvent) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const intensity = event.ctrlKey ? 0.012 : 0.0022;
+            const factor = Math.exp(-event.deltaY * intensity);
+            zoomAtPoint(factor, event.clientX, event.clientY);
+        };
+        el.addEventListener("wheel", onWheel, { passive: false });
+        return () => el.removeEventListener("wheel", onWheel);
+    }, [sourceBlob, zoomAtPoint]);
 
     // 独立页面支持 Ctrl+V 粘贴剪贴板图片。
     useEffect(() => {
@@ -357,9 +475,126 @@ export function ImageToolsWorkspace({
         acceptFile(event.dataTransfer.files?.[0]);
     };
 
+    // ---- 取消正在进行的单指编辑（供双指捏合无缝接管） ----
+    const cancelSinglePointerEdit = () => {
+        if (cropDragRef.current) {
+            cropDragRef.current = null;
+            setDraftCrop(cropBeforeDragRef.current);
+        }
+        if (erasingRef.current) {
+            erasingRef.current = false;
+            liveStrokeRef.current = [];
+            setLiveStroke([]);
+        }
+        draggingSplit.current = false;
+    };
+
+    // ---- 舞台统一缩放/平移捕获层（支持触屏双指缩放平移 + 鼠标/抓手平移） ----
+    const handleCanvasAreaPointerDownCapture = (event: ReactPointerEvent<HTMLDivElement>) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest(".image-tools-zoom-controls, .image-tools-floating-pill")) return;
+
+        if (event.pointerType === "touch") {
+            touchPointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (touchPointersRef.current.size === 2) {
+                // 双指进入：立即取消第一根手指可能误触的框选/擦除并接管为双指缩放平移。
+                cancelSinglePointerEdit();
+                panDragRef.current = null;
+                setIsPanning(false);
+                const pts = [...touchPointersRef.current.values()];
+                const midX = (pts[0].x + pts[1].x) / 2;
+                const midY = (pts[0].y + pts[1].y) / 2;
+                const distance = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+                pinchRef.current = { midX, midY, distance, startView: viewRef.current };
+                event.stopPropagation();
+                return;
+            }
+        }
+
+        // 中键拖拽、抓手模式、空格键或普通预览模式下拖拽平移视图。
+        const shouldPan = event.button === 1 || (event.button === 0 && panActive);
+        if (shouldPan) {
+            event.stopPropagation();
+            if (event.button === 1) event.preventDefault();
+            panDragRef.current = {
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                originX: viewRef.current.x,
+                originY: viewRef.current.y,
+            };
+            setIsPanning(true);
+            event.currentTarget.setPointerCapture(event.pointerId);
+        }
+    };
+
+    const handleCanvasAreaPointerMoveCapture = (event: ReactPointerEvent<HTMLDivElement>) => {
+        // 更新橡皮擦光标（位于未缩放的外层，保证任意放大倍率下画笔圈清晰精准）。
+        if (stageMode === "eraser" && !panActive && event.pointerType !== "touch") {
+            const areaRect = canvasAreaRef.current?.getBoundingClientRect();
+            if (areaRect) {
+                setCursorPos({ x: event.clientX - areaRect.left, y: event.clientY - areaRect.top });
+            }
+        }
+
+        if (event.pointerType === "touch" && touchPointersRef.current.has(event.pointerId)) {
+            touchPointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (touchPointersRef.current.size >= 2 && pinchRef.current) {
+                event.stopPropagation();
+                const pts = [...touchPointersRef.current.values()];
+                const midX = (pts[0].x + pts[1].x) / 2;
+                const midY = (pts[0].y + pts[1].y) / 2;
+                const distance = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+                const rect = canvasAreaRef.current?.getBoundingClientRect();
+                if (rect) {
+                    const cx = rect.left + rect.width / 2;
+                    const cy = rect.top + rect.height / 2;
+                    const { startView } = pinchRef.current;
+                    const nextScale = clamp(startView.scale * (distance / pinchRef.current.distance), MIN_ZOOM, MAX_ZOOM);
+                    const pStartX = pinchRef.current.midX - cx;
+                    const pStartY = pinchRef.current.midY - cy;
+                    const pCurrX = midX - cx;
+                    const pCurrY = midY - cy;
+                    const ux = (pStartX - startView.x) / startView.scale;
+                    const uy = (pStartY - startView.y) / startView.scale;
+                    setView(clampView({
+                        scale: nextScale,
+                        x: pCurrX - ux * nextScale,
+                        y: pCurrY - uy * nextScale,
+                    }));
+                }
+                return;
+            }
+        }
+
+        const pan = panDragRef.current;
+        if (pan && pan.pointerId === event.pointerId) {
+            event.stopPropagation();
+            setView(clampView({
+                scale: viewRef.current.scale,
+                x: pan.originX + (event.clientX - pan.startX),
+                y: pan.originY + (event.clientY - pan.startY),
+            }));
+        }
+    };
+
+    const handleCanvasAreaPointerEndCapture = (event: ReactPointerEvent<HTMLDivElement>) => {
+        if (event.pointerType === "touch") {
+            touchPointersRef.current.delete(event.pointerId);
+            if (touchPointersRef.current.size < 2) {
+                pinchRef.current = null;
+            }
+        }
+        if (panDragRef.current?.pointerId === event.pointerId) {
+            panDragRef.current = null;
+            setIsPanning(false);
+        }
+    };
+
     // ---- 框选区域交互 ----
     const enterCropMode = () => {
         setCompareMode(false);
+        setPanTool(false);
         setDraftCrop(cropRect);
         setStageMode("crop");
     };
@@ -368,7 +603,9 @@ export function ImageToolsWorkspace({
         if (draftCrop && draftCrop.width >= MIN_CROP_SPAN && draftCrop.height >= MIN_CROP_SPAN) {
             setCropRect(draftCrop);
             setEraserStrokes([]);
+            resetView();
         }
+        setPanTool(false);
         setStageMode("preview");
     };
 
@@ -376,15 +613,19 @@ export function ImageToolsWorkspace({
         setCropRect(null);
         setDraftCrop(null);
         setEraserStrokes([]);
+        setPanTool(false);
+        resetView();
         setStageMode("preview");
     };
 
     const startCropDrag = (handle: CropHandle, event: ReactPointerEvent<HTMLElement>) => {
+        if (pinchRef.current || touchPointersRef.current.size >= 2 || panActive || event.button !== 0) return;
         event.stopPropagation();
         const rect = cropStageRef.current?.getBoundingClientRect();
         if (!rect || rect.width <= 0 || rect.height <= 0) return;
         const x = clamp01((event.clientX - rect.left) / rect.width);
         const y = clamp01((event.clientY - rect.top) / rect.height);
+        cropBeforeDragRef.current = draftCrop;
         const origin: NormalizedRect = handle === "draw"
             ? { x, y, width: 0, height: 0 }
             : (draftCrop ?? { x: 0.15, y: 0.15, width: 0.7, height: 0.7 });
@@ -444,6 +685,7 @@ export function ImageToolsWorkspace({
     };
 
     const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+        if (pinchRef.current || touchPointersRef.current.size >= 2 || panActive || event.button !== 0) return;
         if (stageMode === "eraser") {
             const rect = stageRef.current?.getBoundingClientRect();
             if (!rect || rect.width <= 0 || rect.height <= 0 || !resultMeta) return;
@@ -455,7 +697,6 @@ export function ImageToolsWorkspace({
             };
             liveStrokeRef.current = [pt];
             setLiveStroke([pt]);
-            setCursorPos({ x: event.clientX - rect.left, y: event.clientY - rect.top });
             return;
         }
         if (compareMode) {
@@ -468,7 +709,6 @@ export function ImageToolsWorkspace({
     const handleStagePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
         const rect = stageRef.current?.getBoundingClientRect();
         if (stageMode === "eraser" && rect && rect.width > 0 && rect.height > 0) {
-            setCursorPos({ x: event.clientX - rect.left, y: event.clientY - rect.top });
             if (!erasingRef.current) return;
             const pt = {
                 x: clamp01((event.clientX - rect.left) / rect.width),
@@ -515,13 +755,17 @@ export function ImageToolsWorkspace({
         else setSignatureOptions(defaultSignatureOptions);
     };
 
-    const canvasAreaClass = stageMode === "crop"
-        ? "image-tools-canvas-area is-crop"
-        : backdrop === "checker"
-            ? "image-tools-canvas-area image-tools-checker"
-            : backdrop === "light"
-                ? "image-tools-canvas-area is-light"
-                : "image-tools-canvas-area is-dark";
+    const canvasAreaClass = [
+        "image-tools-canvas-area",
+        stageMode === "crop"
+            ? "is-crop"
+            : backdrop === "checker"
+                ? "image-tools-checker"
+                : backdrop === "light"
+                    ? "is-light"
+                    : "is-dark",
+        isPanning ? "is-panning" : panActive ? "is-pannable" : "",
+    ].filter(Boolean).join(" ");
 
     const livePolyline = useMemo(
         () => liveStroke.map((pt) => `${(pt.x * 100).toFixed(2)},${(pt.y * 100).toFixed(2)}`).join(" "),
@@ -529,6 +773,7 @@ export function ImageToolsWorkspace({
     );
 
     const hasValidDraftCrop = Boolean(draftCrop && draftCrop.width >= MIN_CROP_SPAN && draftCrop.height >= MIN_CROP_SPAN);
+    const liveStrokeWidth = (eraserSizePx / Math.max(1, (stageRef.current?.getBoundingClientRect().width ?? 300))) * 100;
 
     return (
         <div className={`image-tools-root ${mode === "page" ? "is-page" : "is-canvas"}`}>
@@ -587,7 +832,7 @@ export function ImageToolsWorkspace({
                 onChange={handleFileChange}
             />
 
-            {/* 未选图：居中聚焦上传引导，去除多余空白侧栏与重复按钮 */}
+            {/* 未选图：居中聚焦上传引导 */}
             {!sourceBlob ? (
                 <div className="image-tools-empty-shell">
                     <div
@@ -621,7 +866,7 @@ export function ImageToolsWorkspace({
                         <div className="image-tools-step">
                             <span className="image-tools-step-num">2</span>
                             <div>
-                                <p className="image-tools-step-title">框选与精修</p>
+                                <p className="image-tools-step-title">放大框选与精修</p>
                                 <p className="image-tools-step-desc">{currentTool.step2Desc}</p>
                             </div>
                         </div>
@@ -635,7 +880,7 @@ export function ImageToolsWorkspace({
                     </div>
                 </div>
             ) : (
-                /* 已选图：宽屏左右双栏（预览舞台 + 参数面板），窄屏自动上下布局 */
+                /* 已选图：宽屏左右双栏（可缩放平移预览舞台 + 参数面板） */
                 <div className="image-tools-workbench">
                     {/* 左侧预览舞台 */}
                     <div className="image-tools-stage-card">
@@ -674,6 +919,7 @@ export function ImageToolsWorkspace({
                                     size="xs"
                                     onClick={() => {
                                         setCompareMode(false);
+                                        setPanTool(false);
                                         setStageMode((prev) => (prev === "eraser" ? "preview" : "eraser"));
                                     }}
                                 >
@@ -685,6 +931,7 @@ export function ImageToolsWorkspace({
                                     variant={compareMode && stageMode === "preview" ? "secondary" : "ghost"}
                                     size="xs"
                                     onClick={() => {
+                                        setPanTool(false);
                                         setStageMode("preview");
                                         setCompareMode((prev) => !prev);
                                     }}
@@ -709,7 +956,7 @@ export function ImageToolsWorkspace({
                         {stageMode === "crop" ? (
                             <div className="image-tools-subbar">
                                 <span style={{ color: "var(--muted-foreground)" }}>
-                                    在原图上拖拽框出目标区域，可拖动框内平移或四角缩放
+                                    双指或滚轮可放大移动；按住空格或点右上角「抓手」拖动画布，直接拖拽拉框
                                 </span>
                                 <div className="image-tools-toolbar-group">
                                     {cropRect || draftCrop ? (
@@ -767,121 +1014,183 @@ export function ImageToolsWorkspace({
                             </div>
                         ) : null}
 
-                        <div className={canvasAreaClass}>
-                            {stageMode === "crop" ? (
-                                sourcePreviewUrl ? (
+                        {/* 可缩放平移的图片交互区 */}
+                        <div
+                            ref={canvasAreaRef}
+                            className={canvasAreaClass}
+                            onPointerDownCapture={handleCanvasAreaPointerDownCapture}
+                            onPointerMoveCapture={handleCanvasAreaPointerMoveCapture}
+                            onPointerUpCapture={handleCanvasAreaPointerEndCapture}
+                            onPointerCancelCapture={handleCanvasAreaPointerEndCapture}
+                            onPointerLeave={() => setCursorPos(null)}
+                        >
+                            {/* 悬浮缩放与抓手控制条 */}
+                            <div className="image-tools-zoom-controls" aria-label="预览缩放与移动">
+                                {(stageMode === "crop" || stageMode === "eraser") ? (
+                                    <button
+                                        type="button"
+                                        title={panTool ? "切回编辑模式" : "抓手移动画布（也可双指拖动或按住空格）"}
+                                        aria-label={panTool ? "切回编辑模式" : "抓手移动画布"}
+                                        aria-pressed={panTool}
+                                        onClick={() => setPanTool((prev) => !prev)}
+                                        className={`image-tools-zoom-btn ${panTool ? "is-active" : ""}`}
+                                    >
+                                        <Hand className="size-3.5" />
+                                        <span>移动</span>
+                                    </button>
+                                ) : null}
+                                <button
+                                    type="button"
+                                    title="缩小"
+                                    aria-label="缩小"
+                                    disabled={view.scale <= MIN_ZOOM + 0.01}
+                                    onClick={() => zoomAtPoint(0.75)}
+                                    className="image-tools-zoom-btn"
+                                >
+                                    <ZoomOut className="size-3.5" />
+                                </button>
+                                <button
+                                    type="button"
+                                    title="点击重置为 100%"
+                                    aria-label="重置缩放"
+                                    onClick={resetView}
+                                    className="image-tools-zoom-btn"
+                                >
+                                    {Math.round(view.scale * 100)}%
+                                </button>
+                                <button
+                                    type="button"
+                                    title="放大"
+                                    aria-label="放大"
+                                    disabled={view.scale >= MAX_ZOOM - 0.01}
+                                    onClick={() => zoomAtPoint(1.35)}
+                                    className="image-tools-zoom-btn"
+                                >
+                                    <ZoomIn className="size-3.5" />
+                                </button>
+                            </div>
+
+                            <div
+                                className="image-tools-viewport-transform"
+                                style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
+                            >
+                                {stageMode === "crop" ? (
+                                    sourcePreviewUrl ? (
+                                        <div
+                                            ref={cropStageRef}
+                                            onPointerDown={(event) => startCropDrag("draw", event)}
+                                            onPointerMove={moveCropDrag}
+                                            onPointerUp={endCropDrag}
+                                            onDoubleClick={() => { if (hasValidDraftCrop && !panActive) applyDraftCrop(); }}
+                                            className={`image-tools-media-box ${panActive ? "" : "is-crop"}`}
+                                        >
+                                            <img
+                                                src={sourcePreviewUrl}
+                                                alt="框选原图区域"
+                                                draggable={false}
+                                                className="image-tools-media-img"
+                                            />
+                                            {draftCrop && (draftCrop.width > 0.005 || draftCrop.height > 0.005) ? (
+                                                <div
+                                                    onPointerDown={(event) => startCropDrag("move", event)}
+                                                    onPointerMove={moveCropDrag}
+                                                    onPointerUp={endCropDrag}
+                                                    className="image-tools-crop-box"
+                                                    style={{
+                                                        left: `${draftCrop.x * 100}%`,
+                                                        top: `${draftCrop.y * 100}%`,
+                                                        width: `${draftCrop.width * 100}%`,
+                                                        height: `${draftCrop.height * 100}%`,
+                                                        borderWidth: `${Math.max(1, 2 / view.scale)}px`,
+                                                    }}
+                                                >
+                                                    {(["nw", "ne", "sw", "se"] as const).map((corner) => (
+                                                        <span
+                                                            key={corner}
+                                                            onPointerDown={(event) => startCropDrag(corner, event)}
+                                                            onPointerMove={moveCropDrag}
+                                                            onPointerUp={endCropDrag}
+                                                            className={`image-tools-crop-handle is-${corner}`}
+                                                            style={{ transform: `scale(${1 / view.scale})` }}
+                                                        />
+                                                    ))}
+                                                </div>
+                                            ) : null}
+                                        </div>
+                                    ) : null
+                                ) : decoding ? (
+                                    <div className="image-tools-floating-pill" style={{ position: "static", transform: "none" }}>
+                                        <Loader2 className="size-3.5 animate-spin" />
+                                        正在读取图片…
+                                    </div>
+                                ) : resultUrl ? (
                                     <div
-                                        ref={cropStageRef}
-                                        onPointerDown={(event) => startCropDrag("draw", event)}
-                                        onPointerMove={moveCropDrag}
-                                        onPointerUp={endCropDrag}
-                                        onDoubleClick={() => { if (hasValidDraftCrop) applyDraftCrop(); }}
-                                        className="image-tools-media-box is-crop"
+                                        ref={stageRef}
+                                        onPointerDown={handleStagePointerDown}
+                                        onPointerMove={handleStagePointerMove}
+                                        onPointerUp={handleStagePointerUp}
+                                        className={`image-tools-media-box ${!panActive && stageMode === "eraser" ? "is-eraser" : !panActive && compareMode ? "is-compare" : ""}`}
                                     >
                                         <img
-                                            src={sourcePreviewUrl}
-                                            alt="框选原图区域"
+                                            src={resultUrl}
+                                            alt="抠图结果预览"
                                             draggable={false}
                                             className="image-tools-media-img"
                                         />
-                                        {draftCrop && (draftCrop.width > 0.005 || draftCrop.height > 0.005) ? (
-                                            <div
-                                                onPointerDown={(event) => startCropDrag("move", event)}
-                                                onPointerMove={moveCropDrag}
-                                                onPointerUp={endCropDrag}
-                                                className="image-tools-crop-box"
-                                                style={{
-                                                    left: `${draftCrop.x * 100}%`,
-                                                    top: `${draftCrop.y * 100}%`,
-                                                    width: `${draftCrop.width * 100}%`,
-                                                    height: `${draftCrop.height * 100}%`,
-                                                }}
-                                            >
-                                                {(["nw", "ne", "sw", "se"] as const).map((corner) => (
-                                                    <span
-                                                        key={corner}
-                                                        onPointerDown={(event) => startCropDrag(corner, event)}
-                                                        onPointerMove={moveCropDrag}
-                                                        onPointerUp={endCropDrag}
-                                                        className={`image-tools-crop-handle is-${corner}`}
+
+                                        {stageMode === "eraser" && liveStroke.length > 0 ? (
+                                            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="image-tools-eraser-svg">
+                                                {liveStroke.length === 1 ? (
+                                                    <circle
+                                                        cx={liveStroke[0].x * 100}
+                                                        cy={liveStroke[0].y * 100}
+                                                        r={Math.max(0.8, liveStrokeWidth / 2)}
+                                                        fill="rgba(244, 63, 94, 0.45)"
                                                     />
-                                                ))}
-                                            </div>
+                                                ) : (
+                                                    <polyline
+                                                        points={livePolyline}
+                                                        fill="none"
+                                                        stroke="rgba(244, 63, 94, 0.45)"
+                                                        strokeWidth={liveStrokeWidth}
+                                                        strokeLinecap="round"
+                                                        strokeLinejoin="round"
+                                                    />
+                                                )}
+                                            </svg>
+                                        ) : null}
+
+                                        {stageMode === "preview" && compareMode && croppedSourceUrl ? (
+                                            <>
+                                                <img
+                                                    src={croppedSourceUrl}
+                                                    alt="原图对比"
+                                                    draggable={false}
+                                                    className="image-tools-compare-img"
+                                                    style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
+                                                />
+                                                <div className="image-tools-split-line" style={{ left: `${splitPercent}%`, width: `${Math.max(1, 2 / view.scale)}px` }}>
+                                                    <div className="image-tools-split-knob" style={{ transform: `translate(-50%, -50%) scale(${1 / view.scale})` }}>
+                                                        <Columns2 className="size-3.5" />
+                                                    </div>
+                                                </div>
+                                            </>
                                         ) : null}
                                     </div>
-                                ) : null
-                            ) : decoding ? (
-                                <div className="image-tools-floating-pill" style={{ position: "static", transform: "none" }}>
-                                    <Loader2 className="size-3.5 animate-spin" />
-                                    正在读取图片…
-                                </div>
-                            ) : resultUrl ? (
-                                <div
-                                    ref={stageRef}
-                                    onPointerDown={handleStagePointerDown}
-                                    onPointerMove={handleStagePointerMove}
-                                    onPointerUp={handleStagePointerUp}
-                                    onPointerLeave={() => setCursorPos(null)}
-                                    className={`image-tools-media-box ${stageMode === "eraser" ? "is-eraser" : compareMode ? "is-compare" : ""}`}
-                                >
-                                    <img
-                                        src={resultUrl}
-                                        alt="抠图结果预览"
-                                        draggable={false}
-                                        className="image-tools-media-img"
-                                    />
+                                ) : null}
+                            </div>
 
-                                    {stageMode === "eraser" && liveStroke.length > 0 ? (
-                                        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="image-tools-eraser-svg">
-                                            {liveStroke.length === 1 ? (
-                                                <circle
-                                                    cx={liveStroke[0].x * 100}
-                                                    cy={liveStroke[0].y * 100}
-                                                    r={Math.max(1.2, (eraserSizePx / Math.max(1, stageRef.current?.clientWidth ?? 300)) * 50)}
-                                                    fill="rgba(244, 63, 94, 0.45)"
-                                                />
-                                            ) : (
-                                                <polyline
-                                                    points={livePolyline}
-                                                    fill="none"
-                                                    stroke="rgba(244, 63, 94, 0.45)"
-                                                    strokeWidth={(eraserSizePx / Math.max(1, stageRef.current?.clientWidth ?? 300)) * 100}
-                                                    strokeLinecap="round"
-                                                    strokeLinejoin="round"
-                                                />
-                                            )}
-                                        </svg>
-                                    ) : null}
-
-                                    {stageMode === "eraser" && cursorPos ? (
-                                        <span
-                                            className="image-tools-eraser-cursor"
-                                            style={{
-                                                left: cursorPos.x,
-                                                top: cursorPos.y,
-                                                width: eraserSizePx,
-                                                height: eraserSizePx,
-                                            }}
-                                        />
-                                    ) : null}
-
-                                    {stageMode === "preview" && compareMode && croppedSourceUrl ? (
-                                        <>
-                                            <img
-                                                src={croppedSourceUrl}
-                                                alt="原图对比"
-                                                draggable={false}
-                                                className="image-tools-compare-img"
-                                                style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
-                                            />
-                                            <div className="image-tools-split-line" style={{ left: `${splitPercent}%` }}>
-                                                <div className="image-tools-split-knob">
-                                                    <Columns2 className="size-3.5" />
-                                                </div>
-                                            </div>
-                                        </>
-                                    ) : null}
-                                </div>
+                            {/* 橡皮擦鼠标圆环光标（外层渲染，缩放时依然保持真实屏幕像素尺寸） */}
+                            {stageMode === "eraser" && !panActive && cursorPos ? (
+                                <span
+                                    className="image-tools-eraser-cursor"
+                                    style={{
+                                        left: cursorPos.x,
+                                        top: cursorPos.y,
+                                        width: eraserSizePx,
+                                        height: eraserSizePx,
+                                    }}
+                                />
                             ) : null}
 
                             {!decoding && stageMode === "preview" && tool === "signature" && !cropRect && resultMeta && resultMeta.foregroundPixels > 0 ? (
