@@ -1,9 +1,8 @@
-import QRCode from "qrcode";
+import { CaptureDirect, captureQr } from "./capture-direct";
 import { createParser } from "eventsource-parser";
 import type { CaptureDevice, CaptureReceipt, CaptureResult, CaptureSelection, CaptureTarget, CaptureTransfer } from "@infinite-canvas/shared/capture";
 import { fromBase64Url, randomBytesWeb, toBase64Url, toHex } from "./cloud-crypto";
-import { cloudServerAddress } from "./cloud-runtime";
-import { captureCall, captureEvents, getLanSyncStatus } from "./storage/lan-sync";
+import { captureAddress, captureCall, captureEvents, getLanSyncStatus } from "./storage/lan-sync";
 import { storage } from "./storage/runtime";
 import { saveImageBlob, imageBlobDimensions } from "./image-storage";
 import { partBytes, seal, unseal, type CapturePacket, type Envelope } from "./capture-wire";
@@ -16,31 +15,35 @@ type Hooks = {
     receive: (message: Transfer) => Promise<string[]>;
     select: (nodeId: string, image: CaptureResult["images"][number]) => void;
     paired: () => void;
+    changed: () => void;
     ready: () => void;
 };
 const invalid = "接收目标已改变，请刷新画布。";
 
-/** 当前网页独占接收会话。云服务无法读取二维码密钥、原件及画布坐标。 */
+/** 当前画布窗口独占接收会话。云服务无法读取二维码密钥、原件及画布坐标。 */
 export class BrowserCapture {
     private room = "";
     private peers: Peer[] = [];
     private code?: Peer;
+    private links = new Map<string, CaptureDirect>();
+    private binding?: { target: CaptureTarget; hooks: Hooks; signal: AbortSignal };
+    private online = false;
     private uploads = new Map<string, Upload>();
     private applying = new Map<string, Promise<CaptureReceipt>>();
     private writing = Promise.resolve();
     private readonly prefix: string;
-    private readonly address = cloudServerAddress();
+    private readonly address = captureAddress();
     constructor(private account: string, projectId: string) {
         this.prefix = "capture:" + JSON.stringify([this.address, account, projectId]) + ":";
     }
 
     private check() {
-        if (!this.address || this.address !== cloudServerAddress()) throw new Error("请检查云服务地址，重新开启接收。");
+        if (!this.address || this.address !== captureAddress()) throw new Error("请检查云服务地址，重新开启接收。");
         if (!this.account || getLanSyncStatus().cloudAccount?.id !== this.account) throw new Error("请先登录云端账号。");
     }
 
-    async prepare() {
-        this.check();
+    async prepare(offline = false) {
+        if (!offline) this.check();
         if (!this.room) {
             const key = this.prefix + "room";
             this.room = await storage.state.getItem<string>(key) ?? await storage.state.setItem(key, crypto.randomUUID());
@@ -49,17 +52,70 @@ export class BrowserCapture {
         return this.devices();
     }
 
-    devices() { return this.peers.map(({ id, name }) => ({ id, name })); }
-    cancel() { this.code = undefined; }
-    async pairing() {
-        this.check();
-        const id = crypto.randomUUID();
+    devices() {
+        const devices = this.peers.map(({ id, name }) => ({ id, name }));
+        for (const [id, link] of this.links) if (link.open && !devices.some(d => d.id === id)) devices.push({ id, name: "直连手机 " + id.slice(0, 6) });
+        return devices;
+    }
+    cancel() {
+        const id = this.code?.id;
+        this.code = undefined;
+        if (id && !this.links.get(id)?.open) this.links.get(id)?.close();
+    }
+    bind(target: CaptureTarget, hooks: Hooks, signal: AbortSignal) {
+        this.binding = { target, hooks, signal };
+        signal.addEventListener("abort", () => {
+            this.binding = undefined;
+            this.online = false;
+            this.cancel();
+            for (const link of this.links.values()) link.close();
+            this.uploads.clear();
+        }, { once: true });
+    }
+    async acceptAnswer(raw: string) {
+        const { type, id, answer } = JSON.parse(raw);
+        const link = this.links.get(id);
+        if (!link || this.code?.id !== id || type !== "capture-answer" || typeof answer !== "string") throw new Error("请扫描本次手机显示的回执码");
+        await link.accept(answer);
+        this.code = undefined;
+    }
+    async pairing(tablet: boolean, lan?: object, id: string = crypto.randomUUID()) {
+        if (this.online) this.check();
+        this.cancel();
         const code = toHex(randomBytesWeb(32));
         this.code = { id, token: code, name: "手机 " + id.slice(0, 6) };
-        return QRCode.toDataURL(JSON.stringify({ type: "web-capture", room: this.room, id, code, account: this.account, address: this.address }));
+        const binding = this.binding;
+        if (!binding || binding.signal.aborted) throw new Error("请重新开启接收");
+        let offer: string | undefined;
+        if (tablet && typeof RTCPeerConnection !== "undefined") {
+            const connect = () => new CaptureDirect(id, (open) => {
+                if (!open) this.links.delete(id);
+                if (binding.signal.aborted) return;
+                if (open) {
+                    if (this.code?.id === id) this.code = undefined;
+                    binding.hooks.paired();
+                } else binding.hooks.changed();
+            }, packet => this.handle(packet, id, binding.target, binding.hooks, binding.signal));
+            try {
+                const link = connect();
+                this.links.set(id, link);
+                offer = await link.describe();
+            } catch (error) {
+                this.links.get(id)?.close();
+                if (!this.online) throw error;
+            }
+        }
+        binding.signal.throwIfAborted();
+        if (!offer && !this.online && !lan) throw new Error("当前系统不支持局域网直连，请更新系统网页组件或登录云端。");
+        return captureQr({
+            type: "web-capture", room: this.room, id, code, offer, lan,
+            title: binding.target.title, platform: tablet ? "平板" : lan || storage.kind === "server" ? "桌面" : "网页",
+            ...(this.online && { account: this.account, address: this.address }),
+        });
     }
 
     async revoke(id: string) {
+        this.links.get(id)?.close();
         this.peers = this.peers.filter(d => d.id !== id);
         await storage.state.setItem(this.prefix + "devices", this.peers);
         for (const key of this.uploads.keys()) if (key.startsWith(id + ":")) this.uploads.delete(key);
@@ -67,10 +123,13 @@ export class BrowserCapture {
         return this.devices();
     }
 
-    private async notify() { await captureCall(this.room, "change", {}); }
+    private async notify() {
+        for (const link of this.links.values()) link.changed();
+        if (this.online) await captureCall(this.room, "change", {});
+    }
     private async rows() { return await storage.state.getItem<Row[]>(this.prefix + "results") ?? []; }
     async publish(row?: Row) {
-        this.check();
+        if (this.online) this.check();
         const write = this.writing.then(async () => {
             const rows = row ? [row, ...(await this.rows()).filter(r => r.result.id !== row.result.id)] : [];
             await storage.state.setItem(this.prefix + "results", rows);
@@ -87,7 +146,8 @@ export class BrowserCapture {
         const decoder = new TextDecoder();
         const parser = createParser({ onEvent: ({ data }) => {
             const event = JSON.parse(data);
-            if (event.type === "ready") hooks.ready();
+            if (signal.aborted) return;
+            if (event.type === "ready") { this.online = true; hooks.ready(); }
             // 回执发送失败时断开接收，让等待中的手机保留待发内容，而不是一直卡在发送中。
             else void this.respond(event, target, hooks, signal).catch(() => reader.cancel().catch(() => {}));
         } });
@@ -99,8 +159,7 @@ export class BrowserCapture {
             }
         } finally {
             reader.releaseLock();
-            this.cancel();
-            this.uploads.clear();
+            if (this.binding?.signal === signal) this.online = false;
         }
     }
 
@@ -116,7 +175,10 @@ export class BrowserCapture {
                 this.check();
                 let answer;
                 if (packet.path === "pair" && this.code === peer) {
-                    this.cancel();
+                    this.code = undefined;
+                    if (packet.answer) await this.links.get(device)?.accept(packet.answer).catch(() => this.links.get(device)?.close());
+                    else this.links.get(device)?.close();
+                    signal.throwIfAborted();
                     const token = toHex(randomBytesWeb(32));
                     this.peers = [...this.peers, { ...peer, token }];
                     await storage.state.setItem(this.prefix + "devices", this.peers);
@@ -135,6 +197,7 @@ export class BrowserCapture {
     }
 
     private async handle(packet: CapturePacket, device: string, target: CaptureTarget, hooks: Hooks, signal: AbortSignal) {
+        signal.throwIfAborted();
         const { path, offset = 0 } = packet;
         if (path === "target") return { value: target };
         const valid = (id: string) => /^[a-f0-9-]{36}$/.test(id);
@@ -175,7 +238,7 @@ export class BrowserCapture {
             });
             if (!keys.length && !transfer.text.trim()) throw new Error(invalid);
             signal.throwIfAborted();
-            if (!this.peers.some(p => p.id === device)) throw new Error(invalid);
+            if (!this.peers.some(p => p.id === device) && !this.links.get(device)?.open) throw new Error(invalid);
             const work = hooks.receive({ ...transfer, type: "transfer", key, keys }).then(async nodeIds => {
                 const receipt = await storage.state.setItem(receiptKey, { transferId, nodeIds });
                 for (const id of transfer.keys) this.uploads.delete(device + ":" + id);

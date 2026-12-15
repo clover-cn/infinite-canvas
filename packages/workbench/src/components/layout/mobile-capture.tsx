@@ -1,6 +1,8 @@
 import { nativeAppVersion, nativeDeviceDetails } from "@workbench/services/workbench-device";
 import { getLanSyncStatus, subscribeLanSyncStatus, waitForReconnect } from "@workbench/services/storage/lan-sync";
 import { cloudCaptureRequest, pairCloudCapture, watchCaptureResults, type CloudPeer } from "@workbench/services/capture-wire";
+import { CaptureDirect, captureQr, directLinks } from "@workbench/services/capture-direct";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { CloudSyncError } from "@workbench/services/cloud-collaboration";
 import { cloudServerAddress } from "@workbench/services/cloud-runtime";
 import { createParser } from "eventsource-parser";
@@ -23,6 +25,7 @@ import { nativeMediaUrl } from "@workbench/services/storage/mobile-media";
 import { CanvasDialog } from "../canvas/canvas-dialog";
 
 type Device = { address: string; fingerprint: string; token: string } | (CloudPeer & { fingerprint: string });
+type Host = { fingerprint: string; name: string; lan?: Device; cloud?: CloudPeer & { fingerprint: string } };
 type Photo = { key: string; mime: string };
 type Draft = { id: string; text: string; photos: Photo[]; target?: CaptureTarget; host?: string };
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
@@ -37,7 +40,7 @@ async function request(device: Device, path: string, data?: object, photo?: Phot
     const response = await network.request!(device.address + "/api/lan/capture/" + path, {
         method: photo ? "PUT" : data ? "POST" : "GET", headers, body: data ? JSON.stringify(data) : undefined, signal,
     }, "lan-capture", { lanFingerprint: device.fingerprint, parts: photo ? [{ file: { collection: "images", key: photo.key } }] : undefined });
-    if (response.status === 401) { window.dispatchEvent(new Event("capture-revoked")); throw new Error("请重新配对"); }
+    if (response.status === 401) { window.dispatchEvent(new CustomEvent("capture-revoked", { detail: device })); throw new Error("请重新配对"); }
     if (!response.ok) throw new Error(response.status === 409 ? "目标已改变或暂停，请重新确认画布" : "采集请求失败");
     return response;
 }
@@ -68,7 +71,7 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
         setRecommending(true);
         try {
             await request(device, "selections", { resultId: row.id, imageId });
-            toast.success("已提交推荐，请在电脑端确认");
+            toast.success("已提交推荐，请在接收端确认");
         } finally {
             setRecommending(false);
         }
@@ -161,7 +164,7 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
                         type="button"
                         size="sm"
                         disabled={!url || missing || recommending}
-                        onClick={() => void recommend(image.id).catch(() => toast.error("请在电脑打开原画布并开启接收"))}
+                        onClick={() => void recommend(image.id).catch(() => toast.error("请在接收端打开原画布并开启接收"))}
                     >
                         {recommending ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
                         推荐为主图
@@ -193,9 +196,17 @@ export function CaptureButton({ className, style }: { className?: string; style?
 export function MobileCapture() {
     const [open, setOpen] = useState(false);
     const [tab, setTab] = useState<"capture" | "results">("capture");
-    const [paired, setDevice] = useState<Device>();
+    const [hosts, setHosts] = useState<Host[]>([]);
+    const [active, setActive] = useState("");
+    const [preferCloud, setPreferCloud] = useState(false);
+    const [answerQr, setAnswerQr] = useState("");
+    const pendingAnswer = useRef("");
+    const paired = active ? hosts.find(h => h.fingerprint === active) : hosts[0];
     const account = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus).cloudAccount;
-    const device = paired && "room" in paired && (paired.account !== account?.id || paired.address !== cloudServerAddress()) ? undefined : paired;
+    const peer = paired?.cloud;
+    const direct = peer && directLinks.get(peer.id)?.open;
+    const cloud = peer && (direct || peer.token && peer.account === account?.id && peer.address === cloudServerAddress()) ? peer : undefined;
+    const device = preferCloud && cloud ? cloud : paired?.lan ?? cloud;
     const refreshVersion = useRef(0);
     const sending = useRef<AbortController | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -226,12 +237,10 @@ export function MobileCapture() {
     useEffect(() => {
         void storage.state.getItem<string[]>("captureSeen").then(ids => setSeen(ids ?? []));
         void storage.state.getItem<boolean>("captureAlerts").then(value => setAlerts(Boolean(value)));
-        const revoke = () => {
-            setResults([]);
-            setSelected(undefined);
-            setTarget(undefined);
-            setDevice(undefined);
-            void storage.state.removeItem("captureDevice").catch(error);
+        const revoke = (event: Event) => {
+            const revoked = (event as CustomEvent<Device>).detail;
+            setHosts(prev => prev.map(h => h.lan === revoked ? { ...h, lan: undefined } : h.cloud === revoked ? { ...h, cloud: undefined } : h)
+                .filter(h => h.lan || h.cloud));
         };
         window.addEventListener("capture-revoked", revoke);
         const resume = () => { if (document.visibilityState === "visible") setEpoch(n => n + 1); };
@@ -287,7 +296,7 @@ export function MobileCapture() {
                 if (signal.aborted) return;
                 const event = JSON.parse(data);
                 if (event.type === "ready") { setConnected(true); void load().catch(() => {}); }
-                if (event.type === "revoked") window.dispatchEvent(new Event("capture-revoked"));
+                if (event.type === "revoked") window.dispatchEvent(new CustomEvent("capture-revoked", { detail: host }));
                 if (event.type === "clear") { setResults([]); setSelected(undefined); }
                 if (event.type !== "result") return;
                 const row: CaptureResult = event.result;
@@ -305,9 +314,13 @@ export function MobileCapture() {
                 try { await listen(host); }
                 catch (reason) {
                     if (signal.aborted) return;
+                    if (!("room" in host) && cloud && !sending.current) {
+                        setPreferCloud(true);
+                        return;
+                    }
                     if ("room" in host) {
                         if (reason instanceof CloudSyncError && reason.code === "CAPTURE_REVOKED") {
-                            window.dispatchEvent(new Event("capture-revoked"));
+                            window.dispatchEvent(new CustomEvent("capture-revoked", { detail: host }));
                             return;
                         }
                         setTarget(undefined);
@@ -319,7 +332,7 @@ export function MobileCapture() {
         }
         void watch(device);
         return () => { controller.abort(); setConnected(false); };
-    }, [device, epoch, bridge]);
+    }, [device, epoch, bridge, cloud]);
     useEffect(() => {
         if (!current || seen.includes(current.id)) return;
         const next = [...seen, current.id];
@@ -332,51 +345,117 @@ export function MobileCapture() {
         try {
             const next = await (await request(host, "target")).json();
             if (version === refreshVersion.current) {
+                if (!next && host === paired?.lan && cloud && !sending.current) { setPreferCloud(true); return; }
                 setTarget(next ?? undefined);
-                if (notify) toast.success(next?.title ? `已连接画布「${next.title}」` : "电脑端暂未开启画布接收");
+                if (notify) toast.success(next?.title ? `已连接画布「${next.title}」` : "接收端暂未开启画布接收");
             }
+        } catch (reason) {
+            if (version !== refreshVersion.current) return;
+            setTarget(undefined);
+            if (host === paired?.lan && cloud && !sending.current) setPreferCloud(true);
+            else throw reason;
         } finally {
             if (version === refreshVersion.current) setRefreshingTarget(false);
         }
     }
     useEffect(() => {
-        void Promise.all([storage.state.getItem<Device>("captureDevice"), storage.state.getItem<Draft[]>("captureQueue")]).then(([host, drafts]) => {
-            setDevice(host ?? undefined);
+        void Promise.all([storage.state.getItem<Host[]>("captureDevices"), storage.state.getItem<Draft[]>("captureQueue")]).then(([host, drafts]) => {
+            setHosts(host ?? []);
+            setActive(host?.[0]?.fingerprint ?? "");
             setQueue(drafts ?? []);
             setLoaded(true);
         }).catch(error);
     }, []);
     useEffect(() => {
+        if (!loaded) return;
+        const saved = hosts.filter(h => h.lan || h.cloud?.token);
+        saved.sort((a, b) => Number(b.fingerprint === active) - Number(a.fingerprint === active));
+        void storage.state.setItem("captureDevices", saved).catch(error);
+    }, [hosts, active, loaded]);
+    useEffect(() => () => { for (const link of directLinks.values()) link.close(); }, []);
+    useEffect(() => {
+        setRefreshingTarget(false);
         setTarget(undefined);
         setSelected(undefined);
         setResults([]);
         if (!device) setTab("capture");
         return () => { refreshVersion.current++; sending.current?.abort(); };
     }, [device]);
-    useEffect(() => { if (open && device) void refresh(device).catch(error); }, [open, device]);
+    useEffect(() => { if (open && device) void refresh(device).catch(error); }, [open, device, epoch]);
     useEffect(() => {
         if (!open || !scanner) return;
         async function pair(raw: string) {
-            const { address, type, code, fingerprint } = JSON.parse(raw);
-            let host: Device;
-            if (type === "web-capture") {
-                host = await pairCloudCapture(raw);
-            } else {
-                if (type !== "capture" || !/^https:\/\/[\d.]+:\d+$/.test(address) || !/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error("请扫描电脑上的手机采集二维码");
-                host = { address, fingerprint, token: "" };
-                const response = await request(host, "pair", { code, name: "星序画布 · 移动端" });
-                host.token = (await response.json()).token;
+            const qr = JSON.parse(raw);
+            const { type, room, id, offer } = qr;
+            const lan = type === "capture" ? qr : qr.lan;
+            if (type !== "capture" && type !== "web-capture") throw new Error("请扫描手机采集配对码");
+            if (type === "web-capture" && ![room, id].every(v => typeof v === "string" && /^[a-f0-9-]{36}$/.test(v))) throw new Error("采集码无效");
+            if (type === "web-capture" && hosts.some(h => h.cloud?.id === id)) throw new Error("此配对码已使用，请在接收端刷新配对码");
+            if (lan && (typeof lan.address !== "string" || typeof lan.fingerprint !== "string" || !/^https:\/\/[\d.]+:\d+$/.test(lan.address) || !/^[a-f0-9]{64}$/.test(lan.fingerprint))) throw new Error("局域网地址无效");
+            let link: CaptureDirect | undefined;
+            let answer: string | undefined;
+            if (typeof offer === "string" && type === "web-capture" && typeof RTCPeerConnection !== "undefined") {
+                try {
+                    directLinks.get(id)?.close();
+                    link = new CaptureDirect(id, open => {
+                        if (pendingAnswer.current === id) {
+                            pendingAnswer.current = "";
+                            setAnswerQr("");
+                        }
+                        if (open) {
+                            toast.success("已建立局域网直连");
+                        } else {
+                            directLinks.delete(id);
+                            setHosts(prev => prev.filter(h => h.cloud?.id !== id || h.cloud?.token || h.lan));
+                        }
+                        setEpoch(n => n + 1);
+                    });
+                    directLinks.set(id, link);
+                    answer = await link.describe(offer);
+                } catch (reason) {
+                    link?.close();
+                    if (!qr.account) throw reason;
+                }
             }
-            await storage.state.setItem("captureDevice", host);
-            setResults([]);
-            setDevice(host);
-            toast.success("配对成功");
+            const fingerprint = lan?.fingerprint ?? room;
+            const host: Host = { fingerprint, name: [typeof qr.platform === "string" ? qr.platform : "桌面", typeof qr.title === "string" && qr.title, fingerprint.slice(0, 6)].filter(Boolean).join(" · ") };
+            async function pairLan() {
+                if (!lan) return;
+                const device = { address: lan.address, fingerprint: lan.fingerprint, token: "" };
+                const response = await request(device, "pair", { code: lan.code, name: "星序画布 · 移动端" });
+                device.token = (await response.json()).token;
+                host.lan = device;
+            }
+            const [local, remote] = await Promise.allSettled([
+                pairLan(),
+                type === "web-capture" && qr.account ? pairCloudCapture(raw, answer) : undefined,
+            ]);
+            if (remote.status === "fulfilled") host.cloud = remote.value;
+            if (!host.cloud && answer && link && !link.open && directLinks.has(id)) {
+                const image = await captureQr({ type: "capture-answer", id, answer });
+                if (!link.open && directLinks.has(id)) {
+                    pendingAnswer.current = id;
+                    setAnswerQr(image);
+                }
+            }
+            if (!host.cloud && answer && directLinks.has(id)) host.cloud = { room, id, fingerprint: room, address: "", account: "", token: "" };
+            if (!host.cloud && !host.lan) {
+                if (remote.status === "rejected") throw remote.reason;
+                if (local.status === "rejected") throw local.reason;
+                throw new Error("当前设备不支持局域网直连，请登录云端后重新配对");
+            }
+            const previous = hosts.find(h => h.fingerprint === fingerprint || room && h.cloud?.room === room)?.cloud;
+            if (previous && previous.id !== id) directLinks.get(previous.id)?.close();
+            setHosts(prev => [host, ...prev.filter(h => h.fingerprint !== fingerprint && (!room || h.cloud?.room !== room))]);
+            setActive(fingerprint);
+            setPreferCloud(false);
+            if (host.cloud?.token || host.lan) toast.success(host.lan && host.cloud ? "局域网和云端已配对" : host.lan ? "已通过局域网配对" : "已通过云端配对");
         }
         const receive = (e: Event) => void pair((e as CustomEvent<string>).detail).catch(error);
         if (scanner.postMessage) scanner.onmessage = e => void pair(e.data).catch(error);
         window.addEventListener("canvas-lan-scan", receive);
         return () => { window.removeEventListener("canvas-lan-scan", receive); if (scanner.postMessage) scanner.onmessage = undefined; };
-    }, [open, scanner]);
+    }, [open, scanner, hosts]);
 
     useEffect(() => {
         if (!bridge || !loaded) return;
@@ -390,7 +469,7 @@ export function MobileCapture() {
             setOpen(true);
         }
         const listener = (e: Event) => receive((e as CustomEvent<string>).detail);
-        const show = () => { setOpen(true); setEpoch(n => n + 1); };
+        const show = () => { if (!sending.current) setPreferCloud(false); setOpen(true); setEpoch(n => n + 1); };
         window.addEventListener("open-capture", show);
         window.addEventListener("canvas-capture", listener);
         if (!scanner?.scan) bridge.onmessage = e => receive(e.data);
@@ -399,6 +478,8 @@ export function MobileCapture() {
     }, [bridge, loaded, scanner]);
 
     function triggerScan() {
+        setAnswerQr("");
+        for (const link of directLinks.values()) if (!link.open) link.close();
         if (scanner?.postMessage) scanner.postMessage("scan");
         else scanner?.scan?.();
     }
@@ -428,17 +509,17 @@ export function MobileCapture() {
         setQueue(next);
     }
     async function send(item: Draft) {
-        if (!device || !target || sending.current) return;
-        if (item.host && item.host !== device.fingerprint) throw new Error("待发送内容属于另一台电脑，请先重新配对原设备");
+        if (!paired || !device || !target || sending.current) return;
+        if (item.host && item.host !== paired.fingerprint) throw new Error("请切换回原接收设备");
+        if (item.target && item.target.projectId !== target.projectId) throw new Error("请先在原画布开启接收");
         const controller = sending.current = new AbortController();
-        const submit = (path: string, data?: object, photo?: Photo) =>
-            request(device, path, data, photo, photo ? target.captureSessionId : undefined, controller.signal);
-        setBusy(true);
-        try {
-            const pending = { ...item, target, host: device.fingerprint };
-            const rest = queue.filter(d => d.id !== item.id);
-            await save([...rest, pending]);
-            if (item.id === draft.id) setDraft(current => current === item ? empty() : current);
+        const deliver = async (route: Device) => {
+            const submit = (path: string, data?: object, photo?: Photo) =>
+                request(route, path, data, photo, photo ? target.captureSessionId : undefined, controller.signal);
+            const current: CaptureTarget | null = await (await submit("target")).json();
+            if (current?.captureSessionId !== target.captureSessionId || current.projectId !== target.projectId) {
+                throw new Error("接收画布已改变，请刷新后重试");
+            }
             let receipt = await (await submit("transfers/" + item.id)).json();
             if (!receipt) {
                 const keys = [];
@@ -449,6 +530,22 @@ export function MobileCapture() {
                 receipt = await submit("transfers", { transferId: item.id, captureSessionId: target.captureSessionId, text: item.text, keys }).then(r => r.json());
             }
             if (receipt?.transferId !== item.id || !receipt.nodeIds?.length) throw new Error("未收到画布保存回执，请重试");
+        };
+        setBusy(true);
+        try {
+            const pending = { ...item, target, host: paired.fingerprint };
+            const rest = queue.filter(d => d.id !== item.id);
+            await save([...rest, pending]);
+            if (item.id === draft.id) setDraft(current => current === item ? empty() : current);
+            try {
+                await deliver(paired.lan ?? device);
+                if (paired.lan) setPreferCloud(false);
+            } catch (reason) {
+                controller.signal.throwIfAborted();
+                if (!cloud?.token || (!paired.lan && (!direct || directLinks.get(cloud.id)?.open))) throw reason;
+                await deliver(cloud);
+                setPreferCloud(true);
+            }
             await save(rest);
             for (const photo of item.photos) await storage.images.removeItem(photo.key).catch(error);
             toast.success(`已送达「${target.title}」`);
@@ -459,7 +556,7 @@ export function MobileCapture() {
     }
 
     const hasDraftContent = draft.photos.length > 0 || draft.text.trim().length > 0;
-    const hostLabel = device ? ("room" in device ? "网页版加密通道" : device.address.replace(/^https:\/\//, "")) : "";
+    const hostLabel = device ? ("room" in device ? direct ? "局域网直连" : "云端加密投送" : "局域网 · " + device.address.replace(/^https:\/\//, "")) : "";
     const draftSummary = [
         draft.photos.length ? `${draft.photos.length} 张图片` : "",
         draft.text.trim() ? "文字" : "",
@@ -468,9 +565,9 @@ export function MobileCapture() {
     const sendButtonText = busy
         ? "正在发送到画布…"
         : !device
-            ? "请先扫码配对电脑"
+            ? "请先扫码配对画布"
             : !target
-                ? "等待电脑开启「在此画布接收」"
+                ? "等待接收端开启「在此画布接收」"
                 : draftSummary
                     ? `发送到「${target.title}」（${draftSummary}）`
                     : `发送到「${target.title}」`;
@@ -481,10 +578,30 @@ export function MobileCapture() {
             open={open && !current}
             width={460}
             title="灵感采集"
-            onClose={() => { if (recording) bridge?.postMessage?.("speech"); setOpen(false); }}
+            onClose={() => {
+                if (recording) bridge?.postMessage?.("speech");
+                if (answerQr) {
+                    setAnswerQr("");
+                    for (const link of directLinks.values()) if (!link.open) link.close();
+                }
+                setOpen(false);
+            }}
         >
             <fieldset disabled={busy || !loaded} className="mt-3 flex max-h-[76dvh] min-w-0 flex-col gap-3.5 overflow-y-auto text-sm">
-                {/* 顶部连接状态卡片 */}
+                {answerQr && <div className="space-y-2 text-center text-xs">
+                    <p>在平板上点「扫描手机回执码」，扫描下方二维码完成离线直连。</p>
+                    <img className="mx-auto w-72 max-w-full" src={answerQr} alt="手机直连回执码" />
+                    <Button type="button" variant="outline" size="sm" onClick={triggerScan}>重新扫码</Button>
+                </div>}
+                {hosts.length > 0 && <Select value={paired?.fingerprint ?? ""} disabled={busy} onValueChange={value => {
+                    for (const link of directLinks.values()) if (!link.open) link.close();
+                    setActive(value);
+                    setPreferCloud(false);
+                    setAnswerQr("");
+                }}>
+                    <SelectTrigger aria-label="接收设备" className="w-full"><SelectValue placeholder="请选择接收设备" /></SelectTrigger>
+                    <SelectContent>{hosts.map(h => <SelectItem key={h.fingerprint} value={h.fingerprint}>{h.name}</SelectItem>)}</SelectContent>
+                </Select>}
                 <div className="rounded-xl border border-border/80 bg-muted/35 p-3">
                     {device ? (
                         <div className="flex items-center justify-between gap-2.5">
@@ -500,7 +617,7 @@ export function MobileCapture() {
                                 </div>
                                 <p className="truncate pl-4 font-mono text-xs text-muted-foreground">
                                     {hostLabel}
-                                    {!target && " · 请在电脑开启接收"}
+                                    {!target && " · 请在接收端开启接收"}
                                 </p>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
@@ -514,7 +631,7 @@ export function MobileCapture() {
                                     variant="outline"
                                     size="sm"
                                     disabled={refreshingTarget}
-                                    onClick={() => void refresh(device, true).catch(error)}
+                                    onClick={() => preferCloud && paired?.lan ? setPreferCloud(false) : void refresh(device, true).catch(error)}
                                 >
                                     <RefreshCw className={cn("size-3.5", refreshingTarget && "animate-spin")} />
                                     刷新
@@ -529,19 +646,19 @@ export function MobileCapture() {
                                 </div>
                                 <div className="min-w-0 flex-1 space-y-0.5">
                                     <p className="font-medium text-foreground">
-                                        {paired ? "云账号未匹配" : "尚未配对电脑画布"}
+                                        {paired ? "接收设备未连接" : "尚未配对画布"}
                                     </p>
                                     <p className="text-xs leading-relaxed text-muted-foreground">
                                         {paired
-                                            ? "请登录配对时使用的云账号，或重新扫描电脑端配对码。"
-                                            : "在电脑画布底栏点击「手机采集」生成配对码，扫码即可实时投送。"}
+                                            ? "请登录配对账号，或重新扫描接收端配对码。"
+                                            : "在接收端画布工具栏点击「手机采集」生成配对码，扫码即可实时投送。"}
                                     </p>
                                 </div>
                             </div>
                             {scanner && (
                                 <Button type="button" size="sm" className="w-full" onClick={triggerScan}>
                                     <ScanLine className="size-4" />
-                                    扫码配对电脑
+                                    扫码配对画布
                                 </Button>
                             )}
                         </div>
@@ -786,7 +903,7 @@ export function MobileCapture() {
 
                         {results.length === 0 ? (
                             <div className="rounded-xl border border-dashed border-border/80 px-4 py-8 text-center text-xs leading-relaxed text-muted-foreground">
-                                暂无推送的生成结果。在电脑端「手机采集」里打开对应设备的推送开关后，图片或视频生成完成会同步到这里。
+                                暂无推送的生成结果。在接收端「手机采集」里打开对应设备的推送开关后，图片或视频生成完成会同步到这里。
                             </div>
                         ) : (
                             <div className="space-y-2">

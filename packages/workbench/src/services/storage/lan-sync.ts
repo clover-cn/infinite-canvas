@@ -172,13 +172,33 @@ const authBridge: CloudAuthBridge = {
     },
 };
 
+export function captureAddress() {
+    return localMode ? status.cloudServiceUrl : cloudServerAddress();
+}
+
+async function localCapture(room: string, path: string, account: string, data?: object, signal?: AbortSignal) {
+    const response = await fetch(`/api/lan/admin/cloud-capture/${room}/${path}`, {
+        method: data ? "POST" : "GET", signal,
+        headers: { "x-capture-account": account, "content-type": "application/json" },
+        body: data ? JSON.stringify(data) : undefined,
+    });
+    if (!response.ok) throw await cloudResponseError(response);
+    return response;
+}
+
 /** 采集复用账号登录状态，无需连接同步空间。 */
 export async function captureCall<T>(room: string, path: string, data?: object, signal?: AbortSignal): Promise<T> {
     const session = authBridge.getSession();
+    const account = status.cloudAccount?.id;
     for (;;) {
         signal?.throwIfAborted();
-        if (!session || authBridge.getSession()?.loginId !== session.loginId) throw new Error("请重新登录云账号。");
         try {
+            if (localMode) {
+                if (!account || account !== status.cloudAccount?.id) throw new Error("采集账号已变更，请重新开启接收。");
+                const response = await localCapture(room, path, account, data, signal);
+                return await response.json();
+            }
+            if (!session || authBridge.getSession()?.loginId !== session.loginId) throw new Error("请重新登录云账号。");
             return await callCloudAuth<T>(authBridge, "/capture/" + room + "/" + path, data ? "POST" : "GET", data, signal);
         } catch (error) {
             // 大图分片仍计入原有会话额度，按服务端指示等待，不重复上传已完成的分片。
@@ -189,6 +209,11 @@ export async function captureCall<T>(room: string, path: string, data?: object, 
 }
 
 export async function captureEvents(room: string, signal: AbortSignal) {
+    if (localMode) {
+        const response = await localCapture(room, "events", status.cloudAccount?.id ?? "", undefined, signal);
+        if (!response.body) throw new Error("云服务未提供采集事件流。");
+        return response.body;
+    }
     const session = await ensureFreshBrowserSession(authBridge, signal);
     const response = await fetch(session.address + "/v1/sync/capture/" + room + "/events", {
         signal, credentials: "omit", redirect: "error", headers: { Authorization: "Bearer " + session.accessToken },
@@ -1808,6 +1833,8 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 });
             },
             setItem<T>(key: string, value: T) {
+                // 采集凭据、回执与待发队列只在本机保存，不触发工作区同步。
+                if (key.startsWith("capture")) return base.state.setItem(key, value);
                 if (key === appPreferencesKey) return localWrite(() => base.state.setItem(key, value), { collection: "appPreferences", key: "state" });
                 if (key !== callScriptDirectoryKey || typeof value !== "string") return state.setItem(key, value);
                 const expected = scriptSnapshot;

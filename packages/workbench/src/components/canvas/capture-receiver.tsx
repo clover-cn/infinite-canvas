@@ -1,9 +1,9 @@
 import { BrowserCapture } from "@workbench/services/browser-capture";
-import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { captureAddress, getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
 import { storage } from "@workbench/services/storage/runtime";
-import { cloudServerAddress } from "@workbench/services/cloud-runtime";
+import { isNativeWorkbench } from "@workbench/services/workbench-device";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AlertCircle, Loader2, Pause, Play, Power, QrCode, RefreshCw, Smartphone, Trash2, Unlink, Wifi } from "lucide-react";
+import { AlertCircle, Cloud, MonitorDown, ScanLine, Loader2, Pause, Play, Power, QrCode, RefreshCw, Smartphone, Trash2, Unlink, Wifi } from "lucide-react";
 import { toast } from "sonner";
 import {
     AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -38,20 +38,44 @@ type Message = CaptureTransfer & { key: string; type: "transfer" };
 
 export function CaptureReceiver({ session, view, title }: { session: CanvasSession; view: CanvasViewController; title: string }) {
     const account = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus).cloudAccount;
-    const web = useMemo(() => storage.kind === "browser" ? new BrowserCapture(account?.id ?? "", session.projectId) : null, [account?.id, session]);
+    const desktop = storage.kind === "server";
+    const tablet = isNativeWorkbench();
+    const cloudAddress = captureAddress();
+    const receiver = useMemo(() => new BrowserCapture(account?.id ?? "", session.projectId), [account?.id, session, cloudAddress]);
     const [failure, setFailure] = useState("");
-    const unavailable = web && (!cloudServerAddress() ? "当前网页未配置云服务，请先配置云服务地址。" :
-        !account ? "请先在右上角的账号菜单登录云端，手机端使用同一账号。" :
-        !window.isSecureContext ? "请使用 HTTPS 或本机 localhost 打开网页。" : "");
+    const [offline, setOffline] = useState(false);
+    const cloudIssue = offline ? "仅局域网" : !cloudAddress ? "未配置云服务" : !account ? "登录同一云账号后可用" : !window.isSecureContext ? "请使用 HTTPS 或 localhost" : "";
+    const unavailable = !desktop && !(tablet && typeof RTCPeerConnection !== "undefined") ? cloudIssue : "";
+    const [cloud, setCloud] = useState<"idle" | "connecting" | "ready" | "failed">("idle");
+    const [lanReady, setLanReady] = useState(false);
+    const [lanEnabled, setLanEnabled] = useState(false);
+    const [cloudDevices, setCloudDevices] = useState<CaptureDevice[]>([]);
     const [open, setOpen] = useState(false);
     const [address, setAddress] = useState("");
     const [addresses, setAddresses] = useState<string[]>([]);
-    const [devices, setDevices] = useState<CaptureDevice[]>([]);
+    const [lanDevices, setDevices] = useState<CaptureDevice[]>([]);
     const [qr, setQr] = useState("");
     const pairing = useRef(0);
     const [enabled, setEnabled] = useState(false);
     const [id, setId] = useState("");
-    const [ready, setReady] = useState(false);
+    const ready = Boolean(id && (lanReady || cloud === "ready" || tablet && typeof RTCPeerConnection !== "undefined"));
+    const localId = (id: string) => id.replaceAll("-", "");
+    const devices = [
+        ...lanDevices.filter(d => !cloudDevices.some(c => localId(c.id) === d.id)).map(d => ({ ...d, name: d.name + " · 局域网" })),
+        ...cloudDevices.map(d => desktop ? { ...d, name: d.name + (lanDevices.some(l => l.id === localId(d.id)) ? " · 局域网和云端" : " · 云端") } : d),
+    ];
+    const scanner = (window as Window & { CanvasLanScan?: { scan?: () => void; postMessage?: (cmd: string) => void; onmessage?: (e: MessageEvent<string>) => void } }).CanvasLanScan;
+    useEffect(() => {
+        if (!tablet || !open || !qr || !scanner) return;
+        const accept = (raw: string) => void receiver.acceptAnswer(raw).then(() => setQr("")).catch(() => toast.error("请扫描手机上的直连回执码"));
+        const scan = (event: Event) => accept((event as CustomEvent<string>).detail);
+        if (scanner.postMessage) scanner.onmessage = event => accept(event.data);
+        window.addEventListener("canvas-lan-scan", scan);
+        return () => {
+            if (scanner.postMessage) scanner.onmessage = undefined;
+            window.removeEventListener("canvas-lan-scan", scan);
+        };
+    }, [tablet, open, qr, scanner, receiver]);
     const [starting, setStarting] = useState(false);
     const [pairingBusy, setPairingBusy] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -61,21 +85,24 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     const autoPairPending = useRef(false);
     const cursor = useRef<{ x: number; y: number } | null>(null);
     const failed = (error: unknown) => {
-        const message = web && error instanceof Error ? error.message : "手机采集连接失败，请检查网络和接收状态";
+        const message = error instanceof Error ? error.message : "手机采集连接失败，请检查网络和接收状态";
         setFailure(message);
         toast.error(message);
     };
     const [authorized, setAuthorized] = useState<string[]>([]);
     useEffect(() => {
         setId("");
-        setReady(false);
+        setLanReady(false);
+        setCloud("idle");
+        setCloudDevices([]);
         setDevices([]);
         setAuthorized([]);
+        setLanEnabled(false);
         setEnabled(false);
         setQr("");
         setFailure("");
         autoPairPending.current = false;
-    }, [web]);
+    }, [receiver]);
     useEffect(() => {
         if (!ready || !id || !authorized.length) return;
         let active = true;
@@ -103,30 +130,28 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                 };
                 void session.flush().then(async () => {
                     if (!active) return;
-                    if (web) await web.publish({ devices: authorized, result });
-                    else await admin("/results", "POST", { captureSessionId: id, devices: authorized, result });
+                    const local = lanDevices.filter(d => authorized.includes(d.id)).map(d => d.id);
+                    const remote = cloudDevices.filter(d => authorized.includes(localId(d.id))).map(d => d.id);
+                    await Promise.all([
+                        local.length && lanReady && admin("/results", "POST", { captureSessionId: id, devices: local, result }),
+                        remote.length && receiver.publish({ devices: remote, result }),
+                    ]);
                 }).catch(failed);
             }
         };
         publish();
         const stop = session.subscribe(publish);
         return () => { active = false; stop(); };
-    }, [ready, id, session, authorized, title, web]);
+    }, [ready, id, session, authorized, title, receiver, lanReady, lanDevices, cloudDevices]);
     async function refresh() {
         setRefreshing(true);
         try {
-            if (web) {
-                if (ready) {
-                    const list = web.devices();
-                    setDevices(list);
-                    return list;
-                }
-                return [];
-            }
+            setCloudDevices(receiver.devices());
+            if (!desktop) return receiver.devices();
             const state = await admin<{ addresses: string[]; capturing: boolean }>("");
             setAddresses(state.addresses);
             setAddress(prev => prev && state.addresses.includes(prev) ? prev : (state.addresses[0] ?? ""));
-            setEnabled(state.capturing);
+            setEnabled(state.capturing || !!id);
             if (state.capturing) {
                 const list = await admin<CaptureDevice[]>("/devices");
                 setDevices(list);
@@ -140,37 +165,36 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     }
     useEffect(() => {
         if (!open) return;
-        setFailure("");
         void refresh().catch(failed);
         return () => {
             pairing.current++;
-            if (web) web.cancel();
-            else if (id) void admin("/pairing", "DELETE", { id }).catch(() => {});
+            setPairingBusy(false);
+            receiver.cancel();
+            if (desktop && id) void admin("/pairing", "DELETE", { id }).catch(() => {});
         };
-    }, [open, id, web]);
+    }, [open, id, receiver]);
     async function pair() {
+        autoPairPending.current = false;
         const version = ++pairing.current;
         setPairingBusy(true);
         setFailure("");
         try {
-            const data = web ? { qr: await web.pairing() } : await admin<{ qr: string }>("/pairing", "POST", { id });
-            if (version === pairing.current) setQr(data.qr);
+            const lan = lanReady ? await admin<{ qr: string; captureId: string; address: string; code: string; fingerprint: string }>("/pairing", "POST", { id }) : undefined;
+            if (version !== pairing.current) return;
+            const image = lan && cloud !== "ready" ? lan.qr : await receiver.pairing(tablet, lan && { address: lan.address, code: lan.code, fingerprint: lan.fingerprint }, lan?.captureId);
+            if (version === pairing.current) setQr(image);
+        } catch (error) {
+            if (version === pairing.current) throw error;
         } finally {
             if (version === pairing.current) setPairingBusy(false);
         }
     }
-    // 首次开启接收且尚无已配对设备时自动展开配对码，减少一次多余点击。
-    useEffect(() => {
-        if (!open || !ready || !autoPairPending.current) return;
-        autoPairPending.current = false;
-        if (devices.length === 0 && !qr) void pair().catch(failed);
-    }, [open, ready, devices.length, qr]);
     useEffect(() => {
         if (!id || unavailable) return;
         const target = { clientId: workspaceClientId, projectId: session.projectId, captureSessionId: id, title };
         const controller = new AbortController();
-        const stream = web ? null : new EventSource(root + "/listen?" + new URLSearchParams(target));
-        const inactive = () => controller.signal.aborted || session.signal.aborted || !!stream && stream.readyState !== EventSource.OPEN;
+        const stream = !lanEnabled ? null : new EventSource(root + "/listen?" + new URLSearchParams(target));
+        const inactive = () => controller.signal.aborted || session.signal.aborted;
         function move(e: PointerEvent) {
             const target = e.target instanceof Element ? e.target : null;
             const rect = target?.closest("[data-canvas-viewport]")?.getBoundingClientRect();
@@ -180,10 +204,10 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
         window.addEventListener("pointermove", move);
         window.addEventListener("blur", clearCursor);
         document.documentElement.addEventListener("pointerleave", clearCursor);
-        async function receive(message: Message) {
-            const { key, captureSessionId, keys, text } = message;
+        async function receive(message: Message, local = false) {
+            const { key: receiptKey, transferId: key, captureSessionId, keys, text } = message;
             if (inactive() || id !== captureSessionId) throw new Error("接收会话已变更");
-            const receipt = { key, captureSessionId };
+            const receipt = { key: receiptKey, captureSessionId };
             try {
                 const { viewport } = session.getSnapshot();
                 const point = cursor.current;
@@ -252,11 +276,11 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                 if (!existing.length && targetNode) {
                     void executeCommand(nodeOpenPanel, { nodeId: targetNode.id }, { scope: view.scope, signal: session.signal, session }).catch(() => {});
                 }
-                if (!web) await admin("/receipt", "POST", { ...receipt, nodeIds });
+                if (local) await admin("/receipt", "POST", { ...receipt, nodeIds });
                 toast.success("已接收手机素材");
                 return nodeIds;
             } catch (error) {
-                if (web) {
+                if (!local) {
                     if (!inactive()) toast.error("接收失败，请在手机上重试");
                     throw error;
                 }
@@ -266,12 +290,13 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             }
         }
         function handle(data: Message | { type: "ready" | "paired" } | { type: "selection"; nodeId: string; image: CaptureResult["images"][number] }) {
-            if (data.type === "ready") setReady(true);
+            if (data.type === "ready") { setLanReady(true); setFailure(prev => prev.startsWith("局域网接收已断开") ? "" : prev); }
             else if (data.type === "paired") {
                 setQr("");
                 toast.success("新手机已配对连接");
-                if (web) { pairing.current++; setDevices(web.devices()); }
-                else void refresh().catch(failed);
+                pairing.current++;
+                setPairingBusy(false);
+                void refresh().catch(failed);
             }
             else if (data.type === "selection") {
                 const apply = async () => {
@@ -288,29 +313,32 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                     action: { label: "设为主图", onClick: () => void apply().catch(failed) },
                 });
             }
-            else if (data.type === "transfer") void receive(data);
+            else if (data.type === "transfer") void receive(data, true).catch(failed);
         }
-        function stop(reason?: unknown) {
-            if (controller.signal.aborted) return;
-            controller.abort();
-            stream?.close();
-            setReady(false);
-            setId("");
-            setQr("");
-            if (web) setEnabled(false);
-            if (reason) failed(reason);
-            else toast.info("手机接收已停止");
+        const hooks = {
+            ready: () => { if (!inactive()) setCloud("ready"); },
+            receive,
+            paired: () => handle({ type: "paired" }),
+            changed: () => setCloudDevices(receiver.devices()),
+            select: (nodeId: string, image: CaptureResult["images"][number]) => handle({ type: "selection", nodeId, image }),
+        };
+        receiver.bind(target, hooks, controller.signal);
+        if (!cloudIssue) {
+            setCloud("connecting");
+            const disconnected = (reason?: unknown) => {
+                if (inactive()) return;
+                setCloud("failed");
+                if (!tablet && !stream) { setQr(""); setEnabled(false); setId(""); }
+                setFailure(reason instanceof Error ? reason.message : "云端接收已断开，请重新开启接收。");
+            };
+            void receiver.listen(target, hooks, controller.signal).then(() => disconnected(), disconnected);
         }
-        if (web) {
-            void web.listen(target, {
-                ready: () => { setReady(true); setEnabled(true); },
-                receive,
-                paired: () => handle({ type: "paired" }),
-                select: (nodeId, image) => handle({ type: "selection", nodeId, image }),
-            }, controller.signal).then(() => stop(), stop);
-        } else if (stream) {
+        if (stream) {
             stream.onmessage = e => handle(JSON.parse(e.data));
-            stream.onerror = () => stop();
+            stream.onerror = () => {
+                setLanReady(false);
+                setFailure("局域网接收已断开，正在重新连接。");
+            };
         }
         return () => {
             controller.abort();
@@ -318,22 +346,39 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             window.removeEventListener("pointermove", move);
             window.removeEventListener("blur", clearCursor);
             document.documentElement.removeEventListener("pointerleave", clearCursor);
-            setReady(false);
+            setLanReady(false);
+            setCloud("idle");
         };
-    }, [session, view, id, title, web, unavailable]);
+    }, [session, view, id, title, receiver, cloudIssue, lanEnabled]);
+    // 首次开启接收且尚无已配对设备时自动展开配对码，减少一次多余点击。
+    useEffect(() => {
+        if (!open || !ready || !autoPairPending.current || (desktop && lanEnabled && !lanReady)) return;
+        if (cloud === "connecting") return;
+        autoPairPending.current = false;
+        if (devices.length === 0 && !qr) void pair().catch(failed);
+    }, [open, ready, devices.length, qr, cloud, lanEnabled, lanReady]);
     async function start() {
         setFailure("");
         setStarting(true);
         try {
-            if (web) {
-                const list = await web.prepare();
-                setDevices(list);
-                autoPairPending.current = list.length === 0;
-            } else {
-                await admin("", "PUT", { address });
-                const list = await refresh();
-                autoPairPending.current = list.length === 0;
+            const peers = await receiver.prepare(desktop || tablet);
+            setCloudDevices(peers);
+            let local: CaptureDevice[] = [];
+            let listening = false;
+            if (desktop && address) {
+                try {
+                    await admin("", "PUT", { address });
+                    local = await refresh();
+                    listening = true;
+                } catch (error) {
+                    if (cloudIssue) throw error;
+                    setFailure("局域网未能启动，将使用云端接收。");
+                }
             }
+            setCloud(cloudIssue ? "idle" : "connecting");
+            setLanEnabled(listening);
+            setEnabled(true);
+            autoPairPending.current = !local.length && !peers.length;
             setId(crypto.randomUUID());
         } finally {
             setStarting(false);
@@ -344,7 +389,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
         setId("");
         setQr("");
         autoPairPending.current = false;
-        if (web) setEnabled(false);
+        if (!lanEnabled) setEnabled(false);
         else if (currentId) void admin("/pairing", "DELETE", { id: currentId }).catch(failed);
     }
     async function handleAddressChange(nextAddress: string) {
@@ -356,6 +401,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
         setStarting(true);
         try {
             await admin("", "PUT", { address: nextAddress });
+            setLanEnabled(true);
             setId(crypto.randomUUID());
             await refresh();
             toast.success("已切换局域网地址");
@@ -368,9 +414,12 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     async function revokeDevice(device: CaptureDevice) {
         setRevokingId(device.id);
         try {
-            const next = web ? await web.revoke(device.id) : await admin<CaptureDevice[]>("/devices/" + device.id, "DELETE");
-            setDevices(next);
-            setAuthorized(prev => prev.filter(v => v !== device.id));
+            const key = localId(device.id);
+            setAuthorized(prev => prev.filter(v => v !== key));
+            await Promise.all([
+                device.id.includes("-") && receiver.revoke(device.id).then(setCloudDevices),
+                lanDevices.some(d => d.id === key) && admin<CaptureDevice[]>("/devices/" + key, "DELETE").then(setDevices),
+            ]);
             toast.success(`已解除与「${device.name}」的配对`);
         } catch (error) {
             failed(error);
@@ -381,8 +430,8 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     }
     async function clearResults() {
         try {
-            if (web) await web.publish();
-            else await admin("/results", "DELETE");
+            await receiver.publish();
+            if (desktop && lanEnabled) await admin("/results", "DELETE");
             toast.success("已清空结果索引");
         } catch (error) {
             failed(error);
@@ -416,7 +465,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             aria-pressed={ready}
             onClick={() => setOpen(true)}
         >
-            <Smartphone className="size-[18px]" />
+            {tablet ? <MonitorDown className="size-[18px]" /> : <Smartphone className="size-[18px]" />}
             {ready ? (
                 <span
                     className="pointer-events-none absolute right-1.5 top-1.5 size-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse"
@@ -429,7 +478,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             open={open}
             width={500}
             title="手机采集"
-            description={web
+            description={tablet ? "同一局域网可双向扫码离线直连。跨网络投送需登录同一云账号，无需开启同步。" : !desktop
                 ? "使用手机 App「灵感采集」扫码加密传输素材，无需开启工作区同步。"
                 : "仅接收已配对手机发送的图片和文字，无需开启工作区同步。"}
             onClose={() => { setOpen(false); setQr(""); }}
@@ -461,8 +510,8 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                                 {ready
                                     ? "手机发送的图片与文字将直接落入当前画布"
                                     : connecting
-                                        ? (web ? "正在连接云端加密通道…" : "正在启动局域网接收会话…")
-                                        : web
+                                        ? "正在连接接收通道…"
+                                        : tablet ? "同一局域网可离线扫码直连" : !desktop
                                             ? (account?.username ? `云账号：${account.username}（两端需登录同一账号）` : "请先登录云账号后开启接收")
                                             : "开启后，已配对手机可直接向此画布投送素材"}
                             </p>
@@ -477,7 +526,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                             <Button
                                 type="button"
                                 size="sm"
-                                disabled={starting || (web ? Boolean(unavailable) : !address)}
+                                disabled={starting || !!unavailable || (desktop && !address && !!cloudIssue)}
                                 onClick={() => void start().catch(failed)}
                             >
                                 {starting ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
@@ -486,12 +535,24 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                         )}
                     </div>
 
+                    <div className="mt-3 flex items-center justify-between border-t border-border/70 pt-3 text-xs text-muted-foreground">
+                        <span className="flex items-center gap-1.5"><Cloud className="size-3.5" />云端投送</span>
+                        <span>{cloudIssue || (cloud === "ready" ? "已连接 · " + account?.username : cloud === "connecting" ? "连接中" : cloud === "failed" ? "连接失败" : "待开启")}</span>
+                    </div>
+                    {(desktop || tablet && typeof RTCPeerConnection !== "undefined") && account && cloudAddress && <label className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+                        仅使用局域网
+                        <Switch checked={offline} disabled={!!id || starting} onCheckedChange={setOffline} />
+                    </label>}
+                    {tablet && <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+                        <span className="flex items-center gap-1.5"><Wifi className="size-3.5" />局域网直连</span>
+                        <span>{typeof RTCPeerConnection === "undefined" ? "当前系统不支持" : id ? "可离线配对" : "待开启"}</span>
+                    </div>}
                     {/* 局域网网卡地址选择 */}
-                    {!web && (
+                    {desktop && (
                         <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3">
                             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                                 <Wifi className="size-3.5 shrink-0" />
-                                <span>局域网地址</span>
+                                <span>局域网{lanReady ? " · 已连接" : "地址"}</span>
                             </div>
                             {addresses.length > 0 ? (
                                 <Select value={address} onValueChange={(val) => void handleAddressChange(val)} disabled={starting}>
@@ -521,7 +582,11 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                             </div>
                             <div className="flex items-center gap-1.5">
                                 {qr && (
-                                    <Button type="button" variant="ghost" size="xs" onClick={() => setQr("")}>
+                                    <Button type="button" variant="ghost" size="xs" onClick={() => {
+                                        receiver.cancel();
+                                        if (lanReady) void admin("/pairing", "DELETE", { id }).catch(failed);
+                                        setQr("");
+                                    }}>
                                         收起
                                     </Button>
                                 )}
@@ -536,10 +601,13 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                             <div className="mt-3 flex flex-col items-center gap-2.5 border-t border-border/60 pt-3.5">
                                 {/* 固定白底安全区，保证深色主题下二维码也能高对比度识别 */}
                                 <div className="rounded-xl border border-black/10 bg-white p-3 shadow-xs">
-                                    <img src={qr} className="size-44 select-none" alt="手机采集配对码" />
+                                    <img src={qr} className={cn("max-w-full select-none", tablet ? "w-72" : "w-52")} alt="手机采集配对码" />
                                 </div>
                                 <p className="text-center text-xs text-muted-foreground">
                                     打开手机端「灵感采集 → 扫码配对」，此码仅单次有效
+                                    {tablet && scanner && <Button type="button" variant="outline" size="sm" className="mt-2 flex" onClick={() => scanner.scan ? scanner.scan() : scanner.postMessage?.("scan")}>
+                                        <ScanLine className="size-4" />离线配对 · 扫描手机回执码
+                                    </Button>}
                                 </p>
                             </div>
                         ) : (
@@ -577,7 +645,8 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                         ) : (
                             <div className="space-y-2">
                                 {devices.map(d => {
-                                    const pushed = authorized.includes(d.id);
+                                    const key = localId(d.id);
+                                    const pushed = authorized.includes(key);
                                     return (
                                         <div key={d.id} className="rounded-xl border border-border/80 bg-muted/25 p-3 transition-colors">
                                             <div className="flex items-center justify-between gap-2">
@@ -604,7 +673,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                                                 <Switch
                                                     size="sm"
                                                     checked={pushed}
-                                                    onCheckedChange={checked => setAuthorized(prev => checked ? (prev.includes(d.id) ? prev : [...prev, d.id]) : prev.filter(v => v !== d.id))}
+                                                    onCheckedChange={checked => setAuthorized(prev => checked ? (prev.includes(key) ? prev : [...prev, key]) : prev.filter(v => v !== key))}
                                                 />
                                             </label>
                                         </div>
@@ -628,7 +697,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                             <Trash2 className="size-3.5" />
                             清空结果索引
                         </Button>
-                        {!web && (
+                        {desktop && (
                             <Button
                                 type="button"
                                 variant="outline"

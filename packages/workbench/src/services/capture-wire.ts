@@ -2,12 +2,13 @@ import { aesGcmDecrypt, aesGcmEncrypt, fromHex, fromBase64Url, toBase64Url } fro
 import { cloudServerAddress } from "./cloud-runtime";
 import { captureCall, getLanSyncStatus } from "./storage/lan-sync";
 import { storage } from "./storage/runtime";
+import { directLinks } from "./capture-direct";
 import type { CaptureResult, CaptureTarget, CaptureTransfer } from "@infinite-canvas/shared/capture";
 
 export type CloudPeer = { room: string; id: string; account: string; address: string; token: string };
-export type CapturePacket = { path: string; data?: CaptureTransfer; session?: string; offset?: number; part?: string; mime?: string; last?: boolean };
+export type CapturePacket = { path: string; data?: CaptureTransfer; session?: string; offset?: number; part?: string; mime?: string; last?: boolean; answer?: string };
 export type Envelope = { id: string; device: string; payload: string };
-type Answer = { error?: string; value?: unknown; target?: CaptureTarget; part?: string; mime?: string; last?: boolean };
+export type Answer = { error?: string; value?: unknown; target?: CaptureTarget; part?: string; mime?: string; last?: boolean };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -23,10 +24,12 @@ export async function unseal<T>(token: string, context: string, payload: string)
 }
 
 function check(peer: CloudPeer) {
-    if (!peer.address || !peer.account || peer.address !== cloudServerAddress() || peer.account !== getLanSyncStatus().cloudAccount?.id) throw new Error("请在手机和网页登录同一云服务的同一账号。");
+    if (!peer.address || !peer.account || peer.address !== cloudServerAddress() || peer.account !== getLanSyncStatus().cloudAccount?.id) throw new Error("请在两端登录同一云服务的同一账号。");
 }
 
 async function exchange(peer: CloudPeer, packet: CapturePacket, signal?: AbortSignal) {
+    const link = directLinks.get(peer.id);
+    if (link?.open && packet.path !== "pair") return link.exchange(packet, signal);
     check(peer);
     const id = crypto.randomUUID();
     const context = peer.room + ":" + peer.id + ":" + id;
@@ -38,13 +41,13 @@ async function exchange(peer: CloudPeer, packet: CapturePacket, signal?: AbortSi
     return { ...answer, version: response.version };
 }
 
-export async function pairCloudCapture(raw: string) {
+export async function pairCloudCapture(raw: string, answerSdp?: string) {
     const { type, room, id, account, address, code } = JSON.parse(raw);
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
     if (type !== "web-capture" || ![room, id].every(v => typeof v === "string" && uuid.test(v)) ||
         typeof code !== "string" || !/^[a-f0-9]{64}$/.test(code)) throw new Error("采集码无效");
     const peer: CloudPeer = { room, id, account, address, token: code };
-    const answer = await exchange(peer, { path: "pair" });
+    const answer = await exchange(peer, { path: "pair", answer: answerSdp });
     if (typeof answer.value !== "string" || !/^[a-f0-9]{64}$/.test(answer.value)) throw new Error("请重新扫码");
     return { ...peer, token: answer.value, fingerprint: room };
 }
@@ -75,10 +78,13 @@ export async function cloudCaptureRequest(peer: CloudPeer, path: string, data?: 
 
 export async function watchCaptureResults(peer: CloudPeer, signal: AbortSignal, update: (rows: CaptureResult[], target: CaptureTarget) => void) {
     while (!signal.aborted) {
+        const link = directLinks.get(peer.id);
+        const direct = link?.open;
         const reply = await exchange(peer, { path: "results" }, signal);
         signal.throwIfAborted();
         if (!reply.target || !Array.isArray(reply.value)) throw new Error("请刷新接收画布");
         update(reply.value, reply.target);
-        await captureCall(peer.room, "wait/" + reply.version, undefined, signal);
+        if (direct) await link.wait(reply.version, signal);
+        else await captureCall(peer.room, "wait/" + reply.version, undefined, signal);
     }
 }

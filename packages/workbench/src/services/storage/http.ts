@@ -138,12 +138,22 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
         return result;
     }
     const stateCollections: Record<string, string> = { [assetLibraryKey]: "library", [callScriptDirectoryKey]: "scripts", [appPreferencesKey]: "appPreferences" };
+    function captureState(key: string, value?: unknown) {
+        return request("/api/lan/admin/cloud-capture/state", {
+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, value }),
+        });
+    }
     const state: StorageCollection = {
         async getItem<T>(key: string) {
+            if (key.startsWith("capture:")) return (await captureState(key)).json();
             const value = await collection(stateCollections[key]).getItem("state");
             return value === null ? null : JSON.stringify(value) as T;
         },
         async setItem<T>(key: string, value: T) {
+            if (key.startsWith("capture:")) {
+                await captureState(key, value);
+                return value;
+            }
             await collection(stateCollections[key]).setItem("state", JSON.parse(value as string));
             return value;
         },
