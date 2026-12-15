@@ -100,3 +100,39 @@ test("空纯白图：返回 0 前景且不抛出异常", () => {
     assert.equal(sigRes.foregroundPixels, 0);
     assert.equal(findOpaqueBounds(stampRes.image), null);
 });
+
+test("框选区域与局部橡皮擦：在含表格线和印刷字的文档中只抠取签名并抹除边缘冒号", () => {
+    const doc = createSolidBuffer(200, 120, [244, 244, 240, 255]);
+    // 顶部印刷正文与底部表格黑线。
+    paintRect(doc, 10, 10, 160, 12, [20, 20, 20, 255]);
+    paintRect(doc, 0, 105, 200, 4, [15, 15, 15, 255]);
+    // 签名区域内的冒号（左）与手写签名（右）。
+    paintRect(doc, 104, 58, 3, 8, [25, 25, 25, 255]);
+    paintRect(doc, 120, 52, 40, 18, [20, 20, 20, 255]);
+
+    // 仅框选右侧签名所在局部区域 x:[100..180], y:[40..90]。
+    const region = { x: 0.5, y: 40 / 120, width: 0.4, height: 50 / 120 };
+    const withoutErase = extractSignature(doc, { ...defaultSignatureOptions, autoTrim: true }, { region });
+    assert.deepEqual(withoutErase.regionBounds, { x: 100, y: 40, width: 80, height: 50 });
+    // 未擦除时左边界被冒号（相对工作区 x=4）拉到 0。
+    assert.equal(withoutErase.bounds.x, 0);
+
+    // 使用局部橡皮擦抹掉左侧冒号（相对工作区 x=5/80, y=22/50）。
+    const withErase = extractSignature(
+        doc,
+        { ...defaultSignatureOptions, autoTrim: true },
+        {
+            region,
+            eraserStrokes: [
+                {
+                    radius: 0.1,
+                    points: [{ x: 5 / 80, y: 18 / 50 }, { x: 5 / 80, y: 26 / 50 }],
+                },
+            ],
+        },
+    );
+    // 冒号被擦除后，自动裁切左边界应向右收紧至签名处（相对工作区 x=20 - 16px留白 = 4）。
+    assert.ok(withErase.bounds.x >= 4);
+    assert.ok(withErase.image.width < withoutErase.image.width);
+    assert.ok(withErase.foregroundPixels > 0);
+});

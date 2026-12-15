@@ -1,10 +1,35 @@
 /**
- * 图像工具纯本地像素算法：印章抠图、签名抠图与透明边自动裁切。
+ * 图像工具纯本地像素算法：印章抠图、签名抠图、区域框选、橡皮擦抹除与透明边自动裁切。
  * 纯函数实现，直接操作 RGBA 像素数组，便于四端执行与 Node 单元测试。
  */
 
 export type StampColorMode = "red" | "blue" | "auto";
 export type SignatureInkMode = "black" | "blue" | "original";
+
+export type NormalizedRect = {
+    /** 相对原图宽度的起始比例（0-1）。 */
+    x: number;
+    /** 相对原图高度的起始比例（0-1）。 */
+    y: number;
+    /** 相对原图宽度的宽度比例（0-1）。 */
+    width: number;
+    /** 相对原图高度的高度比例（0-1）。 */
+    height: number;
+};
+
+export type EraserStroke = {
+    /** 相对工作区域长边的画笔半径比例（0-1）。 */
+    radius: number;
+    /** 相对工作区域宽高归一化后的笔迹点序列（0-1）。 */
+    points: Array<{ x: number; y: number }>;
+};
+
+export type ExtractRegionOptions = {
+    /** 框选区域（归一化坐标），未传则处理整图。 */
+    region?: NormalizedRect | null;
+    /** 局部橡皮擦笔迹（相对框选工作区域归一化坐标），在自动裁切前执行。 */
+    eraserStrokes?: readonly EraserStroke[];
+};
 
 export type StampOptions = {
     /** 印章主色：红章、蓝章或自动色度提取。 */
@@ -49,8 +74,14 @@ export type ExtractResult = {
     image: PixelBuffer;
     /** 有效前景像素数量（alpha > 16），用于判断是否未检测到主体。 */
     foregroundPixels: number;
-    /** 自动裁切后的源区域；未裁切或无前景时为整图区域。 */
+    /** 自动裁切后相对工作区域（框选区）的像素边界。 */
     bounds: TrimBounds;
+    /** 框选区域在原图上的像素边界（用于原图对比严格对齐）。 */
+    regionBounds: TrimBounds;
+    /** 框选工作区域宽度（像素）。 */
+    workingWidth: number;
+    /** 框选工作区域高度（像素）。 */
+    workingHeight: number;
 };
 
 export const defaultStampOptions: StampOptions = {
@@ -125,20 +156,135 @@ export function cropPixelBuffer(buffer: PixelBuffer, bounds: TrimBounds): PixelB
     return { width: bounds.width, height: bounds.height, data: out };
 }
 
+/** 将归一化框选区域映射为原图像素裁切区域。 */
+export function resolveNormalizedRegion(width: number, height: number, region?: NormalizedRect | null): TrimBounds {
+    if (!region) return { x: 0, y: 0, width, height };
+    const x0 = clamp(Math.floor(region.x * width), 0, Math.max(0, width - 1));
+    const y0 = clamp(Math.floor(region.y * height), 0, Math.max(0, height - 1));
+    const x1 = clamp(Math.ceil((region.x + region.width) * width), x0 + 1, width);
+    const y1 = clamp(Math.ceil((region.y + region.height) * height), y0 + 1, height);
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** 将橡皮擦胶囊笔迹应用到 RGBA 缓冲区（清空笔迹覆盖区域的 Alpha）。 */
+export function applyEraserStrokes(buffer: PixelBuffer, strokes: readonly EraserStroke[]): number {
+    const { width, height, data } = buffer;
+    const maxEdge = Math.max(width, height);
+    for (const stroke of strokes) {
+        if (!stroke.points.length) continue;
+        const radiusPx = Math.max(1, stroke.radius * maxEdge);
+        const radiusSq = radiusPx * radiusPx;
+        const count = stroke.points.length;
+
+        for (let s = 0; s < Math.max(1, count - 1); s++) {
+            const p0 = stroke.points[s];
+            const p1 = stroke.points[Math.min(s + 1, count - 1)];
+            const ax = p0.x * width;
+            const ay = p0.y * height;
+            const bx = p1.x * width;
+            const by = p1.y * height;
+            const dx = bx - ax;
+            const dy = by - ay;
+            const lenSq = dx * dx + dy * dy;
+
+            const minX = Math.max(0, Math.floor(Math.min(ax, bx) - radiusPx));
+            const maxX = Math.min(width - 1, Math.ceil(Math.max(ax, bx) + radiusPx));
+            const minY = Math.max(0, Math.floor(Math.min(ay, by) - radiusPx));
+            const maxY = Math.min(height - 1, Math.ceil(Math.max(ay, by) + radiusPx));
+
+            for (let y = minY; y <= maxY; y++) {
+                const rowOffset = y * width * 4;
+                const py = y + 0.5;
+                for (let x = minX; x <= maxX; x++) {
+                    const px = x + 0.5;
+                    let distSq: number;
+                    if (lenSq <= 1e-6) {
+                        const ox = px - ax;
+                        const oy = py - ay;
+                        distSq = ox * ox + oy * oy;
+                    } else {
+                        const t = clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0, 1);
+                        const projX = ax + t * dx;
+                        const projY = ay + t * dy;
+                        const ox = px - projX;
+                        const oy = py - projY;
+                        distSq = ox * ox + oy * oy;
+                    }
+                    if (distSq <= radiusSq) {
+                        const offset = rowOffset + x * 4;
+                        data[offset + 3] = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    let foregroundPixels = 0;
+    for (let i = 3; i < data.length; i += 4) {
+        if (data[i] > 16) foregroundPixels++;
+    }
+    return foregroundPixels;
+}
+
+function finalizeExtract(
+    full: PixelBuffer,
+    initialForeground: number,
+    regionBounds: TrimBounds,
+    autoTrim: boolean,
+    padding: number,
+    eraserStrokes?: readonly EraserStroke[],
+): ExtractResult {
+    const foregroundPixels = eraserStrokes?.length
+        ? applyEraserStrokes(full, eraserStrokes)
+        : initialForeground;
+    const fullBounds: TrimBounds = { x: 0, y: 0, width: full.width, height: full.height };
+    if (!autoTrim || foregroundPixels === 0) {
+        return {
+            image: full,
+            foregroundPixels,
+            bounds: fullBounds,
+            regionBounds,
+            workingWidth: full.width,
+            workingHeight: full.height,
+        };
+    }
+    const trimmed = findOpaqueBounds(full, padding);
+    if (!trimmed) {
+        return {
+            image: full,
+            foregroundPixels,
+            bounds: fullBounds,
+            regionBounds,
+            workingWidth: full.width,
+            workingHeight: full.height,
+        };
+    }
+    return {
+        image: cropPixelBuffer(full, trimmed),
+        foregroundPixels,
+        bounds: trimmed,
+        regionBounds,
+        workingWidth: full.width,
+        workingHeight: full.height,
+    };
+}
+
 /**
  * 印章抠图：
  * 通过红/蓝通道色差与色度提取印泥前景，自动滤除白纸、阴影及黑色印刷文字，
- * 并对半透明边缘执行反混合去白边处理。
+ * 并对半透明边缘执行反混合去白边处理；支持局部框选与橡皮擦后处理。
  */
-export function extractStamp(source: PixelBuffer, options: StampOptions): ExtractResult {
-    const { width, height, data } = source;
+export function extractStamp(source: PixelBuffer, options: StampOptions, extras?: ExtractRegionOptions): ExtractResult {
+    const regionBounds = resolveNormalizedRegion(source.width, source.height, extras?.region);
+    const working = cropPixelBuffer(source, regionBounds);
+    const { width, height, data } = working;
     const out = new Uint8ClampedArray(width * height * 4);
     const sens = clamp(options.sensitivity, 0, 100);
     const smooth = clamp(options.smoothness, 0, 100);
 
     // 灵敏度越高，起始阈值越低；柔和度控制半透明过渡带宽度。
-    const low = 78 - sens * 0.62; // 约 78 -> 16
-    const band = 22 + smooth * 0.78; // 约 22 -> 100
+    const low = 78 - sens * 0.62;
+    const band = 22 + smooth * 0.78;
     const high = low + band;
 
     const defaultTint: [number, number, number] = options.color === "blue" ? [29, 78, 216] : [217, 33, 33];
@@ -159,22 +305,18 @@ export function extractStamp(source: PixelBuffer, options: StampOptions): Extrac
 
         let score = 0;
         if (options.color === "red") {
-            // 红章：以 R 相对 G/B 的净优势为核心指标，白纸/灰阴影/黑字均为 ~0。
             const redness = r - Math.max(g, b);
-            // 轻微放行偏橙红与偏品红的朱砂/印泥色，排除纯绿/纯蓝。
             const secondary = r - (g * 0.55 + b * 0.45);
             if (r >= g && r >= b && redness > 0) {
                 score = redness * 0.78 + secondary * 0.22;
             }
         } else if (options.color === "blue") {
-            // 蓝章：以 B 相对 R/G 的净优势为核心，放行偏青蓝与靛蓝印泥。
             const blueness = b - Math.max(r, g * 0.88);
             const secondary = b - (r * 0.65 + g * 0.35);
             if (b >= r && blueness > 0) {
                 score = blueness * 0.78 + secondary * 0.22;
             }
         } else {
-            // 自动色彩：保留所有高色度彩色印泥，滤除黑白灰纸面与黑色印刷文字。
             const sat = maxC > 0 ? chroma / maxC : 0;
             if (sat > 0.14) {
                 score = chroma;
@@ -184,27 +326,23 @@ export function extractStamp(source: PixelBuffer, options: StampOptions): Extrac
         const rawAlpha = clamp((score - low) / (high - low), 0, 1);
         if (rawAlpha <= 0.004) continue;
 
-        // 平滑 S 曲线避免硬锯齿并压低极低噪点。
         const alpha = rawAlpha * rawAlpha * (3 - 2 * rawAlpha) * srcAlpha;
         const alphaByte = Math.round(alpha * 255);
         if (alphaByte <= 0) continue;
 
         if (alphaByte > 16) foregroundPixels++;
 
-        // 纸面反混合去白边：从白底观测色还原真实印泥前景色。
         const invAlpha = Math.max(alpha, 0.22);
         const decontamR = clamp((r - (1 - alpha) * 255) / invAlpha, 0, 255);
         const decontamG = clamp((g - (1 - alpha) * 255) / invAlpha, 0, 255);
         const decontamB = clamp((b - (1 - alpha) * 255) / invAlpha, 0, 255);
 
         if (options.enhanceColor && options.color !== "auto") {
-            // 将反混合原色与目标纯印泥色按饱和权重融合，兼顾印章纹理质感与纯正色泽。
             const blend = 0.72;
             out[i] = Math.round(decontamR * (1 - blend) + tintR * blend);
             out[i + 1] = Math.round(decontamG * (1 - blend) + tintG * blend);
             out[i + 2] = Math.round(decontamB * (1 - blend) + tintB * blend);
         } else if (options.enhanceColor) {
-            // 自动色彩模式：拉高前景色饱和度并轻微压暗泛白，保持原印章色相。
             const avg = (decontamR + decontamG + decontamB) / 3;
             out[i] = clamp(Math.round(avg + (decontamR - avg) * 1.25), 0, 255);
             out[i + 1] = clamp(Math.round(avg + (decontamG - avg) * 1.25), 0, 255);
@@ -217,28 +355,22 @@ export function extractStamp(source: PixelBuffer, options: StampOptions): Extrac
         out[i + 3] = alphaByte;
     }
 
-    const full: PixelBuffer = { width, height, data: out };
-    const fullBounds: TrimBounds = { x: 0, y: 0, width, height };
-    if (!options.autoTrim || foregroundPixels === 0) {
-        return { image: full, foregroundPixels, bounds: fullBounds };
-    }
-    const trimmed = findOpaqueBounds(full, 12);
-    if (!trimmed) return { image: full, foregroundPixels, bounds: fullBounds };
-    return { image: cropPixelBuffer(full, trimmed), foregroundPixels, bounds: trimmed };
+    return finalizeExtract({ width, height, data: out }, foregroundPixels, regionBounds, options.autoTrim, 12, extras?.eraserStrokes);
 }
 
 /**
  * 签名抠图：
  * 基于二维积分图估算局部纸张亮度，可消除手机拍照产生的纸张阴影、泛黄与光照不均，
- * 按相对局部纸面的墨迹深浅生成抗锯齿透明通道。
+ * 按相对局部纸面的墨迹深浅生成抗锯齿透明通道；支持局部框选与橡皮擦后处理。
  */
-export function extractSignature(source: PixelBuffer, options: SignatureOptions): ExtractResult {
-    const { width, height, data } = source;
+export function extractSignature(source: PixelBuffer, options: SignatureOptions, extras?: ExtractRegionOptions): ExtractResult {
+    const regionBounds = resolveNormalizedRegion(source.width, source.height, extras?.region);
+    const working = cropPixelBuffer(source, regionBounds);
+    const { width, height, data } = working;
     const total = width * height;
     const luma = new Float32Array(total);
     const integral = new Float64Array((width + 1) * (height + 1));
 
-    // 第 1 步：计算灰度并构建二维积分图（O(W*H)）。
     for (let y = 0; y < height; y++) {
         let rowSum = 0;
         const rowOffset = y * width;
@@ -247,7 +379,6 @@ export function extractSignature(source: PixelBuffer, options: SignatureOptions)
         for (let x = 0; x < width; x++) {
             const p = (rowOffset + x) * 4;
             const a = data[p + 3] / 255;
-            // 透明区域按白纸估算，避免边缘误判为黑墨。
             const gray = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) * a + 255 * (1 - a);
             luma[rowOffset + x] = gray;
             rowSum += gray;
@@ -258,13 +389,11 @@ export function extractSignature(source: PixelBuffer, options: SignatureOptions)
     const sens = clamp(options.sensitivity, 0, 100);
     const thick = clamp(options.thickness, 0, 100);
 
-    // 局部窗口半径取短边的 6%（限制在 16-64px），足够覆盖粗笔画并跟踪纸面阴影变化。
-    const radius = clamp(Math.round(Math.min(width, height) * 0.06), 16, 64);
+    // 框选后图幅可能较小，窗口半径按工作区短边自适应（10-64px）。
+    const radius = clamp(Math.round(Math.min(width, height) * 0.12), 10, 64);
 
-    // 相对暗度起始阈值：灵敏度越高越容易捕捉浅铅笔/细圆珠笔。
-    const lowRatio = 0.22 - sens * 0.0017; // 约 0.22 -> 0.05
-    // 过渡宽度：笔迹浓淡越高，过渡越紧凑、墨色越实。
-    const spanRatio = 0.34 - thick * 0.0024; // 约 0.34 -> 0.10
+    const lowRatio = 0.22 - sens * 0.0017;
+    const spanRatio = 0.34 - thick * 0.0024;
     const highRatio = lowRatio + Math.max(0.06, spanRatio);
 
     const out = new Uint8ClampedArray(width * height * 4);
@@ -289,7 +418,6 @@ export function extractSignature(source: PixelBuffer, options: SignatureOptions)
             const localBg = (integral[row1 + x1] - integral[row0 + x1] - integral[row1 + x0] + integral[row0 + x0]) / area;
 
             const gray = luma[idx];
-            // 仅提取明显暗于局部纸面的墨迹；亮于或接近纸面均透明。
             const diff = localBg - gray;
             if (diff <= 4) continue;
 
@@ -298,7 +426,6 @@ export function extractSignature(source: PixelBuffer, options: SignatureOptions)
             if (rawAlpha <= 0.004) continue;
 
             const smoothAlpha = rawAlpha * rawAlpha * (3 - 2 * rawAlpha);
-            // 浓淡增强轻度抬升中灰笔锋透明度，让签名线条更清晰。
             const gamma = 1.15 - thick * 0.0055;
             const alpha = clamp(Math.pow(smoothAlpha, gamma), 0, 1) * srcAlpha;
             const alphaByte = Math.round(alpha * 255);
@@ -315,7 +442,6 @@ export function extractSignature(source: PixelBuffer, options: SignatureOptions)
                 out[p + 1] = 58;
                 out[p + 2] = 138;
             } else {
-                // 原墨色模式：针对局部纸面亮度反混合，去除边缘泛灰/泛黄。
                 const invAlpha = Math.max(alpha, 0.25);
                 out[p] = clamp(Math.round((data[p] - (1 - alpha) * localBg) / invAlpha), 0, 255);
                 out[p + 1] = clamp(Math.round((data[p + 1] - (1 - alpha) * localBg) / invAlpha), 0, 255);
@@ -325,12 +451,5 @@ export function extractSignature(source: PixelBuffer, options: SignatureOptions)
         }
     }
 
-    const full: PixelBuffer = { width, height, data: out };
-    const fullBounds: TrimBounds = { x: 0, y: 0, width, height };
-    if (!options.autoTrim || foregroundPixels === 0) {
-        return { image: full, foregroundPixels, bounds: fullBounds };
-    }
-    const trimmed = findOpaqueBounds(full, 16);
-    if (!trimmed) return { image: full, foregroundPixels, bounds: fullBounds };
-    return { image: cropPixelBuffer(full, trimmed), foregroundPixels, bounds: trimmed };
+    return finalizeExtract({ width, height, data: out }, foregroundPixels, regionBounds, options.autoTrim, 16, extras?.eraserStrokes);
 }
