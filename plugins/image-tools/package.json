@@ -1,6 +1,7 @@
 {
   "name": "canvas-plugin-image-tools",
   "version": "1.0.0",
+  "author": "clover",
   "type": "module",
   "files": [
     "dist",
