@@ -402,6 +402,20 @@ export default function CreatePage() {
         }
     };
 
+    const saveAudio = async (log: AudioLog, audio: StoredOutputAudio) => {
+        try {
+            const saved = await saveGeneratedAsset({
+                kind: "audio", title: log.title || "生成音频", coverUrl: "", source: "创作",
+                data: { url: audio.url, storageKey: audio.storageKey, width: audio.width, height: audio.height, bytes: audio.bytes, mimeType: audio.mimeType },
+                metadata: { source: "create-page", prompt: log.prompt, recordId: log.id, ...aiMediaMetadata({ kind: "audio", storageKey: audio.storageKey, url: audio.url }, audio.id) },
+            });
+            if (saved) toast.success("已加入我的资产", workbenchMessageOptions.success);
+            else toast.error("资产已发生变化，请重新确认。", workbenchMessageOptions.error);
+        } catch {
+            toast.error("音频尚未保存到我的资产，请重试。", workbenchMessageOptions.error);
+        }
+    };
+
     const downloadImage = async (image: StoredOutputImage) => {
         const signal = pageAbort();
         try {
@@ -518,6 +532,7 @@ export default function CreatePage() {
         onDownloadImage: downloadImage,
         onSaveVideo: saveVideo,
         onDownloadVideo: downloadVideo,
+        onSaveAudio: saveAudio,
         onDownloadAudio: downloadAudio,
         onReuse: (log) => void reuse(log),
         onRegenerate: (log) => void regenerate(log),
