@@ -465,6 +465,24 @@ export class CloudSyncClient {
         return response.json() as Promise<T>;
     }
 
+    /** 采集只使用当前账号，不读取工作区密钥，也不要求连接同步空间。 */
+    async capture(account: string, room: string, action: string, data: unknown, signal: AbortSignal) {
+        if (!/^[a-f0-9-]{36}$/.test(room) || !["events", "change", "reply"].includes(action)) {
+            return Response.json({ error: "采集请求无效" }, { status: 400 });
+        }
+        const changed = () => Response.json({ error: "采集账号已变更，请重新开启接收。" }, { status: 403 });
+        if (!account || this.session?.account.id !== account) return changed();
+        await this.ensureFreshToken(signal);
+        const session = this.session;
+        if (!session || session.account.id !== account) return changed();
+        const listen = action === "events";
+        return fetch(`${this.serviceUrl}/v1/sync/capture/${room}/${action}`, {
+            method: listen ? "GET" : "POST", signal, redirect: "error",
+            headers: { Authorization: `Bearer ${session.accessToken}`, "Content-Type": "application/json" },
+            body: listen ? undefined : JSON.stringify(data),
+        });
+    }
+
     private async ensureFreshToken(signal?: AbortSignal) {
         const session = this.session;
         if (!session) throw new CloudSyncError(401, "请先登录云端协同账号。");

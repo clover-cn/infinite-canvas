@@ -160,6 +160,34 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             }
         }
         http.on("request", createCanvasHttpApp(config, session, { ...host, admin: (app) => {
+            // 仅本机管理端可用，配对凭据留在工作区私有配置中。
+            app.post("/api/lan/admin/cloud-capture/state", async (req, res) => {
+                const { key, value } = req.body ?? {};
+                if (typeof key !== "string" || !key.startsWith("capture:")) return void res.sendStatus(400);
+                if (value === undefined) return void res.json((await storage.read("privateConfig", key))?.value ?? null);
+                await storage.save("privateConfig", key, value, "capture");
+                res.sendStatus(204);
+            });
+            app.all("/api/lan/admin/cloud-capture/:room/:action", async (req, res) => {
+                if (req.method !== (req.params.action === "events" ? "GET" : "POST")) return void res.sendStatus(405);
+                const controller = new AbortController();
+                res.once("close", () => controller.abort());
+                try {
+                    const upstream = await cloudClient.capture(req.get("x-capture-account") ?? "", req.params.room, req.params.action, req.body, controller.signal);
+                    res.status(upstream.status).set("Cache-Control", "no-store");
+                    const retry = upstream.headers.get("retry-after");
+                    if (retry) res.set("Retry-After", retry);
+                    if (!upstream.ok || req.params.action !== "events") return void res.type("json").send(await upstream.text());
+                    if (!upstream.body || !upstream.headers.get("content-type")?.includes("text/event-stream")) return void res.sendStatus(502);
+                    res.set("Content-Type", "text/event-stream");
+                    res.flushHeaders();
+                    for await (const chunk of upstream.body) res.write(chunk);
+                    res.end();
+                } catch {
+                    if (res.headersSent) res.end();
+                    else if (!res.destroyed) res.status(502).json({ error: "云端采集连接失败，请检查登录状态和网络。" });
+                }
+            });
             app.get(captureAdmin, (_req, res) => res.json({ addresses: lan ? [new URL(lan.access.origin).hostname] : lanAddresses(), capturing }));
             app.put(captureAdmin, async (req, res) => {
                 const address = req.body?.address;

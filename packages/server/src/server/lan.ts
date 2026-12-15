@@ -1,5 +1,5 @@
 import "reflect-metadata";
-import { createHash, randomBytes, webcrypto, X509Certificate } from "node:crypto";
+import { createHash, randomBytes, randomUUID, webcrypto, X509Certificate } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
@@ -74,6 +74,7 @@ export async function lanCertificate(directory: string, address: string) {
 
 export class LanAccess {
     private code = "";
+    private captureId?: string;
     private devices = new Map<string, PairedDevice & { streams: Set<Response> }>();
     readonly fingerprint: string;
 
@@ -92,11 +93,13 @@ export class LanAccess {
         return this.storage.save("privateConfig", this.deviceKey, [...this.devices].map(([hash, { id, name, origin }]) => [hash, { id, name, origin }]), "lan");
     }
 
-    cancelPairing() { this.code = ""; }
+    cancelPairing() { this.code = ""; this.captureId = undefined; }
 
     async pairing() {
         const info = { ...(this.purpose === "capture" ? { type: "capture" } : {}), address: this.origin, code: this.code = randomBytes(16).toString("hex"), fingerprint: this.fingerprint };
-        return { ...info, qr: await QRCode.toDataURL(JSON.stringify(info)) };
+        // 同一次扫码的云端和局域网授权共用设备标识，凭据仍分别生成。
+        if (this.purpose === "capture") this.captureId = randomUUID();
+        return { ...info, captureId: this.captureId, qr: await QRCode.toDataURL(JSON.stringify(info)) };
     }
 
     list() {
@@ -127,8 +130,9 @@ export class LanAccess {
     syncPair: RequestHandler = async (req, res) => {
         const { code, name } = req.body ?? {};
         if (!this.code || code !== this.code) return void res.sendStatus(403);
-        this.code = "";
-        const id = randomBytes(16).toString("hex"), token = randomBytes(32).toString("hex");
+        const id = this.captureId?.replaceAll("-", "") ?? randomBytes(16).toString("hex");
+        this.cancelPairing();
+        const token = randomBytes(32).toString("hex");
         this.devices.set(digest(token), { id, name: typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : "工作台", origin: req.headers.origin, streams: new Set() });
         await this.saveDevices();
         res.json({ id, token, workspace: this.fingerprint });

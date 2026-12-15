@@ -1,10 +1,10 @@
 import { authenticateSession } from "./auth.mjs";
 
-/** 采集通道只转发同账号两个会话之间的密文，画布及设备密钥留在浏览器。 */
+/** 采集通道只转发同账号两个会话之间的密文，画布及设备密钥留在接收端。 */
 export function mountCaptureRelay(router, pool, json, heartbeatMs) {
     const hosts = new Map();
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-    const offline = res => res.status(409).json({ error: "网页未开启接收或已断开，请重新打开原画布的手机采集。" });
+    const offline = res => res.status(409).json({ error: "目标画布未开启接收或已断开，请重新打开原画布的手机采集。" });
     router.use("/capture/:room", async (req, res, next) => {
         if (!uuid.test(req.params.room)) return void res.sendStatus(400);
         const session = await authenticateSession(pool, req);
@@ -15,7 +15,7 @@ export function mountCaptureRelay(router, pool, json, heartbeatMs) {
 
     router.get("/capture/:room/events", (req, res) => {
         const key = res.locals.captureKey;
-        if (hosts.has(key)) return void res.status(409).json({ error: "另一个标签页正在接收，请先暂停该页。" });
+        if (hosts.has(key)) return void res.status(409).json({ error: "该画布已在其他窗口接收，请先暂停原窗口。" });
         if (res.destroyed) return;
         const host = { res, owner: res.locals.captureSession, pending: new Map(), waiting: new Set(), version: 0 };
         hosts.set(key, host);
