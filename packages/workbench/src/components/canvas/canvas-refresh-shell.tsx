@@ -1,13 +1,23 @@
+import { LoaderCircle } from "lucide-react";
+import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { useThemeStore } from "@workbench/stores/use-theme-store";
+
 export function CanvasRefreshShell() {
+    const theme = canvasThemes[useThemeStore(state => state.theme)];
     return (
-        <main className="relative h-full min-h-0 overflow-hidden bg-background text-foreground">
+        <main className="relative h-full min-h-0 cursor-progress overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
             <div
                 className="absolute inset-0 opacity-60"
                 style={{
-                    backgroundImage: "radial-gradient(circle, var(--border) 1px, transparent 1px)",
+                    backgroundImage: `radial-gradient(circle, ${theme.canvas.dot} 1px, transparent 1px)`,
                     backgroundSize: "28px 28px",
                 }}
             />
+
+            <div role="status" className="absolute inset-0 z-[51] flex items-center justify-center gap-2 text-sm">
+                <LoaderCircle aria-hidden className="size-5 motion-safe:animate-spin" />
+                正在打开画布…
+            </div>
 
             <div className="absolute bottom-5 left-1/2 z-50 flex h-14 -translate-x-1/2 items-center gap-1 rounded-xl border px-2 shadow-lg backdrop-blur" style={{ background: "var(--background)", borderColor: "var(--border)" }} aria-hidden="true">
                 {Array.from({ length: 7 }).map((_, index) => (

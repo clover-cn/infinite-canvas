@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useOpenCanvas } from "@workbench/hooks/use-open-canvas";
 import { motion } from "motion/react";
-import { Ellipsis, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
+import { Ellipsis, LayoutGrid, LoaderCircle, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
 import type { PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -36,6 +37,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const syncOnline = Boolean(syncStatus.kind && syncStatus.phase === "online");
     const syncsConversations = syncStatus.kind === "lan" || (syncStatus.kind === "cloud" && workspaceKind === "personal");
     const { search } = useLocation();
+    const { openingId, openCanvas } = useOpenCanvas();
     const allSessions = useCreateSessionStore((state) => state.sessions);
     const sessions = canUseAgent ? allSessions : allSessions.filter((session) => !session.agent);
     const hydrated = useCreateSessionStore((state) => state.hydrated);
@@ -183,12 +185,23 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
             </Section>
             {showCanvases && <Section title="画布历史" allTo="/canvas" createTo="/canvas?mode=new" createLabel="新建画布">
                 {syncingCanvases || (readingCanvases && !projects.length) ? <SyncHistoryPlaceholder empty={!projects.length} reading={!syncingCanvases} /> : null}
-                {projects.length ? projects.slice(0, RECENT_LIMIT).map((project) => <Link key={project.id} to={`/canvas/${encodeURIComponent(project.id)}`}
-                    onClick={() => clearWorkOutcome("canvas", project.id)}
-                    className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground">
-                    <WorkStatusIndicator status={workStatuses[`canvas:${project.id}`]} fallback={<LayoutGrid className="size-3.5 shrink-0 opacity-55" />} />
-                    <span className="min-w-0 flex-1 truncate">{project.title || "未命名画布"}</span>
-                </Link>) : syncingCanvases || readingCanvases ? null : <Empty>{projectsError || (projectsHydrated ? "暂无画布" : "加载中…")}</Empty>}
+                {projects.length ? projects.slice(0, RECENT_LIMIT).map((project) => {
+                    const to = `/canvas/${encodeURIComponent(project.id)}`;
+                    const opening = openingId === project.id;
+                    return <Link key={project.id} to={to} aria-busy={opening}
+                        onClick={(event) => {
+                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                            event.preventDefault();
+                            openCanvas(project.id);
+                        }}
+                        className={cn("flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
+                            opening && "cursor-progress bg-foreground/[0.07] text-foreground")}>
+                        {opening ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" />
+                            : <WorkStatusIndicator status={workStatuses[`canvas:${project.id}`]} fallback={<LayoutGrid className="size-3.5 shrink-0 opacity-55" />} />}
+                        <span className="min-w-0 flex-1 truncate">{project.title || "未命名画布"}</span>
+                        {opening && <span className="shrink-0 text-xs text-muted-foreground">打开中…</span>}
+                    </Link>;
+                }) : syncingCanvases || readingCanvases ? null : <Empty>{projectsError || (projectsHydrated ? "暂无画布" : "加载中…")}</Empty>}
             </Section>}
         </div>
         {folded ? <div className="flex shrink-0 justify-center pb-3"><button type="button" onClick={onToggle} aria-label="展开侧栏" title="展开侧栏" className="grid size-8 place-items-center rounded-md text-muted-foreground cursor-pointer transition hover:text-foreground"><PanelLeftOpen className="size-4" /></button></div> : null}

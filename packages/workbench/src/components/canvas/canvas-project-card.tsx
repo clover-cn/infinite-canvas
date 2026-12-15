@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { Check, Download, LoaderCircle, Pencil, Trash2, X } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 
@@ -9,12 +9,14 @@ import { useCanvasUiStore } from "@workbench/stores/canvas/use-canvas-ui-store";
 import { useProjectExport } from "@workbench/hooks/use-project-export";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { WorkStatusIndicator } from "@workbench/components/layout/work-status-indicator";
-import { clearWorkOutcome, useWorkStatus } from "@workbench/stores/use-work-status-store";
+import { useWorkStatus } from "@workbench/stores/use-work-status-store";
+import { useOpenCanvas } from "@workbench/hooks/use-open-canvas";
 
 export function CanvasProjectCard({ project, sharedWorkspaceName }: { project: CanvasProject; sharedWorkspaceName?: string }) {
     const exportProjects = useProjectExport();
-    const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
+    const { search } = useLocation();
+    const { openingId, openCanvas } = useOpenCanvas();
+    const opening = openingId === project.id;
     const { scope, renameProject } = useCanvasProjectActions(`project-card:${project.id}`);
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
     const editingId = useCanvasUiStore((state) => state.editingProjectId);
@@ -29,10 +31,7 @@ export function CanvasProjectCard({ project, sharedWorkspaceName }: { project: C
     const editing = editingId === project.id && !deletionStatus;
     const titleEdit = useRef<{ title: string; pending: boolean } | null>(editing ? { title: editingTitle, pending: false } : null);
     const selected = selectedIds.includes(project.id);
-    const open = () => {
-        clearWorkOutcome("canvas", project.id);
-        navigate(`/canvas/${project.id}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`);
-    };
+    const open = () => openCanvas(project.id, search);
     const beginTitleEditing = () => {
         titleEdit.current = { title: project.title, pending: false };
         startEditing(project.id, project.title);
@@ -75,14 +74,15 @@ export function CanvasProjectCard({ project, sharedWorkspaceName }: { project: C
                 ) : (
                     <button
                         type="button"
-                        className="min-w-0 cursor-pointer text-left"
+                        aria-busy={opening}
+                        className="min-w-0 cursor-pointer text-left aria-busy:cursor-progress"
                         onClick={(event) => {
                             event.stopPropagation();
                             open();
                         }}
                     >
                         <div className="flex min-w-0 items-center gap-2">
-                            <WorkStatusIndicator status={workStatus} />
+                            {opening ? <LoaderCircle aria-hidden className="size-4 shrink-0 motion-safe:animate-spin" /> : <WorkStatusIndicator status={workStatus} />}
                             <h2 className="min-w-0 truncate text-xl font-semibold">{project.title}</h2>
                         </div>
                         {sharedWorkspaceName && (
@@ -91,7 +91,7 @@ export function CanvasProjectCard({ project, sharedWorkspaceName }: { project: C
                             </p>
                         )}
                         <p className="mt-3 text-sm leading-6 text-stone-600 dark:text-stone-400">
-                            {deletionStatus === "pending" ? "正在删除画布…" : deletionStatus === "error" ? "删除未完成，请重试" : `${project.nodes.length} 个节点 · ${project.connections.length} 条连线`}
+                            {opening ? "正在打开画布…" : deletionStatus === "pending" ? "正在删除画布…" : deletionStatus === "error" ? "删除未完成，请重试" : `${project.nodes.length} 个节点 · ${project.connections.length} 条连线`}
                         </p>
                     </button>
                 )}

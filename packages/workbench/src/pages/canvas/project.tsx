@@ -124,8 +124,28 @@ export default function CanvasPage() {
     const { deleteProjects } = useCanvasProjectActions(`canvas-deletion:${projectId}`);
     const [opened, setOpened] = useState<{ project: CanvasProject; session: CanvasSession; reloadVersion: number } | null>(null);
     const openedRef = useRef<{ projectId: string; reloadVersion: number } | null>(null);
+    const [shellPainted, setShellPainted] = useState(false);
     useEffect(() => {
-        if (!hydrated || deletionStatus) return;
+        // 先让浏览器绘制加载提示，再执行大画布的同步初始化。后台窗口不等待绘制帧。
+        let frame: number;
+        const ready = () => {
+            cancelAnimationFrame(frame);
+            document.removeEventListener("visibilitychange", ready);
+            setShellPainted(true);
+        };
+        if (document.hidden) {
+            setShellPainted(true);
+            return;
+        }
+        frame = requestAnimationFrame(() => { frame = requestAnimationFrame(ready); });
+        document.addEventListener("visibilitychange", ready);
+        return () => {
+            cancelAnimationFrame(frame);
+            document.removeEventListener("visibilitychange", ready);
+        };
+    }, []);
+    useEffect(() => {
+        if (!shellPainted || !hydrated || deletionStatus) return;
         const project = useCanvasStore.getState().openProject(projectId);
         if (!project) { navigate("/canvas", { replace: true }); return; }
         // 外部同步重载或协同连接中不重置生成中节点，避免把其他设备正在生成的节点误判为刷新中断并写回覆盖。
@@ -145,7 +165,7 @@ export default function CanvasPage() {
         });
         setOpened({ project: restored, session, reloadVersion });
         return () => { leaveWorkTarget(); unregisterSession(); unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
-    }, [deletionStatus, exists, hydrated, navigate, projectId, reloadVersion]);
+    }, [deletionStatus, exists, hydrated, navigate, projectId, reloadVersion, shellPainted]);
     if (deletionStatus) return (
         <main className="flex h-full flex-col items-center justify-center gap-4 bg-background text-foreground">
             <p role="status">{deletionStatus === "pending" ? "正在删除画布…" : "画布尚未删除完成，请重试。"}</p>
