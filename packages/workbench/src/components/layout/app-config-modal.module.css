@@ -58,11 +58,13 @@
     position: relative;
     z-index: 1;
     flex-shrink: 0;
-    color: var(--workbench-message-error);
+    color: var(--channel-tertiary);
+    transition: color 150ms, background-color 150ms;
 }
-.channels .channelDelete:global([data-variant="ghost"]):hover {
+.channels .channelDelete:global([data-variant="ghost"]):hover,
+.channels .channelDelete:global([data-variant="ghost"]):focus-visible {
     color: var(--workbench-message-error);
-    background: color-mix(in srgb, var(--workbench-message-error) 8%, transparent);
+    background: color-mix(in srgb, var(--workbench-message-error) 10%, transparent);
 }
 .channelConfirmation :global([data-variant="destructive"]) {
     border: 1px solid transparent;
@@ -70,9 +72,10 @@
     background: var(--workbench-message-error);
 }
 .channelConfirmation :global([data-variant="destructive"]):hover { background: light-dark(#ff7875, #e86e6b); }
-.channels :global(.channel-models) .channelDelete:enabled:hover {
-    color: light-dark(#ff7875, #e86e6b);
-    background: light-dark(#fff2f0, #2c1618);
+.channels :global(.channel-models) .channelDelete:enabled:hover,
+.channels :global(.channel-models) .channelDelete:enabled:focus-visible {
+    color: var(--workbench-message-error);
+    background: color-mix(in srgb, var(--workbench-message-error) 10%, transparent);
 }
 
 .channelOption:hover,

@@ -87,21 +87,31 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
         </div>
         <div className="flex min-h-0 flex-1">
             <div data-channel-navigation className="settings-network generation-workspace-controls hidden w-48 shrink-0 flex-col border-r border-(--channel-line) lg:flex">
-                <div className="flex h-14 shrink-0 items-center justify-between px-4"><h2 className="m-0 text-sm font-semibold">渠道</h2><Button type="button" variant="ghost" size="xs" className="w-6 px-0!" aria-label="新增渠道" title="新增渠道" onClick={addChannel}><Plus aria-hidden className="size-4" /></Button></div>
-                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-2 pb-3">
+                <div className="flex h-13 shrink-0 items-center justify-between px-4"><h2 className="m-0 text-sm font-semibold">渠道</h2><Button type="button" variant="ghost" size="xs" className="w-6 px-0!" aria-label="新增渠道" title="新增渠道" onClick={addChannel}><Plus aria-hidden className="size-4" /></Button></div>
+                <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain px-2 pb-3">
                     {hasOfficial ? <>
                         <div className={styles.channelOption} data-active={officialSelected}>
                             <button type="button" className={`${styles.channelName} col-span-full flex cursor-pointer items-center justify-between gap-1.5 py-2 text-left text-sm font-medium`} aria-current={officialSelected} title="官方体验" onClick={() => chooseChannel(OFFICIAL_CHANNEL_ID)}>
                                 <span className="truncate">官方体验</span>
-                                <span className="shrink-0 rounded border border-(--channel-line) px-1.5 py-0.5 text-[10px] leading-none font-normal text-(--channel-secondary)">官方</span>
+                                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-none font-normal text-(--channel-secondary)">官方</span>
                             </button>
                         </div>
-                        <div className="border-t border-(--channel-line)" role="separator" />
+                        <div className="my-1 border-t border-(--channel-line)" role="separator" />
                     </> : null}
-                    {channels.map((channel) => <div key={channel.id} className={styles.channelOption} data-active={selectedChannel?.id === channel.id}>
-                        <button type="button" className={`${styles.channelName} cursor-pointer py-2 text-left text-sm font-medium`} aria-current={selectedChannel?.id === channel.id} title={channel.name} onClick={() => chooseChannel(channel.id)}>{channel.name}</button>
-                        <RemoveNavigationItem compact title="删除渠道" label={`删除渠道 ${channel.name}`} question={`删除渠道「${channel.name}」及其中的模型？`} onConfirm={() => deleteChannel(channel.id)} />
-                    </div>)}
+                    {channels.map((channel) => {
+                        const group = channel.groups[0];
+                        const ready = Boolean(channel.baseUrl && (group?.apiKey || group?.hasApiKey));
+                        const count = group?.models.length ?? 0;
+                        const active = selectedChannel?.id === channel.id;
+                        return <div key={channel.id} className={`${styles.channelOption} group`} data-active={active}>
+                            <button type="button" className={`${styles.channelName} flex cursor-pointer items-center gap-2 py-2 text-left text-sm font-medium`} aria-current={active} title={channel.name} onClick={() => chooseChannel(channel.id)}>
+                                <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${ready ? "bg-emerald-500" : "bg-muted-foreground/35"}`} />
+                                <span className="min-w-0 flex-1 truncate">{channel.name}</span>
+                                {count > 0 ? <span className="shrink-0 text-[11px] font-normal tabular-nums text-(--channel-tertiary)">{count}</span> : null}
+                            </button>
+                            <RemoveNavigationItem compact title="删除渠道" label={`删除渠道 ${channel.name}`} question={`删除渠道「${channel.name}」及其中的模型？`} onConfirm={() => deleteChannel(channel.id)} />
+                        </div>;
+                    })}
                 </div>
             </div>
             {officialSelected ? <OfficialTrialPanel
