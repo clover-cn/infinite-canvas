@@ -74,7 +74,56 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
     const activeView = useRef(false);
     useLayoutEffect(() => {
         activeView.current = true;
-        return () => {
+        const renderCloudCard = (script: CloudCallScript) => {
+        const localCopy = saved.find((item) => item.id === script.id);
+        const downloaded = Boolean(localCopy);
+        const hasUpdate = Boolean(localCopy && !isSameScriptContent(localCopy, script));
+        const active = Boolean(downloaded && script.id === current?.id);
+        const busy = downloadingId === script.id;
+        return <article key={script.id} data-active={active} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-(--channel-line) transition-colors duration-150 hover:bg-(--call-option-hover) data-[active=true]:bg-(--call-option-hover) motion-reduce:transition-none">
+            <button type="button" aria-label={downloaded ? `使用${script.name}` : `预览${script.name}，请先下载到本地`} aria-pressed={active} disabled={!downloaded} className="flex min-h-36 min-w-0 flex-1 cursor-pointer flex-col gap-3 rounded-t-xl p-4 text-left outline-(--channel-secondary) focus-visible:outline-1 focus-visible:outline-offset-[-2px] disabled:cursor-default" onClick={() => {
+                if (!localCopy) return;
+                onSelect({ ...model, capability: localCopy.capability, scriptId: localCopy.id });
+                dismiss();
+            }}>
+                <span className="flex w-full items-start gap-3">
+                    {script.logo ? <img src={modelIconUrl(script.logo)} alt="" className={`mt-0.5 size-6 shrink-0 object-contain ${script.invertInDark ? "dark:invert" : ""}`} /> : <CodeXml aria-hidden="true" className="mt-0.5 size-6 shrink-0" />}
+                    <span className="min-w-0 flex-1">
+                        <span className="block text-[13px] font-semibold leading-5 [overflow-wrap:anywhere]">{script.name}</span>
+                        <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] leading-4 text-(--channel-secondary)">
+                            <span>{modelCapabilityLabels[script.capability]}</span><span aria-hidden="true">·</span><span>云端</span>
+                        </span>
+                    </span>
+                </span>
+                <span className="max-w-full text-xs leading-5 whitespace-pre-line text-(--channel-secondary) [overflow-wrap:anywhere]">{script.description || "暂无说明"}</span>
+            </button>
+            <div className="mx-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-(--channel-line) py-2">
+                <span className="flex shrink-0 items-center gap-1 text-[11px] text-(--channel-secondary)">
+                    {active ? <><Check aria-hidden="true" className="size-3.5" />当前使用</> : hasUpdate ? "有更新" : downloaded ? <><Check aria-hidden="true" className="size-3.5" />已下载</> : "未下载"}
+                </span>
+                <div className="-mr-1 ml-auto flex items-center gap-0.5">
+                    {!downloaded ? (
+                        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void downloadCloudScript(script, false)}>
+                            {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <Download aria-hidden className="size-3.5" />}
+                            下载到本地
+                        </Button>
+                    ) : hasUpdate ? (
+                        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void downloadCloudScript(script, true)}>
+                            {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden className="size-3.5" />}
+                            更新到本地
+                        </Button>
+                    ) : !active && localCopy ? (
+                        <Button type="button" size="xs" variant="ghost" onClick={() => {
+                            onSelect({ ...model, capability: localCopy.capability, scriptId: localCopy.id });
+                            dismiss();
+                        }}>使用</Button>
+                    ) : null}
+                </div>
+            </div>
+        </article>;
+    };
+
+    return () => {
             activeView.current = false;
             cloudAbort.current?.abort();
         };
@@ -99,8 +148,8 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
         }
     }, [cloudAvailable]);
     useEffect(() => {
-        if (category === "cloud" && cloudAvailable && !cloudLoaded && !cloudLoading) void loadCloudScripts();
-    }, [category, cloudAvailable, cloudLoaded, cloudLoading, loadCloudScripts]);
+        if (cloudAvailable) void loadCloudScripts();
+    }, [cloudAvailable, loadCloudScripts]);
     const dismiss = () => {
         dismissed.current = true;
         activeView.current = false;
@@ -121,6 +170,10 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
     const current = options.find((option) => option.id === selected && option.capability === model.capability);
     const visible = options.filter((option) => option.capability === capability && (category === "all" || sourceOf(option.id) === category) && `${option.name} ${option.description}`.toLowerCase().includes(search.toLowerCase()));
     const visibleCloud = cloudScripts.filter((option) => option.capability === capability && `${option.name} ${option.description}`.toLowerCase().includes(search.toLowerCase()));
+    const cloudById = new Map(cloudScripts.map((script) => [script.id, script]));
+    const localIds = new Set(options.map((option) => option.id));
+    // 「全部」合并展示尚未下载的云端脚本，避免与已下载到本地的脚本重复显示。
+    const undownloadedCloud = category === "all" ? visibleCloud.filter((script) => !localIds.has(script.id)) : [];
     const categoryOptions: readonly ScriptCategory[] = cloudAvailable ? ["all", "builtin", "plugin", "custom", "cloud"] : ["all", "builtin", "plugin", "custom"];
     const downloadCloudScript = async (script: CloudCallScript, isUpdate: boolean) => {
         setDownloadingId(script.id);
@@ -182,6 +235,55 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
         } catch {
             if (activeView.current) toast.error("脚本列表未保存，请重试", workbenchMessageOptions.error);
         }
+    };
+
+    const renderCloudCard = (script: CloudCallScript) => {
+        const localCopy = saved.find((item) => item.id === script.id);
+        const downloaded = Boolean(localCopy);
+        const hasUpdate = Boolean(localCopy && !isSameScriptContent(localCopy, script));
+        const active = Boolean(downloaded && script.id === current?.id);
+        const busy = downloadingId === script.id;
+        return <article key={script.id} data-active={active} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-(--channel-line) transition-colors duration-150 hover:bg-(--call-option-hover) data-[active=true]:bg-(--call-option-hover) motion-reduce:transition-none">
+            <button type="button" aria-label={downloaded ? `使用${script.name}` : `预览${script.name}，请先下载到本地`} aria-pressed={active} disabled={!downloaded} className="flex min-h-36 min-w-0 flex-1 cursor-pointer flex-col gap-3 rounded-t-xl p-4 text-left outline-(--channel-secondary) focus-visible:outline-1 focus-visible:outline-offset-[-2px] disabled:cursor-default" onClick={() => {
+                if (!localCopy) return;
+                onSelect({ ...model, capability: localCopy.capability, scriptId: localCopy.id });
+                dismiss();
+            }}>
+                <span className="flex w-full items-start gap-3">
+                    {script.logo ? <img src={modelIconUrl(script.logo)} alt="" className={`mt-0.5 size-6 shrink-0 object-contain ${script.invertInDark ? "dark:invert" : ""}`} /> : <CodeXml aria-hidden="true" className="mt-0.5 size-6 shrink-0" />}
+                    <span className="min-w-0 flex-1">
+                        <span className="block text-[13px] font-semibold leading-5 [overflow-wrap:anywhere]">{script.name}</span>
+                        <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] leading-4 text-(--channel-secondary)">
+                            <span>{modelCapabilityLabels[script.capability]}</span><span aria-hidden="true">·</span><span>云端</span>
+                        </span>
+                    </span>
+                </span>
+                <span className="max-w-full text-xs leading-5 whitespace-pre-line text-(--channel-secondary) [overflow-wrap:anywhere]">{script.description || "暂无说明"}</span>
+            </button>
+            <div className="mx-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-(--channel-line) py-2">
+                <span className="flex shrink-0 items-center gap-1 text-[11px] text-(--channel-secondary)">
+                    {active ? <><Check aria-hidden="true" className="size-3.5" />当前使用</> : hasUpdate ? "有更新" : downloaded ? <><Check aria-hidden="true" className="size-3.5" />已下载</> : "未下载"}
+                </span>
+                <div className="-mr-1 ml-auto flex items-center gap-0.5">
+                    {!downloaded ? (
+                        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void downloadCloudScript(script, false)}>
+                            {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <Download aria-hidden className="size-3.5" />}
+                            下载到本地
+                        </Button>
+                    ) : hasUpdate ? (
+                        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void downloadCloudScript(script, true)}>
+                            {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden className="size-3.5" />}
+                            更新到本地
+                        </Button>
+                    ) : !active && localCopy ? (
+                        <Button type="button" size="xs" variant="ghost" onClick={() => {
+                            onSelect({ ...model, capability: localCopy.capability, scriptId: localCopy.id });
+                            dismiss();
+                        }}>使用</Button>
+                    ) : null}
+                </div>
+            </div>
+        </article>;
     };
 
     return (
@@ -260,64 +362,19 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
                                         )}
                                         {!cloudError && visibleCloud.length > 0 && (
                                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                                                {visibleCloud.map((script) => {
-                                                    const localCopy = saved.find((item) => item.id === script.id);
-                                                    const downloaded = Boolean(localCopy);
-                                                    const hasUpdate = Boolean(localCopy && !isSameScriptContent(localCopy, script));
-                                                    const active = Boolean(downloaded && script.id === current?.id);
-                                                    const busy = downloadingId === script.id;
-                                                    return <article key={script.id} data-active={active} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-(--channel-line) transition-colors duration-150 hover:bg-(--call-option-hover) data-[active=true]:bg-(--call-option-hover) motion-reduce:transition-none">
-                                                        <button type="button" aria-label={downloaded ? `使用${script.name}` : `预览${script.name}，请先下载到本地`} aria-pressed={active} disabled={!downloaded} className="flex min-h-36 min-w-0 flex-1 cursor-pointer flex-col gap-3 rounded-t-xl p-4 text-left outline-(--channel-secondary) focus-visible:outline-1 focus-visible:outline-offset-[-2px] disabled:cursor-default" onClick={() => {
-                                                            if (!localCopy) return;
-                                                            onSelect({ ...model, capability: localCopy.capability, scriptId: localCopy.id });
-                                                            dismiss();
-                                                        }}>
-                                                            <span className="flex w-full items-start gap-3">
-                                                                {script.logo ? <img src={modelIconUrl(script.logo)} alt="" className={`mt-0.5 size-6 shrink-0 object-contain ${script.invertInDark ? "dark:invert" : ""}`} /> : <CodeXml aria-hidden="true" className="mt-0.5 size-6 shrink-0" />}
-                                                                <span className="min-w-0 flex-1">
-                                                                    <span className="block text-[13px] font-semibold leading-5 [overflow-wrap:anywhere]">{script.name}</span>
-                                                                    <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] leading-4 text-(--channel-secondary)">
-                                                                        <span>{modelCapabilityLabels[script.capability]}</span><span aria-hidden="true">·</span><span>云端</span>
-                                                                    </span>
-                                                                </span>
-                                                            </span>
-                                                            <span className="max-w-full text-xs leading-5 whitespace-pre-line text-(--channel-secondary) [overflow-wrap:anywhere]">{script.description || "暂无说明"}</span>
-                                                        </button>
-                                                        <div className="mx-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-(--channel-line) py-2">
-                                                            <span className="flex shrink-0 items-center gap-1 text-[11px] text-(--channel-secondary)">
-                                                                {active ? <><Check aria-hidden="true" className="size-3.5" />当前使用</> : hasUpdate ? "有更新" : downloaded ? <><Check aria-hidden="true" className="size-3.5" />已下载</> : "未下载"}
-                                                            </span>
-                                                            <div className="-mr-1 ml-auto flex items-center gap-0.5">
-                                                                {!downloaded ? (
-                                                                    <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void downloadCloudScript(script, false)}>
-                                                                        {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <Download aria-hidden className="size-3.5" />}
-                                                                        下载到本地
-                                                                    </Button>
-                                                                ) : hasUpdate ? (
-                                                                    <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void downloadCloudScript(script, true)}>
-                                                                        {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden className="size-3.5" />}
-                                                                        更新到本地
-                                                                    </Button>
-                                                                ) : !active && localCopy ? (
-                                                                    <Button type="button" size="xs" variant="ghost" onClick={() => {
-                                                                        onSelect({ ...model, capability: localCopy.capability, scriptId: localCopy.id });
-                                                                        dismiss();
-                                                                    }}>使用</Button>
-                                                                ) : null}
-                                                            </div>
-                                                        </div>
-                                                    </article>;
-                                                })}
+                                                {visibleCloud.map(renderCloudCard)}
                                             </div>
                                         )}
                                     </>
                                 ) : (
                                     <>
-                                        {!visible.length && <ListEmpty className="" text="没有找到匹配的调用方式，请调整关键词、分类或模型类型" />}
+                                        {!visible.length && !undownloadedCloud.length && <ListEmpty className="" text="没有找到匹配的调用方式，请调整关键词、分类或模型类型" />}
                                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                                             {visible.map((option) => {
                                                 const active = option.id === current?.id;
                                                 const source = sourceOf(option.id), readonly = source !== "custom";
+                                                const cloudMatch = source === "custom" ? cloudById.get(option.id) : undefined;
+                                                const hasCloudUpdate = Boolean(cloudMatch && !isSameScriptContent(option, cloudMatch));
                                                 const inUse = option.id === selected || channels.some((channel) => channel.groups.some((group) => group.models.some((item) => (item.scriptId ?? defaultCallScriptId(item.name, item.capability)) === option.id)));
                                                 return <article key={option.id} data-active={active} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-(--channel-line) transition-colors duration-150 hover:bg-(--call-option-hover) data-[active=true]:bg-(--call-option-hover) motion-reduce:transition-none">
                                                     <button type="button" aria-label={`使用${option.name}`} aria-pressed={active} disabled={!option.source} className="flex min-h-36 min-w-0 flex-1 cursor-pointer flex-col gap-3 rounded-t-xl p-4 text-left outline-(--channel-secondary) focus-visible:outline-1 focus-visible:outline-offset-[-2px] disabled:cursor-not-allowed disabled:opacity-50" onClick={() => { onSelect({ ...model, capability: option.capability, scriptId: option.id }); dismiss(); }}>
@@ -326,7 +383,7 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
                                                             <span className="min-w-0 flex-1">
                                                                 <span className="block text-[13px] font-semibold leading-5 [overflow-wrap:anywhere]">{option.name}</span>
                                                                 <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] leading-4 text-(--channel-secondary)">
-                                                                    <span>{modelCapabilityLabels[option.capability]}</span><span aria-hidden="true">·</span><span>{{ builtin: "内置", plugin: "插件", custom: "自定义" }[source]}</span>
+                                                                    <span>{modelCapabilityLabels[option.capability]}</span><span aria-hidden="true">·</span><span>{{ builtin: "内置", plugin: "插件", custom: cloudMatch ? "云端" : "自定义" }[source]}</span>
                                                                 </span>
                                                             </span>
                                                         </span>
@@ -335,6 +392,12 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
                                                     <div className="mx-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-(--channel-line) py-2">
                                                         <span className="flex shrink-0 items-center gap-1 text-[11px] text-(--channel-secondary)">{active && <><Check aria-hidden="true" className="size-3.5" />当前使用</>}</span>
                                                         <div className="-mr-1 ml-auto flex items-center gap-0.5">
+                                                            {hasCloudUpdate && cloudMatch && (
+                                                                <Button type="button" size="xs" variant="ghost" disabled={downloadingId === cloudMatch.id} onClick={() => void downloadCloudScript(cloudMatch, true)}>
+                                                                    {downloadingId === cloudMatch.id ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden className="size-3.5" />}
+                                                                    更新
+                                                                </Button>
+                                                            )}
                                                             <Button type="button" size="xs" variant="ghost" onClick={(event) => {
                                                                 editorTrigger.current = event.currentTarget;
                                                                 setEditing(readonly ? { ...option, id: nanoid(), name: `${option.name}（自定义）` } : option);
@@ -347,6 +410,7 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
                                                     </div>
                                                 </article>;
                                             })}
+                                            {undownloadedCloud.map(renderCloudCard)}
                                             <button type="button" className="col-span-full flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-(--channel-line) bg-transparent px-4 py-3 text-xs text-(--channel-secondary) transition-colors duration-150 hover:bg-(--call-option-hover) focus-visible:outline-1 focus-visible:outline-offset-[-2px] motion-reduce:transition-none" onClick={(event) => {
                                                 editorTrigger.current = event.currentTarget;
                                                 setEditing({ id: nanoid(), name: "", description: "", capability, source: createCallScriptSource(capability) });
