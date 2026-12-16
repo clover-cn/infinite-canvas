@@ -313,13 +313,14 @@
 
     .prompt-filter-tag {
         margin: 0;
-        border: 1px solid transparent;
-        border-radius: 4px;
-        padding: 0 7px;
+        border: 1px solid var(--prompt-card-border, var(--border));
+        border-radius: 9999px;
+        padding: 4px 12px;
         cursor: pointer;
+        background: var(--prompt-panel, var(--card));
         color: var(--workbench-elevated-text);
         font-family: -apple-system, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-        font-size: 12px;
+        font-size: 13px;
         line-height: 20px;
         transition:
             background 0.15s ease,
@@ -329,23 +330,25 @@
     }
 
     .prompt-filter-tag:hover {
-        background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 12%));
+        background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 10%));
+        border-color: light-dark(rgb(0 0 0 / 16%), rgb(255 255 255 / 20%));
         color: var(--prompt-accent);
     }
 
     .prompt-filter-tag.is-active {
+        border-color: transparent;
         background: var(--prompt-accent);
         color: var(--prompt-accent-text);
-        font-weight: 600;
+        font-weight: 500;
     }
-    .prompt-filter-tag.is-active:hover { background: var(--prompt-accent-hover); }
+    .prompt-filter-tag.is-active:hover { background: var(--prompt-accent-hover); border-color: transparent; }
 
     .dark .prompt-filter-tag.is-active {
         box-shadow:
-            0 0 0 1px rgba(255, 255, 255, 0.18),
-            0 6px 18px rgba(0, 0, 0, 0.22);
+            0 0 0 1px rgba(255, 255, 255, 0.14),
+            0 4px 12px rgba(0, 0, 0, 0.22);
         color: #0c0a09 !important;
-        font-weight: 700;
+        font-weight: 600;
     }
 
     .thin-scrollbar {

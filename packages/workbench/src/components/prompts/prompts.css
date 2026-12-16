@@ -22,23 +22,24 @@
 
 .prompt-card {
     border: 1px solid var(--prompt-card-border);
-    border-radius: 8px;
+    border-radius: 14px;
     background: var(--prompt-panel);
     color: var(--workbench-elevated-text);
     font-size: 14px;
     line-height: 22px;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .prompt-card:hover {
-    box-shadow: 0 1px 2px -2px rgb(0 0 0 / 16%), 0 3px 6px rgb(0 0 0 / 12%), 0 5px 12px 4px rgb(0 0 0 / 9%);
+    border-color: var(--prompt-border);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 9%);
 }
 
-.dark .prompt-card:hover { box-shadow: 0 1px 2px -2px rgb(255 255 255 / 3%), 0 3px 6px rgb(255 255 255 / 2.4%), 0 5px 12px 4px rgb(255 255 255 / 2%); }
+.dark .prompt-card:hover { box-shadow: 0 8px 24px rgb(0 0 0 / 32%); }
 
 .prompt-card-cover {
-    width: calc(100% + 2px);
-    margin: -1px -1px 0;
-    border-radius: 8px 8px 0 0;
+    width: 100%;
+    overflow: hidden;
 }
 
 .prompt-detail-tag {
@@ -58,9 +59,9 @@
 .prompt-detail [data-variant="outline"] { border-color: var(--prompt-border); color: inherit; background: var(--prompt-panel); }
 .prompt-detail [data-variant="outline"]:hover { border-color: var(--prompt-accent-hover); color: var(--prompt-accent-hover); }
 .prompt-card [data-slot="button"] { gap: 8px; padding: 0 7px; border: 1px solid transparent; border-radius: 4px; font-size: 14px; font-weight: 400; line-height: 22px; cursor: pointer; }
-.prompt-search { border-color: var(--prompt-border); background: var(--prompt-panel); color: var(--workbench-elevated-text); }
+.prompt-search { border-color: var(--prompt-border); background: var(--prompt-panel); color: var(--workbench-elevated-text); transition: border-color 0.15s ease; }
 .prompt-search:hover { border-color: light-dark(rgb(23 23 23 / 24%), rgb(250 250 249 / 24%)); }
-.prompt-search:focus-within { border-color: light-dark(rgb(23 23 23 / 38%), rgb(250 250 249 / 38%)); }
+.prompt-search:focus-within { border-color: var(--prompt-accent); }
 :root[data-workbench-palette] .prompt-search:is(:hover, :focus-within) { border-color: var(--border); }
-.prompt-search input { height: 24px; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 16px; line-height: 24px; box-shadow: none; }
-.prompt-search input::placeholder { color: light-dark(rgb(0 0 0 / 25%), rgb(255 255 255 / 25%)); }
+.prompt-search input { height: 22px; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 13px; line-height: 22px; box-shadow: none; }
+.prompt-search input::placeholder { color: light-dark(rgb(0 0 0 / 40%), rgb(255 255 255 / 40%)); }
