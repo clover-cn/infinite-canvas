@@ -10,7 +10,7 @@ import styles from "./app-config-modal.module.css";
 
 export type FetchedModelList = { models: string[]; trigger: HTMLButtonElement; signal: AbortSignal };
 
-export function ModelSelectModal({ group, models, trigger, signal, onConfirm, onClose }: FetchedModelList & { group: ModelGroup; onConfirm: (names: string[]) => void; onClose: () => void }) {
+export function ModelSelectModal({ channelName, group, models, trigger, signal, onConfirm, onClose }: FetchedModelList & { channelName?: string; group: ModelGroup; onConfirm: (names: string[]) => void; onClose: () => void }) {
     const dismissed = useRef(false);
     const searchInput = useRef<HTMLInputElement>(null);
     const container = trigger.closest<HTMLElement>('[role="dialog"]');
@@ -56,7 +56,7 @@ export function ModelSelectModal({ group, models, trigger, signal, onConfirm, on
                             }
                         }}>
                         <Dialog.Close aria-label="关闭" className="absolute top-3 right-3 grid size-8 cursor-pointer place-items-center rounded text-(--channel-tertiary) hover:bg-muted hover:text-foreground"><X aria-hidden className="size-4" /></Dialog.Close>
-                        <Dialog.Title className="mb-2 pr-7 text-base leading-6 font-semibold [overflow-wrap:anywhere]">{group.name} · 选择模型</Dialog.Title>
+                        <Dialog.Title className="mb-2 pr-7 text-base leading-6 font-semibold [overflow-wrap:anywhere]">{channelName || group.name} · 选择模型</Dialog.Title>
                         <div className="flex max-h-[62vh] flex-col gap-4">
                             <div className="settings-network-field flex shrink-0 items-center gap-1">
                                 <Search aria-hidden className="size-4 shrink-0 text-(--channel-tertiary)" />

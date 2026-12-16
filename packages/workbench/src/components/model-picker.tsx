@@ -191,5 +191,6 @@ function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
 
 function modelProviderLabel(config: AiConfig, model: string) {
     const found = findGroupModel(config, model);
-    return found ? `${found.channel.name}-${found.group.name}` : "";
+    if (!found) return "";
+    return isTrialModel(model) ? `${found.channel.name} · ${found.group.name}` : found.channel.name;
 }

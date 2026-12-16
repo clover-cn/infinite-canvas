@@ -187,7 +187,7 @@ export function getModelConfigIssue(config: AiConfig, value: string, scripts: Ca
     else if (script.capability !== model.capability) reason = "scriptCapabilityMismatch";
     else if (!script.source) reason = "scriptEmpty";
     else return null;
-    return { message: ({ "modelRequired": "尚未选择模型，请关闭设置，在生成面板选择模型后重新发送。", "groupUnavailable": `模型「${name}」原来使用的渠道或分组已不存在，请在生成面板重新选择。`, "modelUnavailable": `当前分组无法确定模型「${name}」，请添加该模型，或在生成面板重新选择对应分组的模型。`, "baseUrlRequired": `渠道「${channel?.name}」未填写服务地址，请编辑该渠道并填写服务地址。`, "apiKeyRequired": `分组「${group?.name}」未填写密钥，请编辑该分组并填写 API Key。`, "scriptRequired": `模型「${name}」尚未选择调用方式，请在渠道设置中选择。`, "scriptUnavailable": `模型「${name}」所选调用方式已被删除或不可用，请在渠道设置中重新选择。`, "scriptCapabilityMismatch": `模型「${name}」所选调用方式与模型用途不匹配，请在渠道设置中重新选择。`, "scriptEmpty": `模型「${name}」所选调用方式没有内容，请重新选择或补全调用脚本。` } as Record<string, string>)[reason], channelId: channel?.id, groupId: group?.id };
+    return { message: ({ "modelRequired": "尚未选择模型，请关闭设置，在生成面板选择模型后重新发送。", "groupUnavailable": `模型「${name}」原来使用的渠道已不存在，请在生成面板重新选择。`, "modelUnavailable": `当前渠道无法确定模型「${name}」，请添加该模型，或在生成面板重新选择对应渠道的模型。`, "baseUrlRequired": `渠道「${channel?.name}」未填写服务地址，请编辑该渠道并填写服务地址。`, "apiKeyRequired": `渠道「${channel?.name}」未填写密钥，请编辑该渠道并填写 API Key。`, "scriptRequired": `模型「${name}」尚未选择调用方式，请在渠道设置中选择。`, "scriptUnavailable": `模型「${name}」所选调用方式已被删除或不可用，请在渠道设置中重新选择。`, "scriptCapabilityMismatch": `模型「${name}」所选调用方式与模型用途不匹配，请在渠道设置中重新选择。`, "scriptEmpty": `模型「${name}」所选调用方式没有内容，请重新选择或补全调用脚本。` } as Record<string, string>)[reason], channelId: channel?.id, groupId: group?.id };
 }
 
 export const useConfigStore = create<ConfigStore>()(persist(
@@ -311,7 +311,8 @@ export function modelOptionLabel(config: AiConfig, value: string) {
     const decoded = decodeGroupModel(value);
     if (!decoded) return value;
     const target = findGroupModel(config, value);
-    return target ? `${decoded.model}（${target.channel.name} / ${target.group.name}）` : decoded.model;
+    if (!target) return decoded.model;
+    return trialPoolId(decoded.groupId) ? `${decoded.model}（${target.channel.name} / ${target.group.name}）` : `${decoded.model}（${target.channel.name}）`;
 }
 
 export function modelOptionsFromChannels(channels: ModelChannel[]) {
@@ -387,7 +388,7 @@ export function loadChannelConfig(readOnly = false) {
     return ready;
 }
 
-/** 地址栏带 baseUrl 与 apiKey 时补齐渠道与分组，读取后立即从地址栏移除；模型由渠道设置面板自动拉取。 */
+/** 地址栏带 baseUrl 与 apiKey 时补齐渠道，读取后立即从地址栏移除；模型由渠道设置面板自动拉取。 */
 async function importChannelFromUrl() {
     const params = new URLSearchParams(location.search);
     const baseUrl = (params.get("baseUrl") ?? params.get("baseurl"))?.replace(/\/+$/, "");
@@ -398,9 +399,9 @@ async function importChannelFromUrl() {
     if (apiKey) toast.warning("温馨提示：您的密钥出现在了网页地址中，建议使用完后轮换密钥，避免泄漏。", { ...workbenchMessageOptions.warning, duration: 15000 });
     const current = useConfigStore.getState().config.channels;
     const existing = current.find((item) => item.baseUrl.replace(/\/+$/, "") === baseUrl);
-    const sameKey = existing?.groups.find((item) => item.apiKey === apiKey);
-    if (existing && (!apiKey || sameKey)) {
-        useConfigStore.setState({ isConfigOpen: true, configSelection: { tab: "builtin:channels", channelId: existing.id, groupId: sameKey?.id ?? existing.groups[0]?.id } });
+    const existingGroup = existing?.groups[0];
+    if (existing && (!apiKey || existingGroup?.apiKey === apiKey)) {
+        useConfigStore.setState({ isConfigOpen: true, configSelection: { tab: "builtin:channels", channelId: existing.id, groupId: existingGroup?.id } });
         return;
     }
     let host: string[];
@@ -410,10 +411,18 @@ async function importChannelFromUrl() {
         toast.error("链接中的服务地址无效，需要以 http:// 或 https:// 开头。", workbenchMessageOptions.error);
         return;
     }
-    const channel = existing ?? createModelChannel({ name: host.at(-2) ?? host[0], baseUrl });
-    const group = createModelGroup({ name: `分组 ${channel.groups.length + 1}`, apiKey: apiKey ?? "", hasApiKey: Boolean(apiKey) });
-    const next = { ...channel, groups: [...channel.groups, group] };
-    void updateChannels(existing ? current.map((item) => item === existing ? next : item) : [...current, next]);
+    if (existing && existingGroup && !existingGroup.apiKey && !existingGroup.hasApiKey) {
+        const updatedGroup = { ...existingGroup, apiKey: apiKey ?? "", hasApiKey: Boolean(apiKey) };
+        const next = { ...existing, groups: [updatedGroup] };
+        void updateChannels(current.map((item) => item === existing ? next : item));
+        useConfigStore.setState({ isConfigOpen: true, configSelection: { tab: "builtin:channels", channelId: existing.id, groupId: updatedGroup.id }, autoFetchGroupId: apiKey ? updatedGroup.id : null });
+        return;
+    }
+    const baseName = host.at(-2) ?? host[0];
+    const sameNameCount = current.filter((item) => item.name === baseName || item.name.startsWith(`${baseName} `)).length;
+    const group = createModelGroup({ name: "默认分组", apiKey: apiKey ?? "", hasApiKey: Boolean(apiKey) });
+    const channel = createModelChannel({ name: sameNameCount ? `${baseName} ${sameNameCount + 1}` : baseName, baseUrl, groups: [group] });
+    void updateChannels([...current, channel]);
     useConfigStore.setState({ isConfigOpen: true, configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: group.id }, autoFetchGroupId: apiKey ? group.id : null });
 }
 

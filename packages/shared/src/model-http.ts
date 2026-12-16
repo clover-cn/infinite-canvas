@@ -4,7 +4,7 @@ import type { ModelCallUpstream } from "./model-calls.js";
 import type { CallScript } from "./models.js";
 
 export const modelErrorMessages = {
-    MODEL_LIST_AUTH: "无法获取模型列表，请检查分组密钥和访问权限。",
+    MODEL_LIST_AUTH: "无法获取模型列表，请检查 API Key 和访问权限。",
     MODEL_LIST_LIMITED: "获取模型列表的请求过于频繁或额度不足，请稍后重试。",
     MODEL_LIST_CONNECTION: "无法连接模型服务，请检查渠道地址和网络后重试。",
     MODEL_PROXY: "本次请求使用了本地代理，但无法连接。请启动本地代理，或在设置的「本地代理」中关闭代理模式后重试。",
