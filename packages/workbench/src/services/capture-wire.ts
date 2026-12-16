@@ -2,13 +2,14 @@ import { aesGcmDecrypt, aesGcmEncrypt, fromHex, fromBase64Url, toBase64Url } fro
 import { cloudServerAddress } from "./cloud-runtime";
 import { captureCall, getLanSyncStatus } from "./storage/lan-sync";
 import { storage } from "./storage/runtime";
-import { directLinks } from "./capture-direct";
+import { CaptureDirect, captureRouteChanges, directLinks } from "./capture-direct";
+import type { PeerCapability } from "@infinite-canvas/shared/peer";
 import type { CaptureResult, CaptureTarget, CaptureTransfer } from "@infinite-canvas/shared/capture";
 
 export type CloudPeer = { room: string; id: string; account: string; address: string; token: string };
-export type CapturePacket = { path: string; data?: CaptureTransfer; session?: string; offset?: number; part?: string; mime?: string; last?: boolean; answer?: string };
-export type Envelope = { id: string; device: string; payload: string };
-export type Answer = { error?: string; value?: unknown; target?: CaptureTarget; part?: string; mime?: string; last?: boolean };
+export type CapturePacket = { path: string; data?: CaptureTransfer; session?: string; offset?: number; part?: string; mime?: string; last?: boolean; answer?: string; offer?: string };
+export type Envelope = { id: string; device: string; payload: string; login?: string };
+export type Answer = { error?: string; direct?: PeerCapability; value?: unknown; target?: CaptureTarget; part?: string; mime?: string; last?: boolean };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -29,7 +30,15 @@ function check(peer: CloudPeer) {
 
 async function exchange(peer: CloudPeer, packet: CapturePacket, signal?: AbortSignal) {
     const link = directLinks.get(peer.id);
-    if (link?.open && packet.path !== "pair") return link.exchange(packet, signal);
+    if (peer.token) check(peer);
+    if (link?.open && packet.path !== "pair" && packet.path !== "direct") {
+        try { return await link.exchange(packet, signal); }
+        catch (error) {
+            signal?.throwIfAborted();
+            // 仅连接中断时沿用原分片/投送 ID 重发；业务拒绝不降级。
+            if (!peer.token || link.open) throw error;
+        }
+    }
     check(peer);
     const id = crypto.randomUUID();
     const context = peer.room + ":" + peer.id + ":" + id;
@@ -64,27 +73,69 @@ export async function cloudCaptureRequest(peer: CloudPeer, path: string, data?: 
         }
     }
     if (path.startsWith("results/")) {
-        const parts: Uint8Array<ArrayBuffer>[] = [];
-        for (let offset = 0; ; offset += partBytes) {
-            const answer = await exchange(peer, { path, offset }, signal);
-            if (!answer.part) throw new Error("原件已失效");
-            parts.push(fromBase64Url(answer.part));
-            if (answer.last) return new Response(new Blob(parts, { type: answer.mime }));
-        }
+        let offset = 0;
+        const first = await exchange(peer, { path, offset }, signal);
+        if (!first.part) throw new Error("原件已失效");
+        const mime = first.mime ?? "application/octet-stream";
+        return new Response(new ReadableStream<Uint8Array<ArrayBuffer>>({
+            async pull(out) {
+                const answer = offset === 0 ? first : await exchange(peer, { path, offset }, signal);
+                if (!answer.part) throw new Error("原件已失效");
+                const bytes = fromBase64Url(answer.part);
+                offset += bytes.byteLength;
+                out.enqueue(bytes);
+                if (answer.last) out.close();
+            },
+        }), { headers: { "Content-Type": mime } });
     }
     const answer = await exchange(peer, { path, data: data as CaptureTransfer }, signal);
     return Response.json(answer.value ?? null);
 }
 
+function negotiate(peer: CloudPeer, capability: PeerCapability, signal: AbortSignal) {
+    if (typeof RTCPeerConnection === "undefined" || directLinks.has(peer.id) || signal.aborted) return;
+    const changed = () => captureRouteChanges.dispatchEvent(new Event("change"));
+    const link = new CaptureDirect(peer.id, open => {
+        if (!open && directLinks.get(peer.id) === link) directLinks.delete(peer.id);
+    }, undefined, capability, changed);
+    directLinks.set(peer.id, link);
+    changed();
+    void link.describe().then(async offer => {
+        if (directLinks.get(peer.id) !== link) return;
+        const reply = await exchange(peer, { path: "direct", session: capability.id, offer }, signal);
+        if (typeof reply.value !== "string" || signal.aborted) throw new Error();
+        await link.accept(reply.value);
+    }).catch(() => link.close());
+}
+
 export async function watchCaptureResults(peer: CloudPeer, signal: AbortSignal, update: (rows: CaptureResult[], target: CaptureTarget) => void) {
-    while (!signal.aborted) {
-        const link = directLinks.get(peer.id);
-        const direct = link?.open;
-        const reply = await exchange(peer, { path: "results" }, signal);
-        signal.throwIfAborted();
-        if (!reply.target || !Array.isArray(reply.value)) throw new Error("请刷新接收画布");
-        update(reply.value, reply.target);
-        if (direct) await link.wait(reply.version, signal);
-        else await captureCall(peer.room, "wait/" + reply.version, undefined, signal);
+    const stopDirect = () => { if (peer.token) directLinks.get(peer.id)?.close(); };
+    signal.addEventListener("abort", stopDirect, { once: true });
+    try {
+        while (!signal.aborted) {
+            const link = directLinks.get(peer.id);
+            const direct = link?.open;
+            const reply = await exchange(peer, { path: "results" }, signal);
+            signal.throwIfAborted();
+            if (!reply.target || !Array.isArray(reply.value)) throw new Error("请刷新接收画布");
+            update(reply.value, reply.target);
+            if (peer.token && reply.direct?.protocol === "canvas-peer-v1") {
+                try { negotiate(peer, reply.direct, signal); } catch { /* 不支持 WebRTC：继续使用云中转 */ }
+            }
+            if (!peer.token) {
+                if (!link?.open) throw new Error("局域网已断开");
+                await link.wait(reply.version, signal);
+            } else if (direct && link.open) {
+                // 保留已鉴权的等待请求，服务端沿用原心跳复查登录状态；不经过云端发送素材。
+                const stop = new AbortController();
+                const wait = AbortSignal.any([signal, stop.signal]);
+                try {
+                    await Promise.race([link.wait(reply.version, wait), captureCall(peer.room, "wait/live", undefined, wait)]);
+                } finally { stop.abort(); }
+            } else await captureCall(peer.room, "wait/" + reply.version, undefined, signal);
+        }
+    } finally {
+        signal.removeEventListener("abort", stopDirect);
+        if (!signal.aborted) stopDirect();
     }
 }

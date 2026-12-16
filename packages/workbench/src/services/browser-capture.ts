@@ -1,3 +1,4 @@
+import type { PeerCapability } from "@infinite-canvas/shared/peer";
 import { CaptureDirect, captureQr } from "./capture-direct";
 import { createParser } from "eventsource-parser";
 import type { CaptureDevice, CaptureReceipt, CaptureResult, CaptureSelection, CaptureTarget, CaptureTransfer } from "@infinite-canvas/shared/capture";
@@ -7,9 +8,9 @@ import { storage } from "./storage/runtime";
 import { saveImageBlob, imageBlobDimensions } from "./image-storage";
 import { partBytes, seal, unseal, type CapturePacket, type Envelope } from "./capture-wire";
 
-type Peer = CaptureDevice & { token: string };
+type Peer = CaptureDevice & { token: string; login?: string };
 type Row = { devices: string[]; result: CaptureResult };
-type Upload = { parts: Uint8Array<ArrayBuffer>[]; size: number; key?: string };
+type Upload = { parts: Uint8Array<ArrayBuffer>[]; size: number; key?: string; last?: { offset: number; part: string; saved: Promise<void> } };
 type Transfer = CaptureTransfer & { key: string; type: "transfer" };
 type Hooks = {
     receive: (message: Transfer) => Promise<string[]>;
@@ -26,6 +27,7 @@ export class BrowserCapture {
     private peers: Peer[] = [];
     private code?: Peer;
     private links = new Map<string, CaptureDirect>();
+    private capability?: PeerCapability;
     private binding?: { target: CaptureTarget; hooks: Hooks; signal: AbortSignal };
     private online = false;
     private uploads = new Map<string, Upload>();
@@ -59,6 +61,9 @@ export class BrowserCapture {
                 .map(([id]) => ({ id, name: "直连手机 " + id.slice(0, 6) }));
         }
         return this.peers.map(({ id, name }) => ({ id, name }));
+    }
+    route(id: string) {
+        return this.links.get(id)?.route ?? "cloud";
     }
     cancel() {
         const id = this.code?.id;
@@ -156,7 +161,11 @@ export class BrowserCapture {
         const parser = createParser({ onEvent: ({ data }) => {
             const event = JSON.parse(data);
             if (signal.aborted) return;
-            if (event.type === "ready") { this.online = true; hooks.ready(); }
+            if (event.type === "ready") {
+                this.capability = event.direct;
+                this.online = true;
+                hooks.ready();
+            }
             // 回执发送失败时断开接收，让等待中的手机保留待发内容，而不是一直卡在发送中。
             else void this.respond(event, target, hooks, signal).catch(() => reader.cancel().catch(() => {}));
         } });
@@ -168,12 +177,16 @@ export class BrowserCapture {
             }
         } finally {
             reader.releaseLock();
-            if (this.binding?.signal === signal) this.online = false;
+            if (this.binding?.signal === signal) {
+                this.online = false;
+                this.capability = undefined;
+                for (const link of this.links.values()) link.close();
+            }
         }
     }
 
     private async respond(event: Envelope, target: CaptureTarget, hooks: Hooks, signal: AbortSignal) {
-        const { id, device, payload } = event;
+        const { id, device, payload, login } = event;
         const peer = this.peers.find(d => d.id === device) ?? (this.code?.id === device ? this.code : undefined);
         const context = this.room + ":" + device + ":" + id;
         let encrypted: string | undefined;
@@ -189,13 +202,41 @@ export class BrowserCapture {
                     else this.links.get(device)?.close();
                     signal.throwIfAborted();
                     const token = toHex(randomBytesWeb(32));
-                    this.peers = [...this.peers, { ...peer, token }];
+                    this.peers = [...this.peers, { ...peer, token, login }];
                     await storage.state.setItem(this.prefix + "devices", this.peers);
                     hooks.paired();
                     answer = { value: token };
                 } else {
-                    if (!this.peers.includes(peer)) throw new Error("配对码已失效");
-                    answer = await this.handle(packet, device, target, hooks, signal);
+                    const allowed = () => this.peers.some(p => p.id === peer.id && p.token === peer.token && (!p.login || p.login === login));
+                    if (!allowed()) throw new Error("配对码已失效");
+                    if (packet.path === "direct") {
+                        const options = this.capability;
+                        if (!options || !login || !packet.offer || packet.session !== options.id || !this.online) throw new Error(invalid);
+                        this.links.get(device)?.close();
+                        const link = new CaptureDirect(device, open => {
+                            if (!open && this.links.get(device) === link) this.links.delete(device);
+                        }, async request => {
+                            this.check();
+                            if (!allowed() || !this.online || this.links.get(device) !== link) throw new Error(invalid);
+                            return this.handle(request, device, target, hooks, signal);
+                        }, options, () => { if (!signal.aborted) hooks.changed(); });
+                        this.links.set(device, link);
+                        hooks.changed();
+                        try {
+                            const sdp = await link.describe(packet.offer);
+                            signal.throwIfAborted();
+                            if (!allowed() || this.links.get(device) !== link) throw new Error(invalid);
+                            answer = { value: sdp };
+                        } catch (error) {
+                            link.close();
+                            throw error;
+                        }
+                    } else {
+                        answer = await this.handle(packet, device, target, hooks, signal);
+                        if (packet.path === "results" && login && typeof RTCPeerConnection !== "undefined") {
+                            answer = { ...answer, direct: this.capability };
+                        }
+                    }
                 }
                 encrypted = await seal(peer.token, context + ":reply", answer);
             } catch {
@@ -214,19 +255,32 @@ export class BrowserCapture {
             const id = path.slice(6);
             if (!valid(id) || packet.session !== target.captureSessionId || !packet.part || !packet.mime?.startsWith("image/")) throw new Error(invalid);
             const name = device + ":" + id;
+            // 直连已写入、回执尚未到达时，云端重发同一分片，不能再次追加或落盘。
+            const last = this.uploads.get(name)?.last;
+            if (last && last.offset === offset && last.part === packet.part) {
+                await last.saved;
+                return { value: { key: id } };
+            }
             if (!offset) this.uploads.set(name, { parts: [], size: 0 });
             const upload = this.uploads.get(name);
             if (!upload || upload.size !== offset) throw new Error(invalid);
             const bytes = fromBase64Url(packet.part);
             upload.parts.push(bytes);
             upload.size += bytes.length;
-            if (packet.last) {
+            const save = async () => {
+                if (!packet.last) return;
                 const blob = new Blob(upload.parts, { type: packet.mime });
                 await imageBlobDimensions(blob, signal);
                 signal.throwIfAborted();
                 if (this.uploads.get(name) !== upload) throw new Error(invalid);
                 upload.key = await saveImageBlob(blob);
                 upload.parts = [];
+            };
+            upload.last = { offset, part: packet.part, saved: save() };
+            try { await upload.last.saved; }
+            catch (error) {
+                if (this.uploads.get(name) === upload) this.uploads.delete(name);
+                throw error;
             }
             return { value: { key: id } };
         }

@@ -1,7 +1,10 @@
+import { createHash, randomUUID } from "node:crypto";
+import { peerOptions } from "./peer.mjs";
 import { authenticateSession } from "./auth.mjs";
 
 /** 采集通道只转发同账号两个会话之间的密文，画布及设备密钥留在接收端。 */
 export function mountCaptureRelay(router, pool, json, heartbeatMs) {
+    const keyForPair = ({ captureKey, captureSession }) => captureKey + ":" + captureSession;
     const hosts = new Map();
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
     const offline = res => res.status(409).json({ error: "目标画布未开启接收或已断开，请重新打开原画布的手机采集。" });
@@ -21,7 +24,7 @@ export function mountCaptureRelay(router, pool, json, heartbeatMs) {
         hosts.set(key, host);
         res.locals.cloudEventStream = true;
         res.set({ "Content-Type": "text/event-stream", "X-Accel-Buffering": "no", "Cache-Control": "no-store" });
-        res.write('data: {"type":"ready"}\n\n');
+        res.write("data: " + JSON.stringify({ type: "ready", direct: { ...peerOptions(), id: randomUUID(), protocol: "canvas-peer-v1" } }) + "\n\n");
         const timer = setInterval(async () => {
             try {
                 await authenticateSession(pool, req);
@@ -46,7 +49,7 @@ export function mountCaptureRelay(router, pool, json, heartbeatMs) {
         res.locals.captureVersion = host.version;
         host.pending.set(id, res);
         res.once("close", () => { if (host.pending.get(id) === res) host.pending.delete(id); });
-        host.res.write("data: " + JSON.stringify({ id, device, payload }) + "\n\n");
+        host.res.write("data: " + JSON.stringify({ id, device, payload, login: createHash("sha256").update(keyForPair(res.locals)).digest("hex") }) + "\n\n");
     });
     router.post("/capture/:room/reply", json, (req, res) => {
         const host = hosts.get(res.locals.captureKey);
@@ -63,7 +66,7 @@ export function mountCaptureRelay(router, pool, json, heartbeatMs) {
     router.get("/capture/:room/wait/:version", (req, res) => {
         const host = hosts.get(res.locals.captureKey);
         if (!host) return void offline(res);
-        if (String(host.version) !== req.params.version) return void res.json({});
+        if (req.params.version !== "live" && String(host.version) !== req.params.version) return void res.json({});
         host.waiting.add(res);
         const timer = setTimeout(() => { if (host.waiting.delete(res)) res.json({}); }, heartbeatMs);
         res.once("close", () => { host.waiting.delete(res); clearTimeout(timer); });

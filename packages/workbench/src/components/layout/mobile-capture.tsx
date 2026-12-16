@@ -209,7 +209,7 @@ export function MobileCapture() {
     const account = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus).cloudAccount;
     const peer = paired?.cloud;
     const direct = peer && directLinks.get(peer.id)?.open;
-    const cloud = peer && (direct || peer.token && peer.account === account?.id && peer.address === cloudServerAddress()) ? peer : undefined;
+    const cloud = peer && (peer.token ? peer.account === account?.id && peer.address === cloudServerAddress() : direct) ? peer : undefined;
     const device = preferCloud && cloud ? cloud : paired?.lan ?? cloud;
     const refreshVersion = useRef(0);
     const sending = useRef<AbortController | null>(null);
@@ -513,7 +513,7 @@ export function MobileCapture() {
         setAnswerQr("");
         setAnswerExpired(false);
         setAnswerRemaining(0);
-        for (const link of directLinks.values()) if (!link.open) link.close();
+        for (const link of directLinks.values()) if (!link.open && !hosts.some(h => h.cloud?.id === link.id && h.cloud.token)) link.close();
     }
 
     function triggerScan() {
