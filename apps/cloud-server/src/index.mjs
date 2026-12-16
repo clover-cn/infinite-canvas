@@ -3,6 +3,7 @@ import express from "express";
 import pg from "pg";
 import { CLOUD_ANNOUNCEMENT_PATH, cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { serveAdmin } from "./admin.mjs";
+import { initializeCredits, recoverCredits } from "./credits.mjs";
 import { initializeAnnouncement, readAnnouncement } from "./announcement.mjs";
 import { createCallScriptsService } from "./call-scripts.mjs";
 import { createFeedbackService } from "./feedback.mjs";
@@ -35,6 +36,8 @@ const [, , syncAuth] = await Promise.all([
     initializeAnnouncement(pool),
 ]);
 await syncSettings.initialize();
+await initializeCredits(pool);
+await recoverCredits(pool);
 await syncHub.start();
 await archiveUsage(pool);
 
@@ -162,7 +165,10 @@ function scheduleSweep() {
 async function runSweep() {
     if (sweeping || stopping) return;
     sweeping = true;
-    try { await sweepSync(pool, syncSettings, syncStorage); }
+    try {
+        await recoverCredits(pool);
+        await sweepSync(pool, syncSettings, syncStorage);
+    }
     catch (error) { cloudLog("error", "云端协同过期清理失败，将在后续重试", cloudErrorFields(error)); }
     finally {
         sweeping = false;

@@ -175,7 +175,9 @@ export function setupUsersAdmin(request, getSession) {
                 );
             });
 
-            group.append(quotaBtn, logoutBtn, toggleBtn, clearBtn, deleteBtn);
+            const credits = element("button", "体验点", "secondary");
+            credits.onclick = () => openCredits(user);
+            group.append(credits, quotaBtn, logoutBtn, toggleBtn, clearBtn, deleteBtn);
             actions.append(group);
 
             tr.append(
@@ -183,6 +185,7 @@ export function setupUsersAdmin(request, getSession) {
                 statusCell,
                 element("td", wsText),
                 quotaCell,
+                element("td", [user.credits.available, user.credits.frozen, user.credits.spent].join(" / ")),
                 element("td", String(user.activeSessions)),
                 element("td", formatTime(user.lastActiveAt)),
                 actions,
@@ -314,11 +317,81 @@ export function setupUsersAdmin(request, getSession) {
 
     $("user-quota-cancel").addEventListener("click", () => closeQuotaEditor());
 
+    const settings = $("trial-settings");
+    const change = $("credit-change");
+    const json = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    let target;
+    async function openCredits(user) {
+        target = user;
+        $("credit-name").textContent = user.username + " · 体验点流水";
+        $("credit-panel").hidden = false;
+        $("credit-history").replaceChildren();
+        change.reset();
+        change.elements.delta.focus();
+        setMessage("credit-message", "读取中…");
+        try {
+            const rows = await request("users/" + user.id + "/credits");
+            if (target !== user) return;
+            setMessage("credit-message", rows.length ? "" : "暂无流水");
+            for (const row of rows) {
+                const tr = element("tr");
+                const state = row.state === "pending" ? "冻结 " + row.reserved : row.state === "released" ? "已释放" : "已结算";
+                for (const label of [formatTime(row.time), [row.pool,row.model].filter(Boolean).join(" / "), state, row.delta, row.reason]) {
+                    tr.append(element("td", label));
+                }
+                $("credit-history").append(tr);
+            }
+        } catch (error) {
+            if (target === user) setMessage("credit-message", error.message, true);
+        }
+    }
+    $("credit-close").onclick = () => { target = undefined; $("credit-panel").hidden = true; };
+    change.onsubmit = async event => {
+        event.preventDefault();
+        const user = target;
+        const delta = change.elements.delta.valueAsNumber;
+        if (!user || !window.confirm(`确认调整「${user.username}」的体验点 ${delta} 点？`)) return;
+        const button = change.querySelector("button");
+        button.disabled = true;
+        try {
+            await request("users/" + user.id + "/credits", json("POST", { delta, reason: change.elements.reason.value }));
+            if (target === user) await openCredits(user);
+            await load();
+        } catch (error) {
+            if (target === user) setMessage("credit-message", error.message, true);
+        } finally { button.disabled = false; }
+    };
+    async function trialSettings(save = false) {
+        const active = getSession();
+        const button = settings.querySelector("button");
+        button.disabled = true;
+        const { enabled, gifting, gift } = settings.elements;
+        try {
+            if (save) await request("trial/settings", json("PUT", { enabled: enabled.checked, gifting: gifting.checked, gift: gift.valueAsNumber }));
+            const values = await request("trial/settings");
+            if (getSession() !== active) return;
+            enabled.checked = values.enabled;
+            gifting.checked = values.gifting;
+            gift.value = values.gift;
+            setMessage("trial-message", save ? "已保存" : "");
+            button.disabled = false;
+        } catch (error) {
+            if (getSession() === active) setMessage("trial-message", error.message, true);
+        }
+    }
+    settings.onsubmit = event => { event.preventDefault(); void trialSettings(true); };
+
     return {
         open() {
             void load();
+            void trialSettings();
         },
         reset() {
+            target = undefined;
+            $("credit-panel").hidden = true;
+            $("credit-history").replaceChildren();
+            settings.reset();
+            change.reset();
             latestQuery = "";
             latestData = null;
             searchInput.value = "";

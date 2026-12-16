@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import express from "express";
+import { grantRegistration } from "./credits.mjs";
 import * as opaqueModule from "@serenity-kit/opaque";
 import {
     CLOUD_ACCESS_TOKEN_TTL_SECONDS,
@@ -373,6 +374,7 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, serverSet
                 [accountId, username, display_name, registrationRecord, encryptedAccountKey, recoveryEncryptedAccountKey, recoveryVerifier, publicKey, encryptedPrivateKey],
             );
             if (!inserted.rows.length) throw new AuthError(409, "该用户名已被注册。");
+            await grantRegistration(db, accountId);
             if (registration_invite_id) {
                 const redeemed = await db.query(
                     `UPDATE cloud_registration_invites

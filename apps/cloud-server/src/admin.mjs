@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { mountCreditsAdmin, TrialError } from "./credits.mjs";
 import { cloudAnnouncementSchema, cloudPlatformSchema, cloudReleaseSchema, cloudUsageDay, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { PLUGIN_PACKAGE_MAX_BYTES, PluginError } from "@infinite-canvas/shared/plugins";
 import { publishAnnouncement, readAnnouncement, withdrawAnnouncement } from "./announcement.mjs";
@@ -8,6 +9,7 @@ import { PluginUploadError } from "./plugin-registry.mjs";
 import { publishRelease, readReleases, withdrawRelease } from "./releases.mjs";
 import {
     cancelRegistrationInvite,
+    transact,
     clearAdminUserCloudData,
     createRegistrationInvite,
     deleteAdminUser,
@@ -203,6 +205,14 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
         }
     });
     callScripts.adminRoutes(admin);
+    const trial = express.Router();
+    trial.use(["/trial", "/users/:id/credits"], express.json());
+    mountCreditsAdmin(trial, pool, transact);
+    trial.use((error, _req, res, next) => {
+        if (error instanceof TrialError) return res.status(error.status).json({ error: error.message });
+        next(error);
+    });
+    admin.use(trial);
     prompts.adminRoutes(admin);
     feedback.adminRoutes(admin);
     app.use("/v1/admin", admin);

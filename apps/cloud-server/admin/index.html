@@ -181,6 +181,30 @@
                     <button id="users-refresh" class="secondary" type="button">刷新列表</button>
                 </header>
                 <div id="users-summary" class="platforms" aria-live="polite"></div>
+                <div class="panel">
+                    <h2>体验点管理</h2>
+                    <form id="trial-settings" class="date-form">
+                        <label><input type="checkbox" name="enabled"> 开放官方生成</label>
+                        <label><input type="checkbox" name="gifting"> 新账号注册赠送</label>
+                        <label>每人赠送点数<input type="number" name="gift" min="0" required></label>
+                        <button type="submit" disabled>保存设置</button>
+                    </form>
+                    <p class="hint">每成功生成一张图片消耗 1 点。修改赠送量仅影响后续注册，暂停服务不影响已受理请求。</p>
+                    <p id="trial-message" class="message" role="status"></p>
+                </div>
+                <div class="panel" id="credit-panel" hidden>
+                    <div class="prompt-heading"><h2 id="credit-name"></h2><button id="credit-close" type="button" class="secondary">关闭</button></div>
+                    <form class="date-form" id="credit-change">
+                        <label>增减点数<input type="number" name="delta" required placeholder="正数增加，负数扣减"></label>
+                        <label>调整原因<input name="reason" required></label>
+                        <button type="submit">确认调整</button>
+                    </form>
+                    <p id="credit-message" class="message" role="status"></p>
+                    <div class="table-wrap" tabindex="0" aria-label="体验点流水">
+                        <table><thead><tr><th>时间</th><th>渠道 / 模型</th><th>状态</th><th>点数变化</th><th>说明</th></tr></thead>
+                        <tbody id="credit-history"></tbody></table>
+                    </div>
+                </div>
                 <div class="panel user-invite-panel">
                     <h2>一次性注册码</h2>
                     <p class="hint">关闭公开注册时，可生成 24 小时有效、仅可注册一次的注册码定向发放给同事（密码与密钥仍在用户本机生成）。</p>
@@ -223,6 +247,7 @@
                                     <th scope="col">状态</th>
                                     <th scope="col">工作区</th>
                                     <th scope="col">云空间（已用 / 上限）</th>
+                                    <th scope="col">体验点（可用 / 冻结 / 已用）</th>
                                     <th scope="col">活跃会话</th>
                                     <th scope="col">最近活跃</th>
                                     <th scope="col">操作</th>

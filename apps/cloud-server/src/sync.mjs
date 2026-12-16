@@ -32,7 +32,7 @@ function requireInput(condition, message = "云同步请求格式有误。") {
     if (!condition) throw new SyncError(400, message);
 }
 
-async function transact(pool, fn) {
+export async function transact(pool, fn) {
     const client = await pool.connect();
     try {
         await client.query("BEGIN");
@@ -1391,6 +1391,7 @@ export async function listAdminUsers(pool, settings, query = "") {
     const [usersResult, invitesResult] = await Promise.all([
         pool.query(
             `SELECT a.id, a.display_name, a.disabled, a.workspace_bytes_override, a.created_at,
+                    c.available,c.spent,c.frozen,
                     COALESCE((SELECT count(*)::int FROM cloud_workspaces w WHERE w.owner_id = a.id AND w.kind = 'personal'), 0) AS personal_workspaces,
                     COALESCE((SELECT count(*)::int FROM cloud_workspaces w WHERE w.owner_id = a.id AND w.kind = 'shared'), 0) AS owned_shared_workspaces,
                     COALESCE((SELECT count(*)::int FROM cloud_workspace_members m JOIN cloud_workspaces w ON w.id = m.workspace_id WHERE m.account_id = a.id AND w.kind = 'shared' AND m.role = 'editor'), 0) AS joined_shared_workspaces,
@@ -1398,6 +1399,7 @@ export async function listAdminUsers(pool, settings, query = "") {
                     COALESCE((SELECT count(*)::int FROM cloud_account_sessions s WHERE s.account_id = a.id AND s.absolute_expires_at > clock_timestamp()), 0) AS active_sessions,
                     (SELECT max(s.last_used_at) FROM cloud_account_sessions s WHERE s.account_id = a.id) AS last_active_at
              FROM cloud_accounts a
+             LEFT JOIN trial_accounts c ON c.account_id=a.id
              WHERE ($1 = '' OR a.username LIKE '%' || $1 || '%' OR lower(a.display_name) LIKE '%' || $1 || '%')
              ORDER BY a.created_at DESC`,
             [keyword],
@@ -1418,6 +1420,7 @@ export async function listAdminUsers(pool, settings, query = "") {
             username: row.display_name,
             disabled: Boolean(row.disabled),
             workspaceBytesOverride: override,
+            credits: { available: Number(row.available), spent: Number(row.spent), frozen: Number(row.frozen) },
             effectiveWorkspaceBytes: override ?? limits.workspaceBytes,
             personalWorkspaces: Number(row.personal_workspaces),
             ownedSharedWorkspaces: Number(row.owned_shared_workspaces),
