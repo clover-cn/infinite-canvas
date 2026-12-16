@@ -3,7 +3,7 @@ import { cloudServerAddress } from "./cloud-runtime";
 import { captureCall, getLanSyncStatus } from "./storage/lan-sync";
 import { storage } from "./storage/runtime";
 import { CaptureDirect, captureRouteChanges, directLinks } from "./capture-direct";
-import type { PeerCapability, TransferRoute } from "@infinite-canvas/shared/peer";
+import { peerFailure, type PeerCapability, type TransferRoute } from "@infinite-canvas/shared/peer";
 import type { CaptureResult, CaptureTarget, CaptureTransfer } from "@infinite-canvas/shared/capture";
 
 export type CloudPeer = { room: string; id: string; account: string; address: string; token: string };
@@ -38,6 +38,7 @@ async function exchange(peer: CloudPeer, packet: CapturePacket, signal?: AbortSi
             signal?.throwIfAborted();
             // 仅连接中断时沿用原分片/投送 ID 重发；业务拒绝不降级。
             if (!peer.token || link.open) throw error;
+            console.warn("[P2P][手机采集] 直连中断，本次请求回退云端");
         }
     }
     check(peer);
@@ -105,14 +106,19 @@ function negotiate(peer: CloudPeer, capability: PeerCapability, signal: AbortSig
     changed();
     void link.describe().then(async offer => {
         if (directLinks.get(peer.id) !== link) return;
+        console.info("[P2P][手机采集] 发送加密 offer");
         const reply = await exchange(peer, { path: "direct", session: capability.id, offer }, signal);
         if (typeof reply.value !== "string" || signal.aborted) throw new Error();
         await link.accept(reply.value);
-    }).catch(() => link.close());
+    }).catch(error => {
+        if (!signal.aborted) console.warn("[P2P][手机采集] 发起协商失败", peerFailure(error));
+        link.close();
+    });
 }
 
 export async function watchCaptureResults(peer: CloudPeer, signal: AbortSignal, update: (rows: CaptureResult[], target: CaptureTarget) => void) {
     const stopDirect = () => { if (peer.token) directLinks.get(peer.id)?.close(); };
+    let checked = false;
     signal.addEventListener("abort", stopDirect, { once: true });
     try {
         while (!signal.aborted) {
@@ -122,8 +128,14 @@ export async function watchCaptureResults(peer: CloudPeer, signal: AbortSignal, 
             signal.throwIfAborted();
             if (!reply.target || !Array.isArray(reply.value)) throw new Error("请刷新接收画布");
             update(reply.value, reply.target);
+            if (peer.token && !checked) {
+                checked = true;
+                if (typeof RTCPeerConnection === "undefined") console.warn("[P2P][手机采集] 发送端不支持 WebRTC");
+                else if (reply.direct?.protocol !== "canvas-peer-v1") console.warn("[P2P][手机采集] 接收端未提供匹配的直连协议");
+            }
             if (peer.token && reply.direct?.protocol === "canvas-peer-v1") {
-                try { negotiate(peer, reply.direct, signal); } catch { /* 不支持 WebRTC：继续使用云中转 */ }
+                try { negotiate(peer, reply.direct, signal); }
+                catch (error) { console.warn("[P2P][手机采集] 创建连接失败", peerFailure(error)); }
             }
             if (!peer.token) {
                 if (!link?.open) throw new Error("局域网已断开");

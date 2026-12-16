@@ -48,7 +48,8 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
         mesh?.close();
         receiveWorkspaceRuns([]);
     }, send => {
-        if (typeof RTCPeerConnection === "undefined") return;
+        if (typeof RTCPeerConnection === "undefined") return console.warn("[P2P][桌面] 当前环境不支持 WebRTC，跳过工作台桥接");
+        console.info("[P2P][桌面] 正在向本地服务注册工作台桥接");
         mesh = new PeerMesh(message => send({ type: "peer", message }));
         send({ type: "peer-ready", protocol: "canvas-peer-v1" });
     });

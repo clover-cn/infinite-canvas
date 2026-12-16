@@ -36,6 +36,26 @@ export async function observeAssetDownload(
     if (route) publish({ route, active: false });
 }
 
+/** 只输出已知错误类别，异常原文可能含地址、候选或凭据。 */
+export function peerFailure(error: unknown) {
+    if (error && typeof error === "object" && "status" in error && typeof error.status === "number") {
+        return `HTTP ${error.status}`;
+    }
+    if (error instanceof Error) {
+        switch (error.name) {
+            case "AbortError": return "操作已取消";
+            case "OperationError": return "加解密或协商操作失败";
+            case "InvalidStateError": return "连接状态无效";
+            case "NotSupportedError": return "当前环境不支持";
+            case "NotAllowedError": return "权限被拒绝";
+            case "SyntaxError": return "格式无效";
+            case "TypeError": return "请求或参数异常";
+            case "NetworkError": return "网络错误";
+        }
+    }
+    return "未知错误";
+}
+
 // 仅接受单个 stun: 主机（可选端口）。不接受凭据、路径、查询参数或 TURN。
 export function stunAddress(value?: string) {
     const raw = value?.trim();

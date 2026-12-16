@@ -1,4 +1,5 @@
 import { cloudCipherBlockBytes } from "./cloud-sync.js";
+import { peerFailure } from "./peer.js";
 import type {
     DirectRoute, PeerAsset, PeerCapability, PeerFeedback, PeerFrame, PeerNotice, PeerPort, PeerRegistration,
 } from "./peer.js";
@@ -12,6 +13,7 @@ type Cancel = {
 type Pending = { peer: string; done: (frame?: PeerFrame) => void };
 
 export type PeerEffects = {
+    log(message: string): void;
     uuid(): string;
     pack(value: unknown): Bytes;
     unpack(bytes: Bytes): unknown;
@@ -43,11 +45,17 @@ export class PeerExchange {
         const id = this.io.uuid();
         this.current = { id, send };
         send({ type: "init", scope: id, options: { stun: this.self.stun }, peers: [] });
+        this.io.log("开始注册设备 POST /peers");
         void this.io.signal({ device: this.self.id, from: id }).then(({ peers }) => {
-            if (this.current?.id === id && peers?.length) {
-                send({ type: "init", scope: id, options: { stun: this.self.stun }, peers: peers.filter(p => !this.gone.has(p)) });
-            }
-        }).catch(() => { if (this.current?.id === id) this.detach(); });
+            if (this.current?.id !== id) return;
+            const devices = (peers ?? []).filter(p => !this.gone.has(p));
+            this.io.log(`注册成功，发现 ${devices.length} 台其他在线设备`);
+            if (devices.length) send({ type: "init", scope: id, options: { stun: this.self.stun }, peers: devices });
+        }).catch(error => {
+            if (this.current?.id !== id) return;
+            this.io.log(`设备注册失败，${peerFailure(error)}`);
+            this.detach();
+        });
     }
 
     private drop(peer: string) {
@@ -81,19 +89,28 @@ export class PeerExchange {
         if (!active) return;
         const { send, id } = active;
         if (event.type === "peer-left") {
+            this.io.log("对端已离线");
             this.gone.add(event.id);
             this.drop(event.id);
             send({ type: "close", scope: id, peer: event.id });
             return;
         }
         const { from, to, cipher } = event.signal;
-        if (to !== id || this.gone.has(from)) return;
+        if (to !== id || this.gone.has(from)) {
+            this.io.log("忽略已过期的信令");
+            return;
+        }
         try {
             const bytes = await this.io.open(this.io.key(this.scope[2])!, cipher, this.context(from, id));
             const desc = this.io.unpack(bytes) as { type: "offer" | "answer"; sdp: string };
-            if (this.current !== active || this.gone.has(from) || !["offer", "answer"].includes(desc.type) || typeof desc.sdp !== "string") return;
+            if (this.current !== active || this.gone.has(from)) return;
+            if (!["offer", "answer"].includes(desc.type) || typeof desc.sdp !== "string") {
+                this.io.log("收到的信令格式无效");
+                return;
+            }
+            this.io.log(`已接收并解密 ${desc.type}`);
             send({ type: "description", scope: id, peer: from, description: desc });
-        } catch { /* 无效协商只失去加速 */ }
+        } catch (error) { this.io.log(`信令解密或解析失败，${peerFailure(error)}`); }
     }
 
     async feedback(message: PeerFeedback) {
@@ -104,17 +121,26 @@ export class PeerExchange {
         if (message.type === "route") {
             if (message.route === "lan" || message.route === "direct") {
                 this.online.set(peer, message.route);
+                this.io.log(`通道状态更新，当前直连数 ${this.online.size}`);
                 this.io.linksChanged?.();
-            } else this.drop(peer);
+            } else {
+                this.drop(peer);
+                this.io.log(`直连已关闭，剩余 ${this.online.size} 台设备`);
+            }
             return;
         }
         if (message.type === "description") {
+            const kind = message.description.type === "offer" ? "offer" : "answer";
+            let stage = "加密";
             try {
                 const cipher = await this.io.seal(this.io.key(this.scope[2])!, this.io.pack(message.description), this.context(id, peer));
                 if (this.current === active && !this.gone.has(peer)) {
+                    stage = "发送";
                     await this.io.signal({ device: this.self.id, from: id, to: peer, cipher });
+                    this.io.log(`已提交 ${kind} 信令`);
                 }
-            } catch {
+            } catch (error) {
+                this.io.log(`${kind} 信令${stage}失败，${peerFailure(error)}`);
                 if (this.current === active) send({ type: "close", scope: id, peer });
             }
             return;

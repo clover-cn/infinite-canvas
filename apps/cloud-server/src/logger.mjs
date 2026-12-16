@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-const workspaceActions = new Set(["records", "assets", "events", "uploads", "invites", "members", "clear", "leave"]);
+const workspaceActions = new Set(["records", "assets", "events", "peers", "uploads", "invites", "members", "clear", "leave"]);
 const syncAreas = new Set(["auth", "availability", "invites", "objects"]);
 
 export function cloudLog(level, event, fields = {}) {
@@ -40,7 +40,9 @@ export function logCloudSyncRequest(req, res, next) {
         if (completed && status < 400 && (area === "availability" || req.method === "OPTIONS")) return;
         const route = typeof req.route?.path === "string" ? req.route.path : endpoint;
         const level = !completed || status >= 400 ? "warn" : "info";
-        cloudLog(status >= 500 ? "error" : level, "云端同步请求", {
+        const peer = action === "peers" && area === "workspaces";
+        cloudLog(status >= 500 ? "error" : level, peer ? "[P2P][云同步] 设备或信令请求" : "云端同步请求", {
+            ...(peer && { pid: process.pid }),
             requestId,
             method: req.method,
             route: route.startsWith("/v1/sync") ? route : `/v1/sync${route}`,

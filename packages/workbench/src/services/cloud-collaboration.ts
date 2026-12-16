@@ -560,9 +560,13 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
     let sources = new Map<string, { storage: StorageCollection; target: LanSyncMedia }>();
 
     function startDirect(capability: PeerCapability, signal: AbortSignal) {
-        if (typeof RTCPeerConnection === "undefined" || signal.aborted || capability.protocol !== "canvas-peer-v1") return;
+        if (signal.aborted) return;
+        if (typeof RTCPeerConnection === "undefined") return console.warn("[P2P][云同步] 当前环境不支持 WebRTC，跳过注册");
+        if (capability.protocol !== "canvas-peer-v1") return console.warn("[P2P][云同步] 直连协议不匹配，跳过注册");
+        console.info("[P2P][云同步] 收到直连能力", { stunConfigured: !!capability.stun });
         const login = session!;
         const exchange = new PeerExchange(capability, [workspaceId, login.account.id, currentEpoch, generation], {
+            log: message => console.info("[P2P][云同步]", message),
             uuid: () => crypto.randomUUID(),
             pack: value => encode(JSON.stringify(value)),
             unpack: bytes => JSON.parse(decode(bytes.buffer)),

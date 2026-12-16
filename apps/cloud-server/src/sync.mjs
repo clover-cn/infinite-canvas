@@ -1014,6 +1014,10 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             requireInput(req.get("x-canvas-reset-generation") === String(workspace.reset_generation));
             return hub.direct(session, workspace, req.body);
         });
+        res.locals.cloudRequestDetails = {
+            action: result.peers ? "设备注册" : req.body.leave === true ? "设备离线" : "信令转发",
+            peers: result.peers?.length,
+        };
         res.set("Cache-Control", "no-store").json(result);
     });
 
@@ -1048,7 +1052,9 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             heartbeatBackpressure: 0,
         };
         const detach = hub.attach(entry);
+        const direct = { ...peerOptions(), id: entry.device, protocol: "canvas-peer-v1" };
         cloudLog("info", "云端同步 SSE 已连接", {
+            pid: process.pid, protocol: direct.protocol, stunConfigured: !!direct.stun,
             requestId,
             connections: hub.connectionCount(),
             workspaceConnections: hub.connectionCount(entry.workspace),
@@ -1068,8 +1074,7 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
                 workspaceConnections: hub.connectionCount(entry.workspace),
             });
         });
-        res.write(`data: ${JSON.stringify({ type: "ready", workspace: initial.detail,
-            direct: { ...peerOptions(), id: entry.device, protocol: "canvas-peer-v1" } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: "ready", workspace: initial.detail, direct })}\n\n`);
     });
 
     router.get("/workspaces/:workspaceId/records", async (req, res) => {

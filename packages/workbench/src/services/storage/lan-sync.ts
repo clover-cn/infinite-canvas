@@ -3,7 +3,7 @@ import { createParser } from "eventsource-parser";
 import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
-import { observeAssetDownload, type AssetDownload, type DirectRoute } from "@infinite-canvas/shared/peer";
+import { observeAssetDownload, peerFailure, type AssetDownload, type DirectRoute } from "@infinite-canvas/shared/peer";
 import {
     cloudSharedSyncCollections,
     cloudResetGeneration,
@@ -1094,7 +1094,9 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
             const requestSignal = AbortSignal.any([signal, stream.signal]);
             let nextDelay = 3000;
             try {
+                console.info("[P2P][云同步] 正在连接 /events，等待 SSE ready");
                 const response = await api.openEvents(requestSignal);
+                if (!response.ok || !response.body) console.warn("[P2P][云同步] 事件流不可用", { status: response.status, hasBody: !!response.body });
                 if (response.status === 501) {
                     await response.body?.cancel().catch(() => {});
                     sseUnsupported = true;
@@ -1137,14 +1139,20 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
                                 return;
                             }
                             if (event.type === "ready") {
+                                if (!event.direct) console.warn("[P2P][云同步] SSE ready 缺少 direct，跳过设备注册，请核对云服务版本");
                                 void applyDetail(event.workspace, false).then(async ok => {
-                                    if (!ok || requestSignal.aborted || current !== connection) return;
+                                    if (!ok || requestSignal.aborted || current !== connection) {
+                                        console.info("[P2P][云同步] 工作区或连接已变更，跳过注册");
+                                        return;
+                                    }
                                     const ready = await cloudWorkspaceClient;
                                     if (requestSignal.aborted) return;
+                                    if (!ready) console.warn("[P2P][云同步] 工作区客户端未就绪");
                                     if (event.direct) ready?.startDirect(event.direct, requestSignal);
                                     change();
                                 }).catch((error) => {
                                     if (requestSignal.aborted || current !== connection) return;
+                                    console.warn("[P2P][云同步] 处理 SSE ready 失败", peerFailure(error));
                                     publish("offline", error instanceof Error ? error.message : "工作区详情无效，请重试同步。");
                                     stream.abort();
                                 });
@@ -1218,6 +1226,7 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
             } catch (error) {
                 stream.abort();
                 if (signal.aborted) return;
+                console.warn("[P2P][云同步] 事件流异常", peerFailure(error));
                 if (error instanceof CloudSyncError && error.status === 401) {
                     suspendCloudUnauthorized(error.message);
                     return;

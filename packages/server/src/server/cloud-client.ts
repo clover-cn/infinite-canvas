@@ -1,6 +1,6 @@
 import { PeerExchange } from "@infinite-canvas/shared/peer-exchange";
 import {
-    observeAssetDownload, type AssetDownload, type DirectRoute, type PeerCapability,
+    observeAssetDownload, peerFailure, type AssetDownload, type DirectRoute, type PeerCapability,
     type PeerFeedback, type PeerNotice, type PeerPort, type TransferRoute,
 } from "@infinite-canvas/shared/peer";
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
@@ -1089,17 +1089,22 @@ export class CloudSyncClient {
     /** 由一个在线工作台持有 WebRTC；该页关闭时换用另一在线窗口。 */
     peerPort(send: PeerPort) {
         this.ports.add(send);
+        logger.info("[P2P][桌面] 工作台桥接已就绪", { windows: this.ports.size });
         const selected = () => this.ports.values().next().value;
         if (send === selected()) this.peers?.attach(send);
         return {
             receive: (message: PeerFeedback) => {
                 if (send !== selected()) return;
                 const peers = this.peers;
-                void peers?.feedback(message).catch(() => peers.detach(true));
+                void peers?.feedback(message).catch(error => {
+                    logger.warn("[P2P][桌面] 处理工作台消息失败", { reason: peerFailure(error) });
+                    peers.detach(true);
+                });
             },
             close: () => {
                 const active = selected() === send;
                 this.ports.delete(send);
+                logger.info("[P2P][桌面] 工作台桥接已关闭", { windows: this.ports.size });
                 if (!active) return;
                 this.peers?.detach(true);
                 const next = selected();
@@ -1111,10 +1116,14 @@ export class CloudSyncClient {
     private startDirect(capability: PeerCapability, signal: AbortSignal) {
         const ring = this.keyRing;
         const accountId = this.session?.account.id;
-        if (!ring || !accountId || capability.protocol !== "canvas-peer-v1" || signal.aborted) return;
+        if (signal.aborted) return;
+        if (!ring || !accountId) return logger.warn("[P2P][桌面] 工作区密钥或账号未就绪，跳过注册");
+        if (capability.protocol !== "canvas-peer-v1") return logger.warn("[P2P][桌面] 直连协议不匹配，跳过注册");
+        logger.info("[P2P][桌面] 收到直连能力", { stunConfigured: !!capability.stun });
         const { workspaceId, currentEpoch } = ring;
         const generation = this.generation;
         const exchange = new PeerExchange(capability, [workspaceId, accountId, currentEpoch, generation], {
+            log: message => logger.info(`[P2P][桌面] ${message}`),
             uuid: randomUUID,
             linksChanged: () => this.emit(),
             pack: value => new TextEncoder().encode(JSON.stringify(value)),
@@ -1154,6 +1163,7 @@ export class CloudSyncClient {
         }, { once: true });
         const port = this.ports.values().next().value;
         if (port) exchange.attach(port);
+        else logger.info("[P2P][桌面] 等待工作台桥接，尚未注册设备");
     }
 
     private async watch(workspaceId: string, signal: AbortSignal) {
@@ -1173,12 +1183,14 @@ export class CloudSyncClient {
                 await this.ensureFreshToken(requestSignal);
                 const session = this.session;
                 if (!session) return;
+                logger.info("[P2P][桌面] 正在连接 /events，等待 SSE ready");
                 const response = await fetch(`${this.serviceUrl}/v1/sync/workspaces/${workspaceId}/events`, {
                     method: "GET",
                     headers: { Authorization: `Bearer ${session.accessToken}` },
                     signal: requestSignal,
                     redirect: "error",
                 });
+                if (!response.ok || !response.body) logger.warn("[P2P][桌面] 事件流不可用", { status: response.status, hasBody: !!response.body });
                 if (response.status === 401) {
                     try {
                         await this.refreshSessionToken(requestSignal);
@@ -1228,11 +1240,13 @@ export class CloudSyncClient {
                                     await this.installWorkspaceDetail(event.workspace, signal);
                                     if (requestSignal.aborted) return;
                                     if (event.direct) this.startDirect(event.direct, requestSignal);
+                                    else logger.warn("[P2P][桌面] SSE ready 缺少 direct，跳过设备注册，请核对云服务版本");
                                     this.emit();
                                     this.scheduleSync();
                                 })().catch(async (error) => {
                                     if (signal.aborted) return;
                                     stopped = true;
+                                    logger.warn("[P2P][桌面] 处理 SSE ready 失败", { reason: peerFailure(error) });
                                     if (error instanceof CloudSyncError && error.code === "WORKSPACE_RESET") {
                                         await this.pauseOnReset(workspaceId, error.resetGeneration);
                                         return;
@@ -1313,6 +1327,7 @@ export class CloudSyncClient {
             } catch (error) {
                 stream.abort();
                 if (signal.aborted) return;
+                logger.warn("[P2P][桌面] 事件流异常", { reason: peerFailure(error) });
                 if (error instanceof CloudSyncError && error.code === "WORKSPACE_RESET") {
                     await this.pauseOnReset(workspaceId, error.resetGeneration);
                     return;

@@ -1,4 +1,4 @@
-import type { PeerCommand, PeerFeedback, PeerFrame, PeerOptions, PeerRoute } from "@infinite-canvas/shared/peer";
+import { peerFailure, type PeerCommand, type PeerFeedback, type PeerFrame, type PeerOptions, type PeerRoute } from "@infinite-canvas/shared/peer";
 import { fromBase64Url, toBase64Url } from "./cloud-crypto";
 import { PeerLink } from "./peer-link";
 
@@ -53,7 +53,7 @@ export class PeerMesh {
             const sdp = await link.describe(offer);
             if (this.scope !== scope || this.links.get(peer) !== link) return;
             this.post({ type: "description", scope, peer, description: { type: offer ? "answer" : "offer", sdp } });
-        } catch { link.close(); }
+        } catch (error) { link.close("生成本地信令失败，" + peerFailure(error)); }
     }
 
     command = (cmd: PeerCommand) => {
@@ -61,7 +61,7 @@ export class PeerMesh {
             if (this.scope !== cmd.scope) this.close();
             this.scope = cmd.scope;
             this.options = cmd.options;
-            for (const peer of cmd.peers) void this.connect(peer).catch(() => {});
+            for (const peer of cmd.peers) void this.connect(peer).catch(error => console.warn("[P2P][云同步] 创建发起端失败", peerFailure(error)));
             return;
         }
         if (this.scope !== cmd.scope) return;
@@ -73,8 +73,9 @@ export class PeerMesh {
         const link = this.links.get(cmd.peer);
         if (cmd.type === "description") {
             const { type, sdp } = cmd.description;
-            if (type === "offer") void this.connect(cmd.peer, sdp).catch(() => {});
-            else if (link) void link.accept(sdp).catch(() => link.close());
+            if (type === "offer") void this.connect(cmd.peer, sdp).catch(error => console.warn("[P2P][云同步] 创建应答端失败", peerFailure(error)));
+            else if (link) void link.accept(sdp).catch(error => link.close("应用 answer 失败，" + peerFailure(error)));
+            else console.warn("[P2P][云同步] 收到 answer 时连接已失效");
         } else if (cmd.type === "send") {
             if (!link?.open) {
                 this.post({ type: "route", peer: cmd.peer, scope: cmd.scope, route: "cloud" });

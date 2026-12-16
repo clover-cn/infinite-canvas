@@ -1,4 +1,4 @@
-import type { PeerCapability, TransferRoute } from "@infinite-canvas/shared/peer";
+import { peerFailure, type PeerCapability, type TransferRoute } from "@infinite-canvas/shared/peer";
 import { CaptureDirect, captureQr } from "./capture-direct";
 import { createParser } from "eventsource-parser";
 import type { CaptureDevice, CaptureReceipt, CaptureResult, CaptureSelection, CaptureTarget, CaptureTransfer } from "@infinite-canvas/shared/capture";
@@ -165,6 +165,9 @@ export class BrowserCapture {
             if (signal.aborted) return;
             if (event.type === "ready") {
                 this.capability = event.direct;
+                console.info("[P2P][手机采集] 接收端已上线", {
+                    direct: !!event.direct, stunConfigured: !!event.direct?.stun, webRTC: typeof RTCPeerConnection !== "undefined",
+                });
                 this.online = true;
                 hooks.ready();
             }
@@ -192,6 +195,7 @@ export class BrowserCapture {
         const peer = this.peers.find(d => d.id === device) ?? (this.code?.id === device ? this.code : undefined);
         const context = this.room + ":" + device + ":" + id;
         let encrypted: string | undefined;
+        let negotiating = false;
         if (peer) {
             try {
                 const packet = await unseal<CapturePacket>(peer.token, context, payload);
@@ -212,6 +216,7 @@ export class BrowserCapture {
                     const allowed = () => this.peers.some(p => p.id === peer.id && p.token === peer.token && (!p.login || p.login === login));
                     if (!allowed()) throw new Error("配对码已失效");
                     if (packet.path === "direct") {
+                        negotiating = true;
                         const options = this.capability;
                         if (!options || !login || !packet.offer || packet.session !== options.id || !this.online) throw new Error(invalid);
                         this.links.get(device)?.close();
@@ -241,11 +246,13 @@ export class BrowserCapture {
                     }
                 }
                 encrypted = await seal(peer.token, context + ":reply", answer);
-            } catch {
+            } catch (error) {
+                if (negotiating) console.warn("[P2P][手机采集] 处理 offer 失败", peerFailure(error));
                 encrypted = await seal(peer.token, context + ":reply", { error: "接收失败，请核对原画布、设备授权及素材是否仍然可用。" });
             }
         }
         await captureCall(this.room, "reply", { id, payload: encrypted }, signal);
+        if (negotiating) console.info("[P2P][手机采集] 已提交加密协商回复");
     }
 
     private async handle(packet: CapturePacket, device: string, target: CaptureTarget, hooks: Hooks, signal: AbortSignal, route: TransferRoute) {
