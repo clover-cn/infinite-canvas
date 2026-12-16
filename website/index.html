@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>星序画布 · 极简无限画布与多模态 AI 创作工作台</title>
-  <meta name="description" content="星序画布是一款本地优先、自带 API Key、支持局域网同步与 OPAQUE 零知识端到端加密云协同的跨平台 AI 多模态创作工作台。" />
+  <title>星序画布 · 全端实时云同步的多模态 AI 无限画布工作台</title>
+  <meta name="description" content="星序画布是一款本地优先、多端实时云同步、支持 P2P 设备直连加速、手机灵感直投画布与端到端零知识加密的多模态 AI 创作工作台。" />
   <link rel="icon" type="image/svg+xml" href="./logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="./config.js"></script>
   <link rel="stylesheet" href="./styles.css" />
@@ -16,7 +16,7 @@
 <body class="font-sans text-ink selection:bg-ink selection:text-white overflow-x-hidden">
 
   <!-- ==================== 顶部极简毛玻璃导航栏 ==================== -->
-  <header class="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-[#ECEEF2]">
+  <header class="sticky top-0 z-40 bg-white/82 backdrop-blur-md border-b border-[#ECEEF2]">
     <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
       <!-- 左侧品牌标识 -->
       <a href="#" class="flex items-center gap-2.5 group shrink-0">
@@ -24,17 +24,21 @@
           <img src="./logo.svg" alt="星序画布" class="w-6 h-6 object-contain" />
         </div>
         <div class="flex items-center gap-2">
-          <span class="font-semibold tracking-tight text-[15px] text-ink">星序画布</span>
+          <span class="font-bold tracking-tight text-[15px] text-ink">星序画布</span>
         </div>
       </a>
 
       <!-- 中间导航锚点（桌面端） -->
-      <nav class="hidden md:flex items-center gap-1 text-[13.5px] font-medium text-muted">
+      <nav class="hidden lg:flex items-center gap-0.5 text-[13.5px] font-medium text-muted">
         <a href="#experience" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">核心体验</a>
-        <a href="#features" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">能力特性</a>
-        <a href="#privacy" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">数据主权</a>
-        <a href="#download" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">下载全端</a>
-        <a href="#faq" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">常见问题</a>
+        <a href="#sync" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors inline-flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-live"></span>
+          <span>实时同步</span>
+        </a>
+        <a href="#workflow" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">跨端工作流</a>
+        <a href="#ecosystem" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">开放生态</a>
+        <a href="#privacy" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">加密与主权</a>
+        <a href="#download" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">下载</a>
       </nav>
 
       <!-- 右侧操作按钮 -->
@@ -50,7 +54,7 @@
           </svg>
         </a>
         <!-- 移动端汉堡按钮 -->
-        <button id="mobileMenuBtn" type="button" aria-label="展开导航菜单" class="md:hidden p-2 rounded-full border border-[#E5E7EB] bg-white text-ink hover:bg-track">
+        <button id="mobileMenuBtn" type="button" aria-label="展开导航菜单" class="lg:hidden p-2 rounded-full border border-[#E5E7EB] bg-white text-ink hover:bg-track">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <line x1="4" y1="7" x2="20" y2="7"></line>
             <line x1="4" y1="12" x2="20" y2="12"></line>
@@ -61,11 +65,13 @@
     </div>
 
     <!-- 移动端折叠菜单 -->
-    <div id="mobileMenu" class="hidden md:hidden bg-white/95 backdrop-blur-md border-b border-hairline px-4 py-3 space-y-1">
+    <div id="mobileMenu" class="hidden lg:hidden bg-white/95 backdrop-blur-md border-b border-hairline px-4 py-3 space-y-1">
       <a href="#experience" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">核心体验</a>
-      <a href="#features" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">能力特性</a>
-      <a href="#privacy" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">数据主权</a>
-      <a href="#download" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">下载全端</a>
+      <a href="#sync" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">实时云同步与协作</a>
+      <a href="#workflow" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">手机采集与画布工作流</a>
+      <a href="#ecosystem" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">模型生态与插件</a>
+      <a href="#privacy" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">加密与数据主权</a>
+      <a href="#download" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">下载客户端</a>
       <a href="#faq" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">常见问题</a>
       <button id="mobileDocsBtn" type="button" class="w-full text-left px-3 py-2 rounded-xl text-sm font-medium text-muted hover:text-ink hover:bg-track">查看快速上手文档</button>
     </div>
@@ -76,26 +82,26 @@
     <section id="experience" class="pt-12 sm:pt-16 pb-20 sm:pb-24 px-4 sm:px-6">
       <div class="max-w-4xl mx-auto text-center">
         <!-- 顶部版本公告胶囊（支持云服务动态更新版本号） -->
-        <button id="heroChangelogTrigger" type="button" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-hairline shadow-pill text-[12.5px] font-medium text-muted hover:text-ink hover:border-[#D5D9E0] transition-colors mb-7">
-          <span class="w-1.5 h-1.5 rounded-full bg-ink"></span>
-          <span id="heroReleasePillText">v1.0.0 正式发布 · 全端支持 OPAQUE 零知识账号协同</span>
-          <svg class="w-3.5 h-3.5 text-subtle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <button id="heroChangelogTrigger" type="button" class="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-white border border-hairline shadow-pill text-[12.5px] font-medium text-muted hover:text-ink hover:border-[#CFD4DC] transition-colors mb-7">
+          <span class="live-dot shrink-0"></span>
+          <span id="heroReleasePillText">v1.0.0 正式版 · 全端实时云同步、P2P 直连加速与手机灵感采集</span>
+          <svg class="w-3.5 h-3.5 text-subtle shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 18l6-6-6-6"></path>
           </svg>
         </button>
 
         <!-- 主标题 -->
-        <h1 class="text-3xl sm:text-5xl font-bold tracking-[-0.03em] text-ink leading-[1.18] mb-5">
-          星序画布，让创作回归纯粹
+        <h1 class="text-3xl sm:text-[52px] font-extrabold tracking-[-0.035em] text-ink leading-[1.15] mb-5">
+          多端实时云同步的<br class="sm:hidden" />多模态 AI 无限画布
         </h1>
 
         <!-- 副标题 -->
-        <p class="max-w-2xl mx-auto text-[15px] sm:text-[16.5px] text-muted leading-relaxed mb-8">
-          集 Agent 对话创作、节点无限画布、多模态图/音/视频生成与端到端加密协同于一体。本地优先、自带 API Key，跨 Web、Android、鸿蒙与桌面无缝衔接。
+        <p class="max-w-2xl mx-auto text-[15px] sm:text-[16.5px] text-muted leading-relaxed mb-7">
+          在电脑上编排图/音/视频节点，用手机随手拍照直投画布与远程挑图。Web、Windows 桌面、Android 与鸿蒙<span class="text-ink font-medium">实时云同步</span>，在线设备优先 P2P 直连传大文件，全程端到端零知识加密；自带 API Key，亦支持官方体验点开箱即用。
         </p>
 
         <!-- 双 CTA 按钮 -->
-        <div class="flex flex-wrap items-center justify-center gap-3 mb-12">
+        <div class="flex flex-wrap items-center justify-center gap-3 mb-8">
           <a id="heroWebCta" href="http://canvas.webpv.cn/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-ink text-white text-sm font-medium hover:bg-neutral-800 transition-all shadow-sm active:scale-[0.98]">
             <span>立即打开 Web 版</span>
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -103,23 +109,59 @@
               <path d="M12 5l7 7-7 7"></path>
             </svg>
           </a>
-          <a href="#download" class="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white text-ink text-sm font-medium border border-[#E5E7EB] hover:bg-track transition-all active:scale-[0.98]">
+          <a href="#sync" class="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white text-ink text-sm font-medium border border-[#E5E7EB] hover:bg-track transition-all active:scale-[0.98]">
+            <span class="w-2 h-2 rounded-full bg-live"></span>
+            <span>看实时同步如何工作</span>
+          </a>
+          <a href="#download" class="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white text-ink text-sm font-medium border border-[#E5E7EB] hover:bg-track transition-all active:scale-[0.98]">
             <svg class="w-4 h-4 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
-            <span>下载全端客户端</span>
+            <span>下载客户端</span>
+          </a>
+        </div>
+
+        <!-- 四大核心亮点速览条 -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 max-w-4xl mx-auto mb-12 text-left">
+          <a href="#sync" class="group p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-2 h-2 rounded-full bg-live shrink-0"></span>
+              <span class="text-xs font-semibold text-ink">多端实时云同步</span>
+            </div>
+            <p class="text-[11.5px] text-muted leading-snug">SSE 即时推送 · 同账号 P2P 直连加速</p>
+          </a>
+          <a href="#workflow" class="group p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-2 h-2 rounded-full bg-ink shrink-0"></span>
+              <span class="text-xs font-semibold text-ink">手机灵感直投</span>
+            </div>
+            <p class="text-[11.5px] text-muted leading-snug">拍照语音秒入画布 · 手机端实时挑图</p>
+          </a>
+          <a href="#ecosystem" class="group p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-2 h-2 rounded-full bg-ink shrink-0"></span>
+              <span class="text-xs font-semibold text-ink">BYOK + 开箱体验</span>
+            </div>
+            <p class="text-[11.5px] text-muted leading-snug">自带 Key 零抽成 · 官方体验点免配置</p>
+          </a>
+          <a href="#privacy" class="group p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-2 h-2 rounded-full bg-ink shrink-0"></span>
+              <span class="text-xs font-semibold text-ink">端到端零知识加密</span>
+            </div>
+            <p class="text-[11.5px] text-muted leading-snug">连 API Key 都密文同步 · 服务端盲区</p>
           </a>
         </div>
 
         <!-- 居中的「创作 / 画布」双模式胶囊切换器 -->
         <div class="inline-flex items-center p-1 rounded-full bg-track border border-hairline mb-6" role="tablist" aria-label="体验模式切换">
           <button id="tabBtnCreate" type="button" role="tab" aria-selected="true" class="px-7 py-2 rounded-full text-[13.5px] font-medium transition-all bg-ink text-white shadow-sm">
-            创作
+            创作对话
           </button>
           <button id="tabBtnCanvas" type="button" role="tab" aria-selected="false" class="px-7 py-2 rounded-full text-[13.5px] font-medium transition-all text-muted hover:text-ink">
-            画布
+            实时协作画布
           </button>
         </div>
       </div>
@@ -152,8 +194,8 @@
             <!-- 右上角状态微提示 -->
             <div class="ml-auto flex items-center gap-2 pt-1">
               <span id="composerModeHint" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-track text-[11px] font-medium text-muted">
-                <span class="w-1.5 h-1.5 rounded-full bg-ink/70"></span>
-                <span>先给生成卡片 · 确认后原地出图</span>
+                <span class="w-1.5 h-1.5 rounded-full bg-live"></span>
+                <span>先给生成卡片 · 确认后原地出图 · 自动同步多端</span>
               </span>
             </div>
           </div>
@@ -181,13 +223,13 @@
             </div>
             <span class="hidden sm:inline text-hairline">|</span>
             <span class="font-medium text-muted">请求路径</span>
-            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-hairline text-ink font-medium">自带 API Key · 直连模型服务</span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-hairline text-ink font-medium">自带 API Key 或官方体验点</span>
           </div>
 
           <!-- 可选折叠：提示词快选抽屉 -->
           <div id="promptPickerDrawer" class="hidden animate-fade-up mb-4 p-3 rounded-2xl bg-track border border-hairline">
             <div class="flex items-center justify-between mb-2 px-1">
-              <span class="text-xs font-semibold text-ink">精选提示词快选（内置多来源提示词 + 云端公共库）</span>
+              <span class="text-xs font-semibold text-ink">精选提示词快选（内置 7 大开源来源 + 云端公共库）</span>
               <button id="closePromptPicker" type="button" class="text-xs text-muted hover:text-ink">收起</button>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-left">
@@ -201,7 +243,7 @@
               </button>
               <button type="button" data-preset-kind="audio" data-preset="用沉稳克制的旁白音色朗读这段产品开场白，语速自然，导出清晰音频" class="preset-card p-2.5 rounded-xl bg-white border border-hairline hover:border-ink/40 transition-colors text-left">
                 <div class="text-xs font-medium text-ink mb-0.5">产品旁白配音</div>
-                <div class="text-[11px] text-muted line-clamp-1">音频生成 · 参数自定义</div>
+                <div class="text-[11px] text-muted line-clamp-1">声音克隆 · 语气独立控制</div>
               </button>
             </div>
           </div>
@@ -235,12 +277,12 @@
                 <div id="modelDropdown" class="hidden animate-fade-up absolute left-0 bottom-full mb-2 w-64 bg-white rounded-2xl border border-hairline shadow-composer p-1.5 z-30 text-left">
                   <div class="px-2.5 py-1.5 text-[11px] font-medium text-subtle flex items-center justify-between">
                     <span>选择已配置模型</span>
-                    <span>BYOK 直连</span>
+                    <span>BYOK / 官方体验</span>
                   </div>
                   <button type="button" data-model="gpt-5.4" class="model-option w-full px-2.5 py-2 rounded-xl hover:bg-track flex items-center justify-between text-left transition-colors">
                     <div>
                       <div class="text-xs font-semibold text-ink">gpt-5.4</div>
-                      <div class="text-[11px] text-muted">对话理解、提示词润色与工具规划</div>
+                      <div class="text-[11px] text-muted">多轮参考图追踪与工具规划</div>
                     </div>
                     <span class="text-[10px] px-2 py-0.5 rounded-full bg-track text-ink font-medium">文本</span>
                   </button>
@@ -258,10 +300,10 @@
                     </div>
                     <span class="text-[10px] px-2 py-0.5 rounded-full bg-white border border-hairline text-muted">视频</span>
                   </button>
-                  <button type="button" data-model="gpt-4o-mini-tts" class="model-option w-full px-2.5 py-2 rounded-xl hover:bg-track flex items-center justify-between text-left transition-colors">
+                  <button type="button" data-model="MiMo-VoiceClone" class="model-option w-full px-2.5 py-2 rounded-xl hover:bg-track flex items-center justify-between text-left transition-colors">
                     <div>
-                      <div class="text-xs font-semibold text-ink">gpt-4o-mini-tts</div>
-                      <div class="text-[11px] text-muted">自然语音合成与自定义脚本适配</div>
+                      <div class="text-xs font-semibold text-ink">MiMo-VoiceClone</div>
+                      <div class="text-[11px] text-muted">自然语音合成与参考音频声音克隆</div>
                     </div>
                     <span class="text-[10px] px-2 py-0.5 rounded-full bg-white border border-hairline text-muted">音频</span>
                   </button>
@@ -314,7 +356,7 @@
             古风人像首尾帧视频
           </button>
           <button type="button" data-quick-kind="audio" data-quick="用克制温和的旁白音色朗读一段产品介绍开场词，生成高清音频" class="quick-chip px-3 py-1.5 rounded-full bg-white border border-hairline text-muted hover:text-ink hover:border-[#CFD4DC] transition-colors">
-            产品旁白语音合成
+            产品旁白与声音克隆
           </button>
         </div>
 
@@ -332,22 +374,21 @@
         </div>
       </div>
 
-      <!-- ==================== 交互区 Tab 2：可拖拽迷你无限画布 ==================== -->
+      <!-- ==================== 交互区 Tab 2：可拖拽实时同步迷你画布 ==================== -->
       <div id="panelCanvas" class="hidden max-w-4xl mx-auto animate-fade-up">
         <div class="bg-white rounded-[24px] border border-hairline shadow-composer overflow-hidden">
           <!-- 画布顶部极简工具条 -->
           <div class="px-4 sm:px-5 py-3 border-b border-[#F1F3F6] flex flex-wrap items-center justify-between gap-2 bg-white">
-            <div class="flex items-center gap-2.5">
-              <span class="text-xs font-semibold text-ink">协作画布 · 极简新品分镜</span>
-              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-track border border-hairline text-[11px] font-medium text-ink">
-                <span class="w-1.5 h-1.5 rounded-full bg-ink animate-pulse"></span>
-                <span>协作工作区 · 实时同步</span>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <span class="text-xs font-semibold text-ink">新品视觉分镜</span>
+              <span id="miniCanvasSyncPill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11px] font-medium text-emerald-800">
+                <span class="live-dot"></span>
+                <span>云端实时同步 · P2P 直连就绪</span>
               </span>
             </div>
             <div class="flex items-center gap-2">
-              <span class="hidden sm:inline text-[11px] text-subtle">按住节点自由拖拽，连线实时跟随</span>
+              <button id="simulateMobilePushBtn" type="button" class="px-3 py-1 rounded-full bg-ink text-white text-xs font-medium hover:bg-neutral-800 transition-colors">模拟手机直投灵感</button>
               <button id="resetCanvasBtn" type="button" class="px-3 py-1 rounded-full bg-white border border-hairline text-xs font-medium text-muted hover:text-ink hover:bg-track transition-colors">重置布局</button>
-              <span class="px-2.5 py-1 rounded-full bg-track text-[11px] font-mono text-muted">100%</span>
             </div>
           </div>
 
@@ -356,10 +397,10 @@
             <svg id="canvasEdgesSvg" class="absolute inset-0 w-full h-full pointer-events-none" xmlns="http://www.w3.org/2000/svg"></svg>
 
             <!-- 节点 1：文本提示词节点 -->
-            <div id="node-prompt" data-node="prompt" class="canvas-node absolute w-[195px] sm:w-[215px] bg-white rounded-2xl border border-[#E5E7EB] shadow-card p-3.5 cursor-grab active:cursor-grabbing touch-none hover:border-ink/40 transition-shadow" style="left: 4%; top: 14%;">
+            <div id="node-prompt" data-node="prompt" class="canvas-node absolute w-[195px] sm:w-[215px] bg-white rounded-2xl border border-[#E5E7EB] shadow-card p-3.5 cursor-grab active:cursor-grabbing touch-none hover:border-ink/40 transition-shadow" style="left: 4%; top: 13%;">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-[11px] font-semibold text-ink">文本节点</span>
-                <span class="text-[10px] px-1.5 py-0.5 rounded bg-track text-muted">Prompt</span>
+                <span id="promptNodeTag" class="text-[10px] px-1.5 py-0.5 rounded bg-track text-muted">Prompt</span>
               </div>
               <p id="canvasPromptPreview" class="text-[11.5px] text-muted leading-relaxed">
                 极简黑白工业风桌面智能硬件，柔光棚拍，留白构图，强调精细结构线条。
@@ -370,11 +411,11 @@
               </div>
             </div>
 
-            <!-- 节点 2：参考图节点 -->
-            <div id="node-ref" data-node="ref" class="canvas-node absolute w-[175px] sm:w-[195px] bg-white rounded-2xl border border-[#E5E7EB] shadow-card p-3.5 cursor-grab active:cursor-grabbing touch-none hover:border-ink/40 transition-shadow" style="left: 6%; top: 56%;">
+            <!-- 节点 2：参考图节点（手机采集来源标识） -->
+            <div id="node-ref" data-node="ref" class="canvas-node absolute w-[180px] sm:w-[198px] bg-white rounded-2xl border border-[#E5E7EB] shadow-card p-3.5 cursor-grab active:cursor-grabbing touch-none hover:border-ink/40 transition-shadow" style="left: 5%; top: 55%;">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-[11px] font-semibold text-ink">参考图节点</span>
-                <span class="text-[10px] px-1.5 py-0.5 rounded bg-track text-muted">本地原件</span>
+                <span id="refSourceBadge" class="text-[10px] px-1.5 py-0.5 rounded bg-track text-muted">本地原件</span>
               </div>
               <div class="h-16 rounded-xl bg-track border border-hairline flex items-center justify-center mb-2">
                 <svg class="w-10 h-10 text-ink/75" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4">
@@ -385,20 +426,20 @@
                 </svg>
               </div>
               <div class="flex items-center justify-between text-[10px] text-subtle">
-                <span>chassis_v3.png</span>
+                <span id="refFileName">chassis_v3.png</span>
                 <span class="w-2 h-2 rounded-full bg-ink"></span>
               </div>
             </div>
 
             <!-- 节点 3：画布助手 / MCP 节点 -->
-            <div id="node-agent" data-node="agent" class="canvas-node absolute w-[185px] sm:w-[205px] bg-ink text-white rounded-2xl shadow-composer p-3.5 cursor-grab active:cursor-grabbing touch-none" style="left: 38%; top: 34%;">
+            <div id="node-agent" data-node="agent" class="canvas-node absolute w-[190px] sm:w-[210px] bg-ink text-white rounded-2xl shadow-composer p-3.5 cursor-grab active:cursor-grabbing touch-none" style="left: 38%; top: 33%;">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-[11px] font-semibold">画布助手 · MCP</span>
-                <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-white/15 text-white/90">BYOK</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 font-medium">实时在线</span>
               </div>
               <div class="space-y-1.5 text-[11px] text-white/80">
                 <div class="flex items-center justify-between">
-                  <span>对话模型</span>
+                  <span>对话规划</span>
                   <span class="font-mono text-white">gpt-5.4</span>
                 </div>
                 <div class="flex items-center justify-between">
@@ -407,16 +448,16 @@
                 </div>
               </div>
               <div class="mt-2.5 pt-2 border-t border-white/15 text-[10px] text-white/70 flex items-center justify-between">
-                <span>Tink 流式密文同步</span>
-                <span>Epoch v2</span>
+                <span>SSE 即时广播变更</span>
+                <span>P2P 加速</span>
               </div>
             </div>
 
             <!-- 节点 4：图片组结果节点 -->
-            <div id="node-output" data-node="output" class="canvas-node absolute w-[205px] sm:w-[228px] bg-white rounded-2xl border border-[#E5E7EB] shadow-card p-3.5 cursor-grab active:cursor-grabbing touch-none hover:border-ink/40 transition-shadow" style="left: 69%; top: 24%;">
+            <div id="node-output" data-node="output" class="canvas-node absolute w-[205px] sm:w-[228px] bg-white rounded-2xl border border-[#E5E7EB] shadow-card p-3.5 cursor-grab active:cursor-grabbing touch-none hover:border-ink/40 transition-shadow" style="left: 69%; top: 23%;">
               <div class="flex items-center justify-between mb-2.5">
                 <span class="text-[11px] font-semibold text-ink">图片组节点</span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full bg-track text-ink font-medium">已同步</span>
+                <span id="outputSyncStatus" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium">4 端已同步</span>
               </div>
               <div class="grid grid-cols-2 gap-2 mb-2.5">
                 <div class="aspect-square rounded-xl bg-[#F5F6F8] border border-hairline flex items-center justify-center">
@@ -438,12 +479,384 @@
                   </svg>
                 </div>
                 <div class="aspect-square rounded-xl bg-[#F3F4F6] border border-hairline flex items-center justify-center text-[10px] font-medium text-muted">
-                  叠卡展开
+                  对比 / 盲选
                 </div>
               </div>
               <div class="flex items-center justify-between text-[10px] text-subtle">
                 <span>16:9 · 2K</span>
-                <span>协作副本</span>
+                <span>已推送手机挑图</span>
+              </div>
+            </div>
+          </div>
+          <div class="px-4 sm:px-5 py-2.5 border-t border-[#F1F3F6] bg-[#FAFAFB] flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+            <span>提示：按住任意节点自由拖拽，贝塞尔连线会实时跟随</span>
+            <span id="miniCanvasSyncLog" class="font-mono text-ink/80">最近同步：4 端状态一致</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 核心亮点一：四端实时云同步与多人协作 ==================== -->
+    <section id="sync" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2] bg-white/75 backdrop-blur-[2px]">
+      <div class="max-w-5xl mx-auto">
+        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
+          <div class="max-w-2xl">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11.5px] font-semibold text-emerald-800 mb-3">
+              <span class="live-dot"></span>
+              <span>REAL-TIME CLOUD SYNC</span>
+            </div>
+            <h2 class="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-ink leading-tight mb-3">
+              改一笔，全端即刻同步
+            </h2>
+            <p class="text-sm sm:text-[15.5px] text-muted leading-relaxed">
+              不止同步画布，更把你的创作对话、素材库、模型渠道、API Key、自定义脚本与偏好设置完整同步到每一台设备。在线设备优先 P2P 点对点直连传输大素材，跨网或离线时自动走加密云端随时恢复。
+            </p>
+          </div>
+
+          <!-- 同步模式切换胶囊 -->
+          <div class="inline-flex flex-wrap gap-1 p-1 rounded-full bg-track border border-hairline self-start lg:self-end">
+            <button type="button" data-sync-scene="cloud" class="sync-scene-btn px-4 py-2 rounded-full text-xs sm:text-[13px] font-medium bg-ink text-white shadow-sm transition-all">
+              实时云同步
+            </button>
+            <button type="button" data-sync-scene="collab" class="sync-scene-btn px-4 py-2 rounded-full text-xs sm:text-[13px] font-medium text-muted hover:text-ink transition-all">
+              多人协作区
+            </button>
+            <button type="button" data-sync-scene="lan" class="sync-scene-btn px-4 py-2 rounded-full text-xs sm:text-[13px] font-medium text-muted hover:text-ink transition-all">
+              局域网直连
+            </button>
+          </div>
+        </div>
+
+        <!-- 实时同步交互式全景舞台 -->
+        <div class="bg-white rounded-[28px] border border-hairline shadow-composer overflow-hidden mb-6">
+          <div class="grid grid-cols-1 lg:grid-cols-12">
+            <!-- 左侧：实时多端拓扑演示画板 -->
+            <div class="lg:col-span-7 p-6 sm:p-8 border-b lg:border-b-0 lg:border-r border-[#F0F2F5] bg-[#FAFAFB]/70 flex flex-col justify-between">
+              <div>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-6">
+                  <div class="flex items-center gap-2">
+                    <span class="live-dot"></span>
+                    <span id="syncStageBadge" class="text-xs font-semibold text-ink">同账号 4 端在线 · SSE 实时通道已连接</span>
+                  </div>
+                  <button id="triggerSyncPulseBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-hairline hover:border-ink/40 text-[11.5px] font-medium text-ink shadow-pill transition-colors">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="23 4 23 10 17 10"></polyline>
+                      <polyline points="1 20 1 14 7 14"></polyline>
+                      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                    </svg>
+                    <span>模拟一次实时同步</span>
+                  </button>
+                </div>
+
+                <!-- 中心枢纽 + 四端卡片可视化 -->
+                <div class="space-y-4">
+                  <!-- 上排：发起端 & 云端/直连中枢 -->
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div id="syncDevicePrimary" class="p-4 rounded-2xl bg-white border border-[#D5D9E0] shadow-card transition-all">
+                      <div class="flex items-center justify-between mb-2">
+                        <span id="syncNode1Role" class="text-[11px] font-semibold text-ink">Windows 桌面端</span>
+                        <span id="syncNode1Tag" class="px-2 py-0.5 rounded-full bg-ink text-white text-[10px] font-medium">正在编辑</span>
+                      </div>
+                      <p id="syncNode1Detail" class="text-xs text-muted leading-relaxed">新增 4 张 2K 棚拍成图与自定义调用脚本</p>
+                      <div class="mt-2.5 pt-2 border-t border-[#F3F4F6] flex items-center justify-between text-[10.5px] font-mono text-subtle">
+                        <span id="syncNode1Meta">本机工作区 · 已加密</span>
+                        <span class="text-emerald-700 font-medium">v18</span>
+                      </div>
+                    </div>
+
+                    <div id="syncHubCard" class="p-4 rounded-2xl bg-ink text-white shadow-card transition-all">
+                      <div class="flex items-center justify-between mb-2">
+                        <span id="syncHubTitle" class="text-[11px] font-semibold">SSE 实时推送 + P2P 直连</span>
+                        <span id="syncHubTag" class="px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 text-[10px] font-mono">25s 心跳</span>
+                      </div>
+                      <p id="syncHubDesc" class="text-xs text-white/80 leading-relaxed">指令与结构经 SSE 毫秒级广播；在线设备优先点对点直连拉取大素材，离线回退云端密文副本。</p>
+                      <div class="mt-2.5 pt-2 border-t border-white/15 flex items-center justify-between text-[10.5px] font-mono text-white/70">
+                        <span id="syncHubFootLeft">Tink 1 MiB 流式密文</span>
+                        <span id="syncHubFootRight">零知识盲区</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 流动同步连接条 -->
+                  <div class="flex items-center justify-center py-0.5">
+                    <svg class="w-full h-7 text-ink/35" viewBox="0 0 420 28" fill="none" preserveAspectRatio="none">
+                      <path d="M 70 4 L 70 14 L 350 14 L 350 24" stroke="currentColor" stroke-width="1.5" class="sync-flow-line" />
+                      <path d="M 210 4 L 210 24" stroke="currentColor" stroke-width="1.5" class="sync-flow-line" />
+                      <path d="M 70 14 L 70 24" stroke="currentColor" stroke-width="1.5" class="sync-flow-line" />
+                      <circle cx="70" cy="24" r="3" fill="#10B981" />
+                      <circle cx="210" cy="24" r="3" fill="#10B981" />
+                      <circle cx="350" cy="24" r="3" fill="#10B981" />
+                    </svg>
+                  </div>
+
+                  <!-- 下排：三端实时接续接收卡片 -->
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="sync-peer-card p-3.5 rounded-2xl bg-white border border-hairline shadow-pill transition-all">
+                      <div class="flex items-center justify-between mb-1.5">
+                        <span id="syncPeer1Name" class="text-xs font-semibold text-ink">Web 浏览器</span>
+                        <span class="sync-peer-status text-[10px] font-medium text-emerald-700">已即时更新</span>
+                      </div>
+                      <p id="syncPeer1Desc" class="text-[11px] text-muted leading-snug">画布与偏好秒级刷新，免配对直连</p>
+                    </div>
+
+                    <div class="sync-peer-card p-3.5 rounded-2xl bg-white border border-hairline shadow-pill transition-all">
+                      <div class="flex items-center justify-between mb-1.5">
+                        <span id="syncPeer2Name" class="text-xs font-semibold text-ink">Android 手机/平板</span>
+                        <span class="sync-peer-status text-[10px] font-medium text-emerald-700">P2P 直连拉图</span>
+                      </div>
+                      <p id="syncPeer2Desc" class="text-[11px] text-muted leading-snug">原生 1 MiB 磁盘流式解密，200 MiB 视频不爆内存</p>
+                    </div>
+
+                    <div class="sync-peer-card p-3.5 rounded-2xl bg-white border border-hairline shadow-pill transition-all">
+                      <div class="flex items-center justify-between mb-1.5">
+                        <span id="syncPeer3Name" class="text-xs font-semibold text-ink">鸿蒙 HarmonyOS</span>
+                        <span class="sync-peer-status text-[10px] font-medium text-emerald-700">常驻监听中</span>
+                      </div>
+                      <p id="syncPeer3Desc" class="text-[11px] text-muted leading-snug">常驻原生网络会话，弱网稳定接续大素材</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 底部状态说明条 -->
+              <div id="syncEventTicker" class="mt-6 px-3.5 py-2.5 rounded-2xl bg-white border border-hairline flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                <span class="text-muted">传输路径可视化：客户端实时显示素材来自「设备直连」还是「加密云端」</span>
+                <span id="syncLatencyTag" class="font-mono font-medium text-ink">SSE 实时推送</span>
+              </div>
+            </div>
+
+            <!-- 右侧：当前同步模式的核心卖点说明 -->
+            <div class="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-between bg-white">
+              <div>
+                <span id="syncPanelEyebrow" class="inline-block text-[11px] font-mono font-semibold uppercase tracking-wider text-muted mb-2">PERSONAL CLOUD WORKSPACE</span>
+                <h3 id="syncPanelTitle" class="text-xl font-bold tracking-tight text-ink mb-3">登录一次账号，四端自动接续</h3>
+                <p id="syncPanelSummary" class="text-[13.5px] text-muted leading-relaxed mb-6"></p>
+                <ul id="syncPanelBullets" class="space-y-3 text-[13.5px] text-ink/90"></ul>
+              </div>
+
+              <div class="mt-7 pt-5 border-t border-[#F1F3F6] space-y-2.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-muted">断网 / 弱网保障</span>
+                  <span id="syncPanelFooterBadge" class="font-medium text-ink">本地完整保存 · 重连自动合并</span>
+                </div>
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-muted">同步范围覆盖</span>
+                  <span id="syncPanelScope" class="font-mono text-[11.5px] text-ink">画布 · 对话 · 资产 · 渠道 · 偏好</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 实时同步的 3 个关键工程细节胶囊卡片 -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="p-5 rounded-2xl bg-white border border-hairline shadow-pill">
+            <div class="text-xs font-semibold text-ink mb-1.5">优先同步配置与脚本，再拉画布素材</div>
+            <p class="text-xs text-muted leading-relaxed">换新设备登录时，优先秒级还原模型渠道、API Key、自定义脚本与工作台偏好，立刻就能继续生成，不卡顿等待大文件。</p>
+          </div>
+          <div class="p-5 rounded-2xl bg-white border border-hairline shadow-pill">
+            <div class="text-xs font-semibold text-ink mb-1.5">双端防冲突：远程生成中自动锁定</div>
+            <p class="text-xs text-muted leading-relaxed">多人协作或双端打开同一画布时，一方点击生成，另一端对应节点实时显示「生成中」禁用态，避免重复提交扣费与覆盖冲突。</p>
+          </div>
+          <div class="p-5 rounded-2xl bg-white border border-hairline shadow-pill">
+            <div class="text-xs font-semibold text-ink mb-1.5">配额内长期保留，随时一键清云副本</div>
+            <p class="text-xs text-muted leading-relaxed">默认提供 1 GiB 个人云空间与 200 MiB 单素材上限，取消闲置清理；支持随时暂停同步或一键清理云端副本，本机数据毫发无损。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 核心亮点二：手机灵感采集 & 专业级多模态画布工作流 ==================== -->
+    <section id="workflow" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2]">
+      <div class="max-w-5xl mx-auto">
+        <div class="text-center max-w-2xl mx-auto mb-14">
+          <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Cross-Device Workflow</span>
+          <h2 class="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-ink mb-3">手机采灵感，画布深编排</h2>
+          <p class="text-sm sm:text-[15px] text-muted leading-relaxed">把手机的便携随拍与桌面无限画布的精密编排打通成一条顺滑流水线，解决真实视觉创作中的每个断点。</p>
+        </div>
+
+        <!-- 特色横幅大卡：手机灵感采集 & 远程挑图 -->
+        <div class="bg-white rounded-[28px] border border-hairline shadow-composer p-6 sm:p-8 mb-5">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div class="lg:col-span-6 space-y-4">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-track border border-hairline text-[11.5px] font-semibold text-ink">
+                <span>跨端杀手级体验</span>
+                <span class="text-subtle">·</span>
+                <span class="text-muted">无需开启全量云同步也能用</span>
+              </div>
+              <h3 class="text-xl sm:text-2xl font-bold tracking-tight text-ink">
+                手机灵感直投画布，离开电脑也能远程挑图
+              </h3>
+              <p class="text-[14px] text-muted leading-relaxed">
+                桌面、平板与 Web 画布均可一键配对手机（支持局域网直投或云端加密投送，自动协商 P2P 直连）。在外面看到好构图，随手一拍或语音口述，直接出现在画布节点里。
+              </p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div class="p-3.5 rounded-2xl bg-track border border-hairline">
+                  <div class="text-xs font-semibold text-ink mb-1">随手拍 / 分享 / 语音听写</div>
+                  <p class="text-[11.5px] text-muted leading-relaxed">投送图文时自动将原图连线至新建图片节点并填好提示词；纯文字直入文本节点并自动展开。</p>
+                </div>
+                <div class="p-3.5 rounded-2xl bg-track border border-hairline">
+                  <div class="text-xs font-semibold text-ink mb-1">成图批次通知与远程挑图</div>
+                  <p class="text-[11.5px] text-muted leading-relaxed">画布批量生图后，已授权手机实时收到通知，随时随地刷成图并向画布提交挑图建议。</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 右侧：手机 <-> 画布实时投送示意图 -->
+            <div class="lg:col-span-6">
+              <div class="p-5 rounded-3xl bg-[#FAFAFB] border border-hairline space-y-3.5">
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="font-semibold text-ink">手机灵感采集 · 双向联动</span>
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-hairline text-muted font-mono">局域网优先 / 云端 P2P</span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-11 gap-3 items-center">
+                  <!-- 手机侧卡 -->
+                  <div class="sm:col-span-5 p-3.5 rounded-2xl bg-ink text-white shadow-card">
+                    <div class="flex items-center justify-between text-[10.5px] text-white/70 mb-2">
+                      <span>Android / 鸿蒙手机</span>
+                      <span>已配对</span>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-white/10 space-y-2 mb-2.5">
+                      <div class="flex items-center gap-2 text-[11px]">
+                        <span class="px-1.5 py-0.5 rounded bg-white/15 text-[10px]">拍照原图</span>
+                        <span class="truncate text-white/90">木质纹理_实拍.jpg</span>
+                      </div>
+                      <div class="text-[11px] text-white/80 leading-snug">“参考这个暖木色光影，做成极简音箱渲染图”</div>
+                    </div>
+                    <div class="flex items-center justify-between text-[10px] text-emerald-300 font-medium">
+                      <span>● 语音听写 + 系统分享</span>
+                      <span>直投 →</span>
+                    </div>
+                  </div>
+
+                  <!-- 中间通道箭头 -->
+                  <div class="sm:col-span-1 flex sm:flex-col items-center justify-center gap-1 text-muted">
+                    <svg class="w-4 h-4 rotate-90 sm:rotate-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M5 12h14"></path>
+                      <path d="M13 6l6 6-6 6"></path>
+                    </svg>
+                    <svg class="w-4 h-4 rotate-90 sm:rotate-0 text-emerald-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M19 12H5"></path>
+                      <path d="M11 18l-6-6 6-6"></path>
+                    </svg>
+                  </div>
+
+                  <!-- 画布侧卡 -->
+                  <div class="sm:col-span-5 p-3.5 rounded-2xl bg-white border border-[#D5D9E0] shadow-card">
+                    <div class="flex items-center justify-between text-[10.5px] text-muted mb-2">
+                      <span class="font-semibold text-ink">桌面 / Web 画布</span>
+                      <span class="text-emerald-700 font-medium">自动连线</span>
+                    </div>
+                    <div class="space-y-2 text-[11px]">
+                      <div class="p-2 rounded-xl bg-track border border-hairline flex items-center justify-between">
+                        <span class="text-ink font-medium">图片节点 + 输入框</span>
+                        <span class="text-[10px] text-subtle">已填词</span>
+                      </div>
+                      <div class="p-2 rounded-xl bg-emerald-50/70 border border-emerald-200/70 text-emerald-900">
+                        <div class="font-medium">收到手机挑图建议</div>
+                        <div class="text-[10.5px] text-emerald-700 mt-0.5">“推荐第 2 张设为主图，光影最干净”</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 下方三张专业工作流 Bento 卡片 -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <!-- 卡片 1：多图专业对比与匿名盲选（带可拖动滑杆小互动！） -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 shadow-card flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between mb-4">
+                <span class="px-2.5 py-1 rounded-full bg-track border border-hairline text-[11px] font-semibold text-ink">抽卡选图利器</span>
+                <span class="text-[11px] font-mono text-subtle">并排 · 滑杆 · 闪切 · 盲选</span>
+              </div>
+              <h3 class="text-lg font-semibold text-ink mb-2">多图专业对比与匿名盲选</h3>
+              <p class="text-[13.5px] text-muted leading-relaxed mb-5">
+                一次生成多张图片自动折叠为叠卡图片组，支持并排对照、滑杆拉扯、闪切、局部放大、参数核对以及隐藏模型名的匿名盲选，凭审美选出真正最佳版本。
+              </p>
+            </div>
+
+            <!-- 迷你可拖动滑杆对比体验 -->
+            <div class="rounded-2xl border border-hairline bg-track p-3">
+              <div id="miniCompareBox" class="relative h-28 rounded-xl overflow-hidden border border-hairline select-none bg-[#F6F7F9]">
+                <!-- 底层方案 B -->
+                <div class="absolute inset-0 bg-[#111214] flex items-center justify-center">
+                  <div class="text-center">
+                    <div class="w-11 h-11 mx-auto rounded-full border border-white/40 flex items-center justify-center mb-1.5">
+                      <div class="w-4 h-4 rounded-full bg-white"></div>
+                    </div>
+                    <span class="text-[10px] font-mono text-white/80">方案 B · 暗调棚拍</span>
+                  </div>
+                </div>
+                <!-- 顶层方案 A（按滑杆裁剪） -->
+                <div id="miniCompareTop" class="absolute inset-0 bg-[#F8F9FB] flex items-center justify-center" style="clip-path: inset(0 50% 0 0);">
+                  <div class="text-center">
+                    <div class="w-11 h-11 mx-auto rounded-xl bg-ink flex items-center justify-center mb-1.5">
+                      <div class="w-4 h-4 rounded-full border-2 border-white"></div>
+                    </div>
+                    <span class="text-[10px] font-mono text-ink/80">方案 A · 柔光留白</span>
+                  </div>
+                </div>
+                <!-- 分割线 -->
+                <div id="miniCompareLine" class="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-ink" style="left: 50%;">
+                  <div class="compare-divider-handle absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-6 rounded-full bg-white border border-ink flex items-center justify-center text-[9px] font-bold text-ink">↔</div>
+                </div>
+              </div>
+              <div class="mt-2.5 flex items-center gap-2.5">
+                <span class="text-[10.5px] text-muted shrink-0">拖动滑杆</span>
+                <input id="miniCompareSlider" type="range" min="10" max="90" value="50" aria-label="对比两张生成图" class="w-full accent-ink h-1.5 cursor-pointer" />
+              </div>
+            </div>
+          </div>
+
+          <!-- 卡片 2：全模态串联与声音克隆 -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 shadow-card flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between mb-4">
+                <span class="px-2.5 py-1 rounded-full bg-track border border-hairline text-[11px] font-semibold text-ink">全模态节点</span>
+                <span class="text-[11px] font-mono text-subtle">图 · 视 · 音 · 文 · 组</span>
+              </div>
+              <h3 class="text-lg font-semibold text-ink mb-2">节点连线、打组引用与声音克隆</h3>
+              <p class="text-[13.5px] text-muted leading-relaxed mb-5">
+                输入框支持 <code class="px-1.5 py-0.5 rounded bg-track font-mono text-xs text-ink">@</code> 引用任意上游图片、文本、视频或整组节点。视频支持首尾帧、全能参考与抽帧接续；音频节点接入参考音频即自动切换声音克隆。
+              </p>
+            </div>
+            <div class="space-y-2 pt-4 border-t border-[#F3F4F6] text-xs">
+              <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-track">
+                <span class="text-muted">视频连续镜头</span>
+                <span class="font-medium text-ink">右键抽首/尾/当前帧</span>
+              </div>
+              <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-track">
+                <span class="text-muted">后台静默生成</span>
+                <span class="font-medium text-ink">切画布不中断 · 绿/红点提示</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 卡片 3：双引擎创作流 -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 shadow-card flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between mb-4">
+                <span class="px-2.5 py-1 rounded-full bg-track border border-hairline text-[11px] font-semibold text-ink">轻量 + 专业</span>
+                <span class="text-[11px] font-mono text-subtle">Agent 对话 + 画布助手</span>
+              </div>
+              <h3 class="text-lg font-semibold text-ink mb-2">对话出图与无限画布各得其所</h3>
+              <p class="text-[13.5px] text-muted leading-relaxed mb-5">
+                日常快速出图用「创作页」：Agent 整理提示词并展示参数可调的确认卡片，多轮自动追踪参考图不丢失；复杂分镜进「无限画布」，右侧画布助手读取选中节点及上游上下文直接协作。
+              </p>
+            </div>
+            <div class="space-y-2 pt-4 border-t border-[#F3F4F6] text-xs">
+              <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-track">
+                <span class="text-muted">手机端体验</span>
+                <span class="font-medium text-ink">专注对话创作与灵感采集</span>
+              </div>
+              <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-track">
+                <span class="text-muted">桌面 / 平板端</span>
+                <span class="font-medium text-ink">触控缩放、手写笔连线与全功能画布</span>
               </div>
             </div>
           </div>
@@ -451,80 +864,38 @@
       </div>
     </section>
 
-    <!-- ==================== 核心能力 Bento Grid ==================== -->
-    <section id="features" class="py-20 px-4 sm:px-6 border-t border-[#F0F2F5] bg-white/60 backdrop-blur-[2px]">
+    <!-- ==================== 核心亮点三：开放模型、云端脚本、插件市场与 MCP 生态 ==================== -->
+    <section id="ecosystem" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2] bg-white/75 backdrop-blur-[2px]">
       <div class="max-w-5xl mx-auto">
         <div class="text-center max-w-2xl mx-auto mb-14">
-          <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Capabilities</span>
-          <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink mb-3">为真实创作流程设计</h2>
-          <p class="text-sm sm:text-[15px] text-muted leading-relaxed">剥离繁杂装饰与订阅绑架，把多端同步、素材流式读写、插件扩展与隐私加密沉淀到底层。</p>
+          <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Open Ecosystem</span>
+          <h2 class="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-ink mb-3">不被任何平台或模型锁死</h2>
+          <p class="text-sm sm:text-[15px] text-muted leading-relaxed">新手靠官方体验点零配置开箱，进阶玩家自带任意 API Key 与脚本；丰富的官方插件与 MCP 开放能力，让工作台随需求无限生长。</p>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <!-- 卡片 1：全端覆盖 -->
-          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#D5D9E0] transition-all flex flex-col justify-between">
-            <div>
-              <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
-                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="2" y="4" width="14" height="10" rx="2"></rect>
-                  <line x1="6" y1="18" x2="12" y2="18"></line>
-                  <rect x="16" y="9" width="6" height="11" rx="1.5"></rect>
-                </svg>
-              </div>
-              <h3 class="text-lg font-semibold text-ink mb-2">四端统一，离线与协同无缝衔接</h3>
-              <p class="text-[14px] text-muted leading-relaxed mb-6">
-                一套工作台覆盖 Web、Android、鸿蒙与桌面端。日常纯本地离线创作，按需在「局域网 HTTPS 同步」与「OPAQUE 云端协同」之间切换，重连后自动三方合并。
-              </p>
-            </div>
-            <div class="flex flex-wrap gap-2 pt-4 border-t border-[#F3F4F6]">
-              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">Web 工作台</span>
-              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">Android</span>
-              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">HarmonyOS</span>
-              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">桌面端</span>
-            </div>
-          </div>
-
-          <!-- 卡片 2：本地优先 BYOK -->
-          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#D5D9E0] transition-all flex flex-col justify-between">
+          <!-- 生态卡 1：BYOK + 官方体验点 -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#CFD4DC] transition-all flex flex-col justify-between">
             <div>
               <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
                 </svg>
               </div>
-              <h3 class="text-lg font-semibold text-ink mb-2">本地优先，自带 API Key（BYOK）</h3>
+              <h3 class="text-lg font-semibold text-ink mb-2">自带 API Key 零抽成，也支持官方体验点开箱</h3>
               <p class="text-[14px] text-muted leading-relaxed mb-6">
-                不绑月费订阅、不加收调用抽成。纯 Web 由浏览器直连（或可选本机代理），桌面版由本地服务保护密钥代发；移动端采用原生 HTTPS 与 1 MiB 分块磁盘流式加解密，轻松处理 200 MiB 大素材。
+                一渠道一 Key 极简配置，直连 OpenAI 兼容、Gemini 及各类中转站与本机模型，不绑月费订阅。还没配 Key？注册云账号获赠体验点后，打开「官方体验」即可免填密钥直接出图。
               </p>
             </div>
-            <div class="p-3 rounded-2xl bg-track border border-hairline flex items-center justify-between text-xs gap-2">
-              <span class="text-muted">素材流式引擎</span>
-              <span class="font-mono font-medium text-ink">Tink 1 MiB 分块 · 原生零 OOM</span>
+            <div class="flex flex-wrap gap-2 pt-4 border-t border-[#F3F4F6]">
+              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">BYOK 零抽成</span>
+              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">注册赠体验点</span>
+              <span class="px-3 py-1 rounded-full bg-track text-xs font-medium text-ink">按成功张数扣点</span>
             </div>
           </div>
 
-          <!-- 卡片 3：OPAQUE 零知识协作 -->
-          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#D5D9E0] transition-all flex flex-col justify-between">
-            <div>
-              <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
-                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                </svg>
-              </div>
-              <h3 class="text-lg font-semibold text-ink mb-2">端到端加密，多人物理隔离协作</h3>
-              <p class="text-[14px] text-muted leading-relaxed mb-6">
-                基于 OPAQUE（RFC 9807）实现同账号免配对自动同步；需要与同事共创时，将画布复制为独立副本放入协作工作区，发出 24 小时一次性协同码（支持手机扫码与 PC 输入），撤销成员立即轮换密钥。
-              </p>
-            </div>
-            <div class="p-3 rounded-2xl bg-track border border-hairline flex items-center justify-between text-xs gap-2">
-              <span class="font-mono text-muted truncate">ic1.8k2m…9q4p</span>
-              <span class="px-2 py-0.5 rounded-full bg-ink text-white text-[10.5px] font-medium shrink-0">一人一码 · 24h 有效</span>
-            </div>
-          </div>
-
-          <!-- 卡片 4：提示词、脚本、插件与 MCP -->
-          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#D5D9E0] transition-all flex flex-col justify-between">
+          <!-- 生态卡 2：云端 & 自定义调用脚本 -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#CFD4DC] transition-all flex flex-col justify-between">
             <div>
               <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -532,28 +903,72 @@
                   <polyline points="8 6 2 12 8 18"></polyline>
                 </svg>
               </div>
-              <h3 class="text-lg font-semibold text-ink mb-2">自定义脚本、插件市场与 MCP 生态</h3>
+              <h3 class="text-lg font-semibold text-ink mb-2">云端脚本库一键下发 + 自定义调用协议</h3>
               <p class="text-[14px] text-muted leading-relaxed mb-6">
-                内置丰富的精选提示词来源与云端公共库；支持编写自定义模型调用脚本适配任意接口；插件市场可一键安装主题、3D 全景节点、WebDAV 与多格式渲染器；桌面版开放 MCP 接入 Codex / Claude Code。
+                新模型接口不标准？无需苦等发版更新。除内置主流协议外，支持从「云端」分类一键下载和更新调用脚本，也可自由编写自定义脚本，灵活适配任意生图、视频与声音克隆接口。
+              </p>
+            </div>
+            <div class="p-3 rounded-2xl bg-track border border-hairline flex items-center justify-between text-xs gap-2">
+              <span class="text-muted">调用脚本多端同步</span>
+              <span class="font-mono font-medium text-ink">内置 + 云端一键更新 + 自定义</span>
+            </div>
+          </div>
+
+          <!-- 生态卡 3：官方插件市场（SDK v3） -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#CFD4DC] transition-all flex flex-col justify-between">
+            <div>
+              <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                  <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+                  <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                </svg>
+              </div>
+              <h3 class="text-lg font-semibold text-ink mb-2">内置插件市场，一键装配 3D 与修图神器</h3>
+              <p class="text-[14px] text-muted leading-relaxed mb-5">
+                基于插件 SDK v3 打造，在「设置 → 插件」一键安装并自动同步最新生效版本，也可开发自己的画布节点、页面与主题。
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2 pt-4 border-t border-[#F3F4F6]">
+              <span class="px-2.5 py-1 rounded-full bg-track text-xs font-medium text-ink">3D 导演台</span>
+              <span class="px-2.5 py-1 rounded-full bg-track text-xs font-medium text-ink">图像工具（印章/签名抠图）</span>
+              <span class="px-2.5 py-1 rounded-full bg-track text-xs font-medium text-ink">3D 全景节点</span>
+              <span class="px-2.5 py-1 rounded-full bg-track text-xs font-medium text-ink">多格式渲染器</span>
+              <span class="px-2.5 py-1 rounded-full bg-track text-xs font-medium text-ink">主题 / WebDAV / 调用统计</span>
+            </div>
+          </div>
+
+          <!-- 生态卡 4：MCP 外部 Agent 与公共提示词库 -->
+          <div class="bg-white rounded-3xl border border-hairline p-6 sm:p-7 shadow-card hover:-translate-y-0.5 hover:border-[#CFD4DC] transition-all flex flex-col justify-between">
+            <div>
+              <div class="w-10 h-10 rounded-2xl bg-track border border-hairline flex items-center justify-center text-ink mb-5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2a4 4 0 0 1 4 4v2h2a4 4 0 0 1 0 8h-2v2a4 4 0 0 1-8 0v-2H6a4 4 0 0 1 0-8h2V6a4 4 0 0 1 4-4z"></path>
+                </svg>
+              </div>
+              <h3 class="text-lg font-semibold text-ink mb-2">开放 MCP 接入外部 Agent + 精选提示词库</h3>
+              <p class="text-[14px] text-muted leading-relaxed mb-6">
+                桌面版内置标准 MCP 服务，一键复制配置即可让 Codex、Claude Code 直接读取画布结构、批量编排节点并触发生成。同时内置 7 大开源提示词来源与云端公共精选库，随时一键复用。
               </p>
             </div>
             <div class="flex items-center justify-between pt-4 border-t border-[#F3F4F6] text-xs text-muted">
-              <span>内置插件市场 · 官方 SDK v3</span>
-              <span class="font-mono text-ink font-medium">MCP + Call Scripts</span>
+              <span>支持 Codex / Claude Code / ZCode</span>
+              <span class="font-mono text-ink font-medium">Standard MCP</span>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ==================== 数据主权，清清楚楚 ==================== -->
-    <section id="privacy" class="py-20 px-4 sm:px-6 border-t border-[#F0F2F5]">
+    <!-- ==================== 核心信任底座：端到端加密与数据主权 ==================== -->
+    <section id="privacy" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2]">
       <div class="max-w-5xl mx-auto">
         <div class="text-center max-w-2xl mx-auto mb-10">
-          <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Data Sovereignty</span>
-          <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink mb-3">数据主权，清清楚楚</h2>
+          <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Zero-Knowledge Security</span>
+          <h2 class="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-ink mb-3">为什么连 API Key 都敢实时云同步？</h2>
           <p class="text-sm sm:text-[15px] text-muted leading-relaxed">
-            纯本地离线可用、局域网 HTTPS 直连免云端、云协同全程零知识加密——每类数据去哪儿、谁能解密，边界一清二楚。
+            因为所有同步数据在离开你的设备前就已完成端到端加密——服务端永远只能看到密文。每类数据去哪儿、谁能解密，边界一清二楚。
           </p>
         </div>
 
@@ -641,14 +1056,14 @@
       </div>
     </section>
 
-    <!-- ==================== 全端下载中心 ==================== -->
-    <section id="download" class="py-20 px-4 sm:px-6 border-t border-[#F0F2F5] bg-white/60 backdrop-blur-[2px]">
+    <!-- ==================== 客户端下载中心 ==================== -->
+    <section id="download" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2] bg-white/75 backdrop-blur-[2px]">
       <div class="max-w-5xl mx-auto">
         <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>
             <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2">Download</span>
-            <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-ink">全端客户端下载</h2>
-            <p class="mt-2 text-sm text-muted">选择你的常用设备，一份工作区多端同步接续。</p>
+            <h2 class="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-ink">客户端下载</h2>
+            <p class="mt-2 text-sm text-muted">一份工作区，Web、Windows 桌面、Android 与纯血鸿蒙实时同步接续。</p>
           </div>
 
           <div class="flex flex-wrap items-center gap-2.5">
@@ -657,7 +1072,7 @@
               <button type="button" data-channel="preview" class="channel-btn px-3 py-1 rounded-full text-muted hover:text-ink font-medium transition-all">预览版</button>
             </div>
             <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-hairline shadow-pill text-xs">
-              <span id="releaseSourceDot" class="w-1.5 h-1.5 rounded-full bg-ink"></span>
+              <span id="releaseSourceDot" class="w-1.5 h-1.5 rounded-full bg-live"></span>
               <span id="releaseStatusSummary" class="font-medium text-ink">当前版本 v1.0.0</span>
               <span class="text-hairline">|</span>
               <button id="openChangelogBtn" type="button" class="font-medium text-ink underline underline-offset-4 hover:text-muted transition-colors">更新日志</button>
@@ -694,7 +1109,7 @@
                     <span id="dlPlatformVersionBadge" class="px-2.5 py-0.5 rounded-full bg-track border border-hairline font-mono text-[11.5px] font-medium text-ink">v1.0.0</span>
                     <span id="dlRecommendedBadge" class="hidden px-2.5 py-0.5 rounded-full bg-ink text-white text-[11px] font-medium">当前设备推荐</span>
                   </div>
-                  <p id="dlPlatformSubtitle" class="text-xs text-muted mt-0.5">Windows / macOS Electron 桌面工作台</p>
+                  <p id="dlPlatformSubtitle" class="text-xs text-muted mt-0.5">Windows 桌面工作台</p>
                 </div>
               </div>
 
@@ -707,13 +1122,13 @@
             </div>
           </div>
 
-          <div id="platformOverviewStrip" class="border-t border-[#F1F3F6] bg-[#FAFAFB]/70 px-4 sm:px-6 py-3.5 grid grid-cols-2 sm:grid-cols-5 gap-2"></div>
+          <div id="platformOverviewStrip" class="border-t border-[#F1F3F6] bg-[#FAFAFB]/70 px-4 sm:px-6 py-3.5 grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
         </div>
       </div>
     </section>
 
     <!-- ==================== 极简 FAQ 手风琴 ==================== -->
-    <section id="faq" class="py-20 px-4 sm:px-6 border-t border-[#F0F2F5]">
+    <section id="faq" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2]">
       <div class="max-w-3xl mx-auto">
         <div class="text-center mb-12">
           <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2">FAQ</span>
@@ -723,7 +1138,7 @@
         <div class="space-y-3" id="faqList">
           <div class="accordion-item overflow-hidden bg-white rounded-2xl border border-hairline shadow-pill transition-colors" data-open="true">
             <button type="button" aria-expanded="true" class="accordion-trigger w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFAFB] transition-colors">
-              <span class="text-[14.5px] font-semibold text-ink">什么是「自带 API Key（BYOK）」？使用星序画布需要付费订阅吗？</span>
+              <span class="text-[14.5px] font-semibold text-ink">实时云同步有多快？同步高清大图和视频会不会很慢或很耗云端带宽？</span>
               <svg class="accordion-chevron w-4 h-4 text-muted shrink-0 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
@@ -731,7 +1146,7 @@
             <div class="accordion-content">
               <div class="accordion-inner">
                 <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
-                  星序画布客户端本身不加收模型调用抽成，也不强制绑定模型订阅。你可以在设置中自由填入任意 OpenAI 兼容渠道、Gemini、视频/音频 API，或通过自定义调用脚本接入各类中转站与本机推理服务；所有生成请求直接发往你配置的渠道。
+                  客户端优先建立 SSE 长连接实时推送画布、对话、渠道和偏好变更，切设备几乎即刻可见。遇到大素材时，同账号同工作区的在线设备会优先自动协商 P2P 点对点直连下载，大幅加速并节省带宽；设备离线或跨网不通时自动回退加密云端副本。移动端采用原生 1 MiB 磁盘流式加解密，轻松同步 200 MiB 高清视频不爆内存。
                 </div>
               </div>
             </div>
@@ -739,7 +1154,7 @@
 
           <div class="accordion-item overflow-hidden bg-white rounded-2xl border border-hairline shadow-pill transition-colors" data-open="false">
             <button type="button" aria-expanded="false" class="accordion-trigger w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFAFB] transition-colors">
-              <span class="text-[14.5px] font-semibold text-ink">断网或没有登录账号时，可以正常使用吗？</span>
+              <span class="text-[14.5px] font-semibold text-ink">手机灵感采集和远程挑图怎么用？必须开启全量云同步吗？</span>
               <svg class="accordion-chevron w-4 h-4 text-muted shrink-0 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
@@ -747,7 +1162,23 @@
             <div class="accordion-content">
               <div class="accordion-inner">
                 <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
-                  完全可以。软件采用本地优先架构，日常画布编辑、本地保存，以及通过桌面版开启的局域网 HTTPS 直连同步，均无需注册或登录任何云账号；只有在开启跨公网云端同步或邀请同事进入协作工作区时，才需要登录云端账号。
+                  不需要开启全量工作区同步。你可以在桌面、平板或纯 Web 画布中直接扫码配对手机（支持局域网投送与云端加密投送互斥切换，默认优先局域网），通过手机拍照、系统分享或语音听写把图文直投进画布节点；画布批量出图后，已授权手机也能实时收到通知并提交挑图建议。
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="accordion-item overflow-hidden bg-white rounded-2xl border border-hairline shadow-pill transition-colors" data-open="false">
+            <button type="button" aria-expanded="false" class="accordion-trigger w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFAFB] transition-colors">
+              <span class="text-[14.5px] font-semibold text-ink">什么是「自带 API Key（BYOK）」？暂时没有 Key 能先体验吗？</span>
+              <svg class="accordion-chevron w-4 h-4 text-muted shrink-0 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-inner">
+                <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
+                  星序画布不绑月费订阅、不加收模型抽成，你可以在设置中填入任意 OpenAI 兼容、Gemini、中转站或本地服务地址与 API Key，并支持从云端脚本库一键下载或自定义调用脚本。如果暂时还没有自己的 Key，注册云账号可获赠官方体验点，在渠道设置的「官方体验」中免填密钥即可按成功出图张数直接体验。
                 </div>
               </div>
             </div>
@@ -771,7 +1202,7 @@
 
           <div class="accordion-item overflow-hidden bg-white rounded-2xl border border-hairline shadow-pill transition-colors" data-open="false">
             <button type="button" aria-expanded="false" class="accordion-trigger w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFAFB] transition-colors">
-              <span class="text-[14.5px] font-semibold text-ink">云端同步的空间配额有多大？超额或断网时会丢失本地数据吗？</span>
+              <span class="text-[14.5px] font-semibold text-ink">断网、不登录账号或云空间满了还能正常使用吗？</span>
               <svg class="accordion-chevron w-4 h-4 text-muted shrink-0 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
@@ -779,7 +1210,7 @@
             <div class="accordion-content">
               <div class="accordion-inner">
                 <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
-                  账号个人工作区默认提供 1 GiB 云端空间与 200 MiB 单素材上限，在配额内长期保留（取消闲置自动清理），随时可一键清理云副本释放空间。即使遇到空间超额、网络断开或服务维护，所有修改都会完整保留在你的本机，恢复后自动继续同步。
+                  完全可以。星序画布坚持本地优先架构：不登录账号就能使用全部核心画布与创作功能，也可通过桌面版开启局域网 HTTPS 直连同步。个人云空间默认提供 1 GiB 并在配额内长期保留，即使遇到断网、空间超额或服务维护，所有修改都完整保存在本机，恢复后基于共同版本自动继续同步合并。
                 </div>
               </div>
             </div>
@@ -790,20 +1221,22 @@
   </main>
 
   <!-- ==================== 极简页脚 ==================== -->
-  <footer class="border-t border-hairline bg-white/80 backdrop-blur-sm py-12 px-4 sm:px-6">
+  <footer class="border-t border-hairline bg-white/85 backdrop-blur-sm py-12 px-4 sm:px-6">
     <div class="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-6">
       <div class="flex items-center gap-2.5">
         <div class="w-7 h-7 rounded-lg bg-white border border-hairline flex items-center justify-center overflow-hidden">
           <img src="./logo.svg" alt="星序画布" class="w-5 h-5 object-contain" />
         </div>
         <span class="text-sm font-semibold text-ink">星序画布</span>
-        <span class="text-xs text-subtle">· 本地优先 · 端到端加密</span>
+        <span class="text-xs text-subtle">· 多端实时同步 · 本地优先 · 零知识加密</span>
       </div>
 
       <div class="flex flex-wrap items-center justify-center gap-5 text-xs text-muted">
-        <a href="#experience" class="hover:text-ink transition-colors">核心体验</a>
+        <a href="#sync" class="hover:text-ink transition-colors">实时同步</a>
+        <a href="#workflow" class="hover:text-ink transition-colors">跨端工作流</a>
+        <a href="#ecosystem" class="hover:text-ink transition-colors">开放生态</a>
         <a href="#privacy" class="hover:text-ink transition-colors">数据主权</a>
-        <a href="#download" class="hover:text-ink transition-colors">全端下载</a>
+        <a href="#download" class="hover:text-ink transition-colors">客户端下载</a>
         <button id="footerDocsBtn" type="button" class="hover:text-ink transition-colors">快速上手</button>
         <button id="footerChangelogBtn" type="button" class="hover:text-ink transition-colors">更新日志</button>
         <span class="text-subtle">© 2026 星序画布</span>
@@ -823,16 +1256,16 @@
       </div>
       <div class="p-6 space-y-4 text-[13.5px] text-muted leading-relaxed max-h-[70vh] overflow-y-auto">
         <div class="p-4 rounded-2xl bg-track border border-hairline">
-          <div class="text-xs font-semibold text-ink mb-1">1. 配置你的第一个模型渠道（BYOK）</div>
-          <p class="text-xs text-muted">打开右上角「设置 → 模型渠道」，新建渠道并填入服务地址与 API Key，拉取模型或编写自定义调用脚本。纯 Web 密钥留在浏览器，桌面版由本地服务保存。</p>
+          <div class="text-xs font-semibold text-ink mb-1">1. 零门槛开箱，或接入你自己的模型渠道（BYOK）</div>
+          <p class="text-xs text-muted">打开「设置 → 模型渠道」，填入任意 OpenAI 兼容 / Gemini 服务地址与 API Key，并可从云端脚本库一键下载调用方式；暂未准备 Key 时，登录云账号即可使用获赠的「官方体验点」直接出图。</p>
         </div>
         <div class="p-4 rounded-2xl bg-track border border-hairline">
-          <div class="text-xs font-semibold text-ink mb-1">2. 在创作页与 Agent 协作，或进入无限画布</div>
-          <p class="text-xs text-muted">在创作页使用 Agent 模式时，Agent 会先整理提示词并展示生成确认卡片，点击「确认生成」直接在当前对话等待出图；需要复杂分镜与多节点串联时，可随时切换到无限画布。</p>
+          <div class="text-xs font-semibold text-ink mb-1">2. 登录账号，开启全端实时云同步（或局域网直连）</div>
+          <p class="text-xs text-muted">在顶栏登录云端账号并妥善保存一次性紧急恢复密钥，Web、桌面、Android 与鸿蒙即可自动免配对实时接续；在线设备自动优先 P2P 直连拉取大素材。离线或纯内网用户可用桌面版开启「局域网工作区」免账号直连。</p>
         </div>
         <div class="p-4 rounded-2xl bg-track border border-hairline">
-          <div class="text-xs font-semibold text-ink mb-1">3. 按需选择局域网直连或 OPAQUE 云端协同</div>
-          <p class="text-xs text-muted">同 Wi-Fi 下可用桌面版开启「局域网工作区」免账号同步；跨公网或多端自动接续时，登录云端账号并妥善保存一次性紧急恢复密钥，需要同事共创时新建独立协作工作区发放协同码。</p>
+          <div class="text-xs font-semibold text-ink mb-1">3. 配对手机灵感直投，探索多图盲选与插件生态</div>
+          <p class="text-xs text-muted">在画布顶栏打开「手机采集」扫码绑定手机，随时拍照或语音听写直投画布，并在手机端实时接收批次通知提交挑图建议；按需在插件市场安装 3D 导演台、图像工具与多格式渲染器。</p>
         </div>
       </div>
       <div class="px-6 py-3.5 border-t border-hairline bg-[#FAFAFB] flex items-center justify-between gap-3">

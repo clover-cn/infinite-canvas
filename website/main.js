@@ -118,7 +118,7 @@
     }
   });
 
-  /* ---------- 4. 顶部「创作 / 画布」双模式切换 ---------- */
+  /* ---------- 4. 顶部「创作对话 / 实时协作画布」双模式切换 ---------- */
   const tabBtnCreate = document.getElementById('tabBtnCreate');
   const tabBtnCanvas = document.getElementById('tabBtnCanvas');
   const panelCreate = document.getElementById('panelCreate');
@@ -222,25 +222,25 @@
       label: 'Agent 模式',
       placeholder: '描述你想完成的创作任务，Agent 会先整理提示词并给出生成卡片，确认后在当前对话直接出图...',
       model: 'gpt-5.4',
-      hint: '先给生成卡片 · 确认后原地出图'
+      hint: '先给生成卡片 · 确认后原地出图 · 自动同步多端'
     },
     image: {
       label: '图片创作',
-      placeholder: '输入画面构图、光影与质感描述，直接调用自带生图渠道输出高清成图...',
+      placeholder: '输入画面构图、光影与质感描述，调用自带渠道或官方体验点输出高清成图...',
       model: 'gpt-image-2.5',
-      hint: '高清静帧直出'
+      hint: '高清静帧直出 · 支持 BYOK / 官方体验点'
     },
     video: {
       label: '视频创作',
       placeholder: '上传首尾帧或参考图并描述镜头运动轨迹，直接提交视频生成任务...',
       model: 'seedance-v2',
-      hint: '首尾帧 / 全能参考'
+      hint: '首尾帧 / 全能参考 · 切页后台继续生成'
     },
     audio: {
       label: '音频创作',
-      placeholder: '输入需要朗读或配音的文案，直接调用音频模型生成语音...',
-      model: 'gpt-4o-mini-tts',
-      hint: '语音合成直出'
+      placeholder: '输入需要朗读或配音的文案，可接入参考音频自动切换声音克隆...',
+      model: 'MiMo-VoiceClone',
+      hint: '语音合成与声音克隆 · 语气独立控制'
     }
   };
 
@@ -321,12 +321,11 @@
     });
   });
 
-  // 根据输入内容或当前模式推断本次生成的媒体类型
   function inferGenerationKind(text) {
     if (currentMode !== 'agent') return currentMode;
     if (preferredQuickKind) return preferredQuickKind;
     if (/视频|运镜|首尾帧|短片|动画/.test(text)) return 'video';
-    if (/配音|音频|旁白|朗读|语音|TTS/i.test(text)) return 'audio';
+    if (/配音|音频|旁白|朗读|语音|克隆|TTS/i.test(text)) return 'audio';
     return 'image';
   }
 
@@ -349,15 +348,14 @@
     },
     audio: {
       title: '生成音频',
-      models: ['gpt-4o-mini-tts', 'index-tts-fp16'],
-      defaultModel: 'gpt-4o-mini-tts',
+      models: ['MiMo-VoiceClone', 'gpt-4o-mini-tts'],
+      defaultModel: 'MiMo-VoiceClone',
       countOptions: ['沉稳旁白 · MP3', '温和叙述 · WAV'],
       defaultCount: '沉稳旁白 · MP3',
       icon: '<svg class="w-3.5 h-3.5 text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>'
     }
   };
 
-  // 构建极简概念出图 SVG，让体验演示真实可预览、可复用
   function buildArtworkSvg(variantIndex) {
     const svgs = [
       `<svg class="w-full h-full" viewBox="0 0 240 160" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -414,7 +412,7 @@
             `).join('')}
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted pt-1">
-            <span>${escapeHtml(state.model)} · ${escapeHtml(state.ratio)} · 共 ${count} 张 · 已写入当前创作记录</span>
+            <span>${escapeHtml(state.model)} · ${escapeHtml(state.ratio)} · 共 ${count} 张 · 已同步至同账号各端</span>
             <div class="flex items-center gap-2">
               <button type="button" class="save-asset-btn px-2.5 py-1 rounded-full bg-track hover:bg-[#ECEEF2] text-ink font-medium transition-colors">加入我的资产</button>
               <button type="button" class="download-demo-btn px-2.5 py-1 rounded-full bg-track hover:bg-[#ECEEF2] text-ink font-medium transition-colors">下载原图</button>
@@ -439,7 +437,7 @@
           composerInput.focus();
         });
       });
-      container.querySelector('.save-asset-btn').addEventListener('click', () => showToast('已保存到「我的资产」'));
+      container.querySelector('.save-asset-btn').addEventListener('click', () => showToast('已保存到「我的资产」并实时加密同步'));
       container.querySelector('.download-demo-btn').addEventListener('click', () => showToast('本地原图已准备好下载（演示模式）'));
       return;
     }
@@ -458,7 +456,7 @@
             <button type="button" class="play-video-demo-btn mt-3 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-medium transition-colors">点击预览播放进度</button>
           </div>
           <div class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted bg-white">
-            <span>${escapeHtml(state.model)} · 原生播放器直出 · 已保存到创作历史</span>
+            <span>${escapeHtml(state.model)} · 原生播放器直出 · 已同步至同账号各端</span>
             <div class="flex items-center gap-2">
               <button type="button" class="save-asset-btn px-2.5 py-1 rounded-full bg-track hover:bg-[#ECEEF2] text-ink font-medium transition-colors">加入我的资产</button>
               <button type="button" class="download-demo-btn px-2.5 py-1 rounded-full bg-track hover:bg-[#ECEEF2] text-ink font-medium transition-colors">保存 MP4</button>
@@ -479,7 +477,6 @@
       return;
     }
 
-    // 音频结果卡
     container.innerHTML = `
       <div class="animate-fade-up rounded-2xl border border-hairline bg-white p-4 shadow-pill space-y-3">
         <div class="audio-player-box flex items-center gap-3.5">
@@ -499,7 +496,7 @@
           </div>
         </div>
         <div class="pt-2 border-t border-[#F3F4F6] flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted">
-          <span>${escapeHtml(state.model)} · 已保存至当前创作记录</span>
+          <span>${escapeHtml(state.model)} · 可按需手动加入我的资产</span>
           <div class="flex items-center gap-2">
             <button type="button" class="save-asset-btn px-2.5 py-1 rounded-full bg-track hover:bg-[#ECEEF2] text-ink font-medium transition-colors">加入我的资产</button>
             <button type="button" class="download-demo-btn px-2.5 py-1 rounded-full bg-track hover:bg-[#ECEEF2] text-ink font-medium transition-colors">下载音频</button>
@@ -517,7 +514,6 @@
     container.querySelector('.download-demo-btn').addEventListener('click', () => showToast('已准备好下载音频文件（演示模式）'));
   }
 
-  // 执行原地等待出图流程（完全留在创作对话流，不跳转画布）
   function runInlineGeneration(cardEl, outputSlot, planSlot, replySlot, kind, state) {
     const badge = cardEl.querySelector('.card-status-badge');
     const controls = cardEl.querySelector('.card-edit-controls');
@@ -526,14 +522,13 @@
     badge.className = 'card-status-badge inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-white px-2.5 py-0.5 text-[11px] font-medium text-muted';
     badge.innerHTML = `<svg class="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg><span>生成中…</span>`;
 
-    // 原地展示等待出图骨架态
     outputSlot.classList.remove('hidden');
     outputSlot.innerHTML = `
       <div class="animate-fade-up rounded-2xl border border-hairline bg-[#FAFAFB] p-4 space-y-3">
         <div class="flex items-center justify-between text-xs">
           <span class="font-medium text-ink flex items-center gap-2">
-            <span class="w-2 h-2 rounded-full bg-ink animate-pulse"></span>
-            正在由客户端直连 ${escapeHtml(state.model)} 生成中，请稍候…
+            <span class="w-2 h-2 rounded-full bg-live animate-pulse"></span>
+            正在由客户端直连 ${escapeHtml(state.model)} 生成中，完成后自动加密同步多端…
           </span>
           <span class="font-mono text-[11px] text-muted">${escapeHtml(state.ratio)} · ${escapeHtml(state.spec)}</span>
         </div>
@@ -549,7 +544,6 @@
       badge.className = 'card-status-badge inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-600/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700';
       badge.innerHTML = `<svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg><span>已完成</span>`;
 
-      // 同步推进任务规划清单为全部完成
       if (planSlot) {
         planSlot.querySelectorAll('.plan-step-icon').forEach((icon) => {
           icon.innerHTML = `<svg class="w-3.5 h-3.5 text-emerald-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
@@ -567,12 +561,12 @@
         replySlot.classList.remove('hidden');
         replySlot.innerHTML = `
           <p class="animate-fade-up text-[13.5px] text-muted leading-relaxed">
-            已完成本次生成并保留在当前创作记录中。你可以点击作品大图预览、将任意成图<span class="text-ink font-medium">设为参考图</span>继续追问迭代，或手动切至顶部「画布」标签体验多节点编排。
+            已完成本次生成并加密同步至同账号工作区。你可以点击大图预览、将任意成图<span class="text-ink font-medium">设为参考图</span>继续多轮追踪迭代，或切到顶部「实时协作画布」体验节点拖拽与手机直投。
           </p>
         `;
       }
-      showToast('生成完成，结果已呈现在当前创作流');
-    }, 1250);
+      showToast('生成完成，结果已同步至当前创作流');
+    }, 1150);
     activeTimers.push(timer);
   }
 
@@ -596,12 +590,10 @@
     threadModeBadge.textContent = modeConfig[currentMode].label;
     agentThreadSection.classList.remove('hidden');
 
-    // 整理润色后的提示词（模拟 Agent 补全细节）
     const refinedPrompt = hasReference
       ? `参考已挂载素材「${referenceTitle}」的主体与光影结构，${text}，保持画面干净克制与高精细度细节。`
       : `${text}，采用极简高级构图、自然柔光质感与精准细节刻画。`;
 
-    // 先渲染用户消息
     agentThreadBody.innerHTML = `
       <div class="flex justify-end">
         <div class="max-w-[88%] rounded-2xl rounded-tr-sm bg-ink text-white px-4 py-2.5 text-[13.5px] leading-relaxed shadow-pill">
@@ -625,7 +617,6 @@
     const outputSlot = document.getElementById('agentOutputSlot');
     const replySlot = document.getElementById('agentReplySlot');
 
-    // 模式 A：Agent 模式 —— 先给任务规划与「生成确认卡片」，点击确认生成后原地等待出图，不跳转画布
     if (currentMode === 'agent') {
       const t = setTimeout(() => {
         workingRow.classList.add('hidden');
@@ -640,11 +631,11 @@
             <ol class="space-y-1.5 text-xs">
               <li class="flex items-center gap-2">
                 <span class="plan-step-icon"><svg class="w-3.5 h-3.5 text-emerald-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg></span>
-                <span class="plan-step-text line-through text-muted">解析主体需求${hasReference ? '与参考图特征' : ''}</span>
+                <span class="plan-step-text line-through text-muted">解析主体需求${hasReference ? '与参考图编号' : ''}</span>
               </li>
               <li class="flex items-center gap-2">
                 <span class="plan-step-icon"><svg class="w-3.5 h-3.5 text-emerald-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg></span>
-                <span class="plan-step-text line-through text-muted">整理生成提示词并匹配模型参数</span>
+                <span class="plan-step-text line-through text-muted">整理生成提示词并沿用当前偏好参数</span>
               </li>
               <li class="flex items-center gap-2">
                 <span class="plan-step-icon"><span class="inline-block w-2 h-2 ml-0.5 rounded-full bg-ink"></span></span>
@@ -701,7 +692,6 @@
           ratioSelect.addEventListener('change', () => { state.ratio = ratioSelect.value; });
         }
 
-        // 拒绝按钮：原地更新状态，不跳转
         cardEl.querySelector('.card-reject-btn').addEventListener('click', () => {
           const badge = cardEl.querySelector('.card-status-badge');
           badge.className = 'card-status-badge inline-flex shrink-0 items-center gap-1 rounded-full border border-hairline bg-white px-2.5 py-0.5 text-[11px] font-medium text-muted';
@@ -712,16 +702,14 @@
           showToast('已拒绝本次生成卡片');
         });
 
-        // 确认生成按钮：原地等待出图，绝不跳转到画布
         cardEl.querySelector('.card-confirm-btn').addEventListener('click', () => {
           runInlineGeneration(cardEl, outputSlot, planSlot, replySlot, kind, state);
         });
-      }, 420);
+      }, 380);
       activeTimers.push(t);
       return;
     }
 
-    // 模式 B：直接图片 / 视频 / 音频创作 —— 跳过确认卡片，直接原地生成
     workingRow.classList.add('hidden');
     cardSlot.classList.remove('hidden');
     cardSlot.innerHTML = `
@@ -752,16 +740,17 @@
     agentThreadBody.innerHTML = '';
   });
 
-  /* ---------- 6. Tab 2：迷你无限画布拖拽 + 动态 SVG 贝塞尔连线 ---------- */
+  /* ---------- 6. Tab 2：迷你实时协作画布拖拽 + 手机灵感直投模拟 ---------- */
   const stage = document.getElementById('miniCanvasStage');
   const edgesSvg = document.getElementById('canvasEdgesSvg');
   const canvasNodes = Array.from(document.querySelectorAll('.canvas-node'));
+  const miniCanvasSyncLog = document.getElementById('miniCanvasSyncLog');
 
   const defaultPositions = {
-    prompt: { left: '4%', top: '14%' },
-    ref: { left: '6%', top: '56%' },
-    agent: { left: '38%', top: '34%' },
-    output: { left: '69%', top: '24%' }
+    prompt: { left: '4%', top: '13%' },
+    ref: { left: '5%', top: '55%' },
+    agent: { left: '38%', top: '33%' },
+    output: { left: '69%', top: '23%' }
   };
 
   const edgeConnections = [
@@ -847,8 +836,53 @@
       if (activeDragNode === node) {
         node.releasePointerCapture(e.pointerId);
         activeDragNode = null;
+        if (miniCanvasSyncLog) {
+          miniCanvasSyncLog.textContent = '刚刚：节点布局已通过 SSE 实时广播至 4 端';
+        }
       }
     });
+  });
+
+  // 模拟手机灵感采集直投画布
+  const mobilePushSamples = [
+    {
+      file: '木纹实拍_手机.jpg',
+      prompt: '参考手机刚刚拍下的胡桃木自然纹理与暖调侧逆光，重新渲染这组桌面音箱。'
+    },
+    {
+      file: '展厅灯光_速拍.jpg',
+      prompt: '语音听写直投：保留金属倒角细节，改用展厅冷暖双色轮廓光，输出 4 张对比。'
+    },
+    {
+      file: '手绘草图_笔记.png',
+      prompt: '按草图比例调整机身弧度，保留极简哑光质感，生成多角度棚拍海报。'
+    }
+  ];
+  let mobilePushIdx = 0;
+
+  document.getElementById('simulateMobilePushBtn').addEventListener('click', () => {
+    const sample = mobilePushSamples[mobilePushIdx % mobilePushSamples.length];
+    mobilePushIdx += 1;
+
+    const promptNode = document.getElementById('node-prompt');
+    const refNode = document.getElementById('node-ref');
+    document.getElementById('canvasPromptPreview').textContent = sample.prompt;
+    document.getElementById('promptNodeTag').textContent = '手机直投';
+    document.getElementById('refSourceBadge').textContent = 'P2P 直投原图';
+    document.getElementById('refFileName').textContent = sample.file;
+    document.getElementById('outputSyncStatus').textContent = '等待新一轮同步';
+    if (miniCanvasSyncLog) {
+      miniCanvasSyncLog.textContent = `刚刚：已接收手机投送「${sample.file}」并自动连线`;
+    }
+
+    [promptNode, refNode].forEach((el) => {
+      el.classList.add('ring-2', 'ring-emerald-500/60');
+      setTimeout(() => el.classList.remove('ring-2', 'ring-emerald-500/60'), 900);
+    });
+    setTimeout(() => {
+      document.getElementById('outputSyncStatus').textContent = '4 端已同步';
+    }, 950);
+    showToast(`已收到手机直投灵感：${sample.file}`);
   });
 
   document.getElementById('resetCanvasBtn').addEventListener('click', () => {
@@ -860,6 +894,7 @@
       }
     });
     requestAnimationFrame(renderCanvasEdges);
+    if (miniCanvasSyncLog) miniCanvasSyncLog.textContent = '最近同步：4 端状态一致';
     showToast('画布节点已恢复默认布局');
   });
 
@@ -867,7 +902,206 @@
     if (!panelCanvas.classList.contains('hidden')) renderCanvasEdges();
   });
 
-  /* ---------- 7. 数据主权，清清楚楚（按当前系统真实架构三档切换） ---------- */
+  /* ---------- 7. 核心亮点一：四端实时云同步全景交互舞台 ---------- */
+  const syncScenes = {
+    cloud: {
+      stageBadge: '同账号 4 端在线 · SSE 实时通道已连接',
+      node1Role: 'Windows 桌面端',
+      node1Tag: '正在编辑',
+      node1Detail: '新增 4 张 2K 棚拍成图与自定义调用脚本',
+      node1Meta: '本机工作区 · 已加密',
+      hubTitle: 'SSE 实时推送 + P2P 直连',
+      hubTag: '25s 心跳',
+      hubDesc: '变更经 SSE 毫秒级广播；在线设备优先点对点直连拉取大素材，离线或跨网不通时自动回退加密云端副本。',
+      hubFootLeft: 'Tink 1 MiB 流式密文',
+      hubFootRight: '零知识盲区',
+      peers: [
+        { name: 'Web 浏览器', status: '已即时更新', desc: '免配对登录即接续，画布与偏好秒级刷新' },
+        { name: 'Android 手机/平板', status: 'P2P 直连拉图', desc: '原生 1 MiB 磁盘流式解密，200 MiB 视频不爆内存' },
+        { name: '鸿蒙 HarmonyOS', status: '常驻监听中', desc: '常驻原生网络会话，弱网稳定接续大素材' }
+      ],
+      latency: 'SSE 实时推送 · P2P 优先',
+      eyebrow: 'PERSONAL CLOUD WORKSPACE',
+      title: '登录一次账号，四端自动接续',
+      summary: '基于 OPAQUE 零知识账号登录，换设备不再需要反复导包配对。在电脑上改到一半的画布、手机上聊了一半的 Agent 对话，甚至你配好的模型渠道与 API Key，打开另一台设备即刻到位。',
+      bullets: [
+        '优先同步模型渠道、API Key、自定义脚本与偏好设置，换机立刻能生成',
+        'SSE 长连接即时接收远端变更，断线自动降级 30 秒轮询兜底',
+        '同账号在线设备自动协商 P2P 点对点直连，大素材省流极速传输',
+        '手机端自动跳过重型画布密文，专注轻快同步创作记录与资产库'
+      ],
+      footerBadge: '本地完整保存 · 重连自动合并',
+      scope: '画布 · 对话 · 资产 · 渠道 · 偏好'
+    },
+    collab: {
+      stageBadge: '独立协作工作区 · 3 名协作者实时在线',
+      node1Role: '主创 · 桌面端（所有者）',
+      node1Tag: '节点生成中',
+      node1Detail: '正在生成主视觉分镜，其他成员自动看到锁定状态',
+      node1Meta: '独立协作副本 · Epoch v2',
+      hubTitle: '协同码邀请 + 状态广播',
+      hubTag: 'ic1.… 24h',
+      hubDesc: '仅同步主动复制到该协作区的画布与引用素材；撤销成员瞬间断开 SSE 并轮换工作区新密钥。',
+      hubFootLeft: '单区默认上限 10 人',
+      hubFootRight: '私人 Key 严格隔离',
+      peers: [
+        { name: '同事 A · Web 端', status: '同步锁定态', desc: '节点显示「对方生成中」，防止重复提交扣费' },
+        { name: '同事 B · 桌面端', status: '实时调整连线', desc: '使用自己的模型渠道继续润色下游分镜' },
+        { name: '外部评审 · 手机', status: '扫码入场', desc: '24 小时一次性协同码，随时可撤销踢出' }
+      ],
+      latency: '协作副本物理隔离 · 即时轮换密钥',
+      eyebrow: 'SHARED COLLABORATION',
+      title: '发一个协同码，团队实时共创同一块画布',
+      summary: '无需共享整个个人账号。将需要协作的画布「复制为独立副本」放入协作工作区，生成 24 小时一次性协同码（支持手机扫码与 PC 输入），同事立刻加入一起改图。',
+      bullets: [
+        '物理复制隔离：只同步共享画布及其引用素材，私人画布与资产绝不外泄',
+        'API Key 各自独立：同事使用自己的模型渠道或体验点，绝不接触你的密钥',
+        '防冲突状态同步：一方正在生成节点时，另一端自动显示禁用态「生成中」',
+        '一键撤销成员：服务端立即断开连接并递增代际轮换密钥，后续内容不可解'
+      ],
+      footerBadge: '随时撤销成员 · 本机副本留存',
+      scope: '仅限协作区共享画布副本与引用素材'
+    },
+    lan: {
+      stageBadge: '局域网工作区已开启 · 零云端纯内网',
+      node1Role: 'Windows 桌面端（主机）',
+      node1Tag: 'HTTPS 共享',
+      node1Detail: '自动优选物理局域网网卡，提供自签名证书指纹校验',
+      node1Meta: '192.168.x.x · 零账号',
+      hubTitle: '局域网 HTTPS 双向直连',
+      hubTag: '零公网流量',
+      hubDesc: '同 Wi-Fi 下扫码或输入配对码即可双向同步；按键对账增量同步，断网各自独立保存，重连三方合并。',
+      hubFootLeft: '证书指纹防中间人',
+      hubFootRight: '与云同步互斥防套娃',
+      peers: [
+        { name: '平板 · 触控画布', status: '局域网直连', desc: '满速内网传输高清原图与视频，零带宽限制' },
+        { name: '手机 · 随手创作', status: '按键对账中', desc: '自动跳过未变更画布，单条改动秒级同步' },
+        { name: '另一台电脑 · Web', status: '三方合并就绪', desc: '断线各自改完不丢数据，重连自动合并' }
+      ],
+      latency: '纯内网满速传输 · 无需注册登录',
+      eyebrow: 'LOCAL LAN SYNC',
+      title: '不想上云？同 Wi-Fi 也能多端实时同步',
+      summary: '在桌面端一键开启「局域网工作区」，完全不需要登录任何云端账号。同一局域网下的手机、平板和电脑扫码即可建立 HTTPS 加密直连，内网满速同步大素材。',
+      bullets: [
+        '零账号门槛、零公网流量，适合对内网保密要求极高的工作室与个人',
+        '支持自签名证书指纹校验与设备随时撤销，防止陌生设备接入',
+        '断线时各设备独立保存，重连后基于共同版本基线自动执行三方合并',
+        '与云端同步实时三方互斥，彻底杜绝来回同步造成的套娃冲突'
+      ],
+      footerBadge: '断线独立保存 · 重连三方合并',
+      scope: '画布 · 对话 · 资产 · 渠道 · 脚本 · 偏好'
+    }
+  };
+
+  let activeSyncScene = 'cloud';
+  let syncPulseTimers = [];
+
+  function renderSyncScene(key) {
+    activeSyncScene = key;
+    const s = syncScenes[key];
+    syncPulseTimers.forEach((t) => clearTimeout(t));
+    syncPulseTimers = [];
+
+    document.querySelectorAll('.sync-scene-btn').forEach((btn) => {
+      const active = btn.getAttribute('data-sync-scene') === key;
+      btn.className = active
+        ? 'sync-scene-btn px-4 py-2 rounded-full text-xs sm:text-[13px] font-medium bg-ink text-white shadow-sm transition-all'
+        : 'sync-scene-btn px-4 py-2 rounded-full text-xs sm:text-[13px] font-medium text-muted hover:text-ink transition-all';
+    });
+
+    document.getElementById('syncStageBadge').textContent = s.stageBadge;
+    document.getElementById('syncNode1Role').textContent = s.node1Role;
+    document.getElementById('syncNode1Tag').textContent = s.node1Tag;
+    document.getElementById('syncNode1Detail').textContent = s.node1Detail;
+    document.getElementById('syncNode1Meta').textContent = s.node1Meta;
+    document.getElementById('syncHubTitle').textContent = s.hubTitle;
+    document.getElementById('syncHubTag').textContent = s.hubTag;
+    document.getElementById('syncHubDesc').textContent = s.hubDesc;
+    document.getElementById('syncHubFootLeft').textContent = s.hubFootLeft;
+    document.getElementById('syncHubFootRight').textContent = s.hubFootRight;
+
+    const peerCards = document.querySelectorAll('.sync-peer-card');
+    s.peers.forEach((peer, idx) => {
+      const card = peerCards[idx];
+      if (!card) return;
+      document.getElementById(`syncPeer${idx + 1}Name`).textContent = peer.name;
+      document.getElementById(`syncPeer${idx + 1}Desc`).textContent = peer.desc;
+      const st = card.querySelector('.sync-peer-status');
+      if (st) st.textContent = peer.status;
+    });
+
+    document.getElementById('syncLatencyTag').textContent = s.latency;
+    document.getElementById('syncPanelEyebrow').textContent = s.eyebrow;
+    document.getElementById('syncPanelTitle').textContent = s.title;
+    document.getElementById('syncPanelSummary').textContent = s.summary;
+    document.getElementById('syncPanelFooterBadge').textContent = s.footerBadge;
+    document.getElementById('syncPanelScope').textContent = s.scope;
+
+    document.getElementById('syncPanelBullets').innerHTML = s.bullets
+      .map((item) => `
+        <li class="flex items-start gap-2.5">
+          <svg class="w-4 h-4 mt-0.5 text-emerald-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          <span>${escapeHtml(item)}</span>
+        </li>
+      `)
+      .join('');
+  }
+
+  document.querySelectorAll('.sync-scene-btn').forEach((btn) => {
+    btn.addEventListener('click', () => renderSyncScene(btn.getAttribute('data-sync-scene')));
+  });
+  renderSyncScene('cloud');
+
+  // 点击「模拟一次实时同步」触发四端波次联动动效
+  document.getElementById('triggerSyncPulseBtn').addEventListener('click', () => {
+    syncPulseTimers.forEach((t) => clearTimeout(t));
+    syncPulseTimers = [];
+
+    const primary = document.getElementById('syncDevicePrimary');
+    const hub = document.getElementById('syncHubCard');
+    const peers = Array.from(document.querySelectorAll('.sync-peer-card'));
+    const scene = syncScenes[activeSyncScene];
+
+    primary.classList.add('ring-2', 'ring-ink/50');
+    document.getElementById('syncNode1Tag').textContent = '推送变更中…';
+
+    syncPulseTimers.push(setTimeout(() => {
+      primary.classList.remove('ring-2', 'ring-ink/50');
+      document.getElementById('syncNode1Tag').textContent = scene.node1Tag;
+      hub.classList.add('ring-2', 'ring-emerald-400/70');
+    }, 280));
+
+    peers.forEach((card, idx) => {
+      const statusEl = card.querySelector('.sync-peer-status');
+      syncPulseTimers.push(setTimeout(() => {
+        if (idx === 0) hub.classList.remove('ring-2', 'ring-emerald-400/70');
+        card.classList.add('border-emerald-400', 'bg-emerald-50/40');
+        if (statusEl) statusEl.textContent = '接收同步中…';
+      }, 480 + idx * 180));
+
+      syncPulseTimers.push(setTimeout(() => {
+        card.classList.remove('border-emerald-400', 'bg-emerald-50/40');
+        if (statusEl) statusEl.textContent = '✓ ' + scene.peers[idx].status;
+      }, 960 + idx * 180));
+    });
+
+    showToast('已模拟一次全端实时加密同步广播');
+  });
+
+  /* ---------- 8. 核心亮点二：多图对比滑杆微互动 ---------- */
+  const miniCompareSlider = document.getElementById('miniCompareSlider');
+  const miniCompareTop = document.getElementById('miniCompareTop');
+  const miniCompareLine = document.getElementById('miniCompareLine');
+
+  if (miniCompareSlider && miniCompareTop && miniCompareLine) {
+    miniCompareSlider.addEventListener('input', () => {
+      const val = Number(miniCompareSlider.value);
+      miniCompareTop.style.clipPath = `inset(0 ${100 - val}% 0 0)`;
+      miniCompareLine.style.left = `${val}%`;
+    });
+  }
+
+  /* ---------- 9. 端到端加密与数据主权（按当前系统真实架构三档切换） ---------- */
   const privacyData = {
     personal: {
       step1Tag: '明文仅驻留本机',
@@ -877,26 +1111,26 @@
       step2Title: '零知识认证 + Tink 分块加密',
       step2Desc: '基于 OPAQUE 协议登录，明文密码永不离设备；媒体素材使用 Tink AES-GCM-HKDF Streaming（1 MiB 密文分块，单素材默认上限 200 MiB）流式加解密，多端同账号免配对自动接续。',
       step3Tag: '服务端盲区',
-      step3Title: '云服仅存密文 · 默认本地磁盘',
-      step3Desc: 'PostgreSQL 仅存认证记录、密钥封套与版本密文；加密素材默认存云端本地磁盘（自签 HMAC 限时链接，亦可选配私有 S3）。优先 SSE 实时推送（25s 心跳 + 30s 轮询兜底），配额内长期保留，随时可清空。',
+      step3Title: 'SSE 推送 + P2P 加速 · 仅存密文',
+      step3Desc: '在线同账号设备优先 P2P 点对点直连下载加密素材；云服务仅存密文副本（默认本地磁盘自签限时链接，可选私有 S3），通过 SSE 实时推送变更，配额内长期保留、随时可清空。',
       specs: [
         'OPAQUE 零知识认证（令牌 15m · 最长续期 30d）',
         'Tink AES-GCM-HKDF · 1 MiB 密文块',
-        '云端默认本地磁盘 / 可选私有 S3',
-        '默认单区 1 GiB · 随时可清理云副本'
+        '在线设备优先 P2P 直连 · 离线回退加密云端',
+        '默认单区 1 GiB · 随时可一键清理云副本'
       ],
       syncTitle: '加密同步至个人云工作区（服务端仅见密文）',
       privateTitle: '严格留在本机（服务端永不可见）',
       cloud: [
         '画布项目、节点连线与画布助手聊天记录（端到端密文）',
         '我的资产库（图片 / 视频 / 音频 / 文本及文件夹）与 1 MiB 分块加密素材',
-        '创作页历史记录与 Agent 会话记录',
+        '创作页历史记录、Agent 会话记录与工作台生成偏好设置',
         '个人模型渠道、API Key、模型调用方式与自定义调用脚本（仅本人账号密钥可解）'
       ],
       local: [
         '账号明文密码（OPAQUE 认证流程密码不出设备）',
         '一次性紧急恢复密钥（注册时仅展示一次，由你离线保管用于找回密码与解密）',
-        '实时生图 / 视频 / 对话模型请求流量（直达你配置的渠道，不绕道云服务）',
+        '自带渠道的实时生图 / 视频 / 对话模型请求流量（直达你配置的模型服务）',
         '未开启云同步或断线期间的本地草稿与 WebP 缩略图缓存'
       ]
     },
@@ -937,7 +1171,7 @@
       step1Desc: '不登录任何云账号即可使用全部核心功能。纯 Web 数据存在浏览器，桌面版完整落在你指定的本机目录，模型凭据只留在本机工作区。',
       step2Tag: '局域网 HTTPS',
       step2Title: '本机一键共享 · 证书指纹配对',
-      step2Desc: '在桌面版开启「局域网工作区」共享，同 Wi-Fi 下的 Android、鸿蒙、桌面与独立 Web 可通过扫码或配对码 + 证书指纹直连双向同步。',
+      step2Desc: '在桌面版开启「局域网工作区」共享，同 Wi-Fi 下的 Android、鸿蒙、桌面与独立 Web 可通过扫码或配对码 + 证书指纹直连双向同步，并支持局域网手机灵感直投。',
       step3Tag: '三方互斥与合并',
       step3Title: '断线独立保存 · 重连三方合并',
       step3Desc: '局域网共享、局域网同步与云端同步实时三方互斥，杜绝套娃冲突。断网时各设备独立编辑保存，重连后基于共同版本基线执行三方合并。',
@@ -951,9 +1185,9 @@
       privateTitle: '仅留本机 · 不离设备与内网',
       cloud: [
         '画布项目、节点连线、我的资产库与文件夹结构',
-        '创作页历史记录、Agent 对话与画布助手会话',
+        '创作页历史记录、Agent 对话、画布助手会话与偏好设置',
         '模型渠道配置、API Key、模型调用方式与自定义调用脚本',
-        '图片、视频与音频原件（局域网内直接传输）'
+        '图片、视频与音频原件（局域网内满速直接传输）'
       ],
       local: [
         '无任何云端副本与公网同步服务器依赖',
@@ -1010,7 +1244,7 @@
   });
   renderPrivacyMode('personal');
 
-  /* ---------- 8. 全端下载中心（智能聚焦工作台 + 动态接入云服务 /v1/releases） ---------- */
+  /* ---------- 10. 客户端下载中心（智能聚焦工作台 + 动态接入云服务 /v1/releases） ---------- */
   const PLATFORMS = ['desktop', 'web', 'android', 'harmony'];
 
   function detectRecommendedPlatform() {
@@ -1031,34 +1265,35 @@
     desktop: {
       name: '桌面端',
       shortName: '桌面端',
-      subtitle: 'Windows 桌面工作台',
-      desc: '以独立桌面窗口运行完整的本地工作台，内置本地模型服务与工作区目录锁，支持一键开启局域网 HTTPS 共享。',
+      subtitle: 'Windows 桌面工作台 · 本地服务 + 局域网主机',
+      desc: '完整形态的本地工作台，内置本地模型服务与磁盘工作区，支持云端实时同步、P2P 设备直连、局域网 HTTPS 共享、手机灵感直投以及 MCP 外部 Agent 接入。',
       bullets: [
-        '自带本地服务，模型密钥保存在本机且不暴露给网页层',
-        '支持 MCP 接入 Codex、Claude Code 等外部 Agent 操作画布',
-        '与桌面版无缝共用工作区和已安装插件，支持云端与局域网同步'
+        '本地服务独立保管模型密钥，不暴露给页面层，轻松管理海量原件',
+        '一键开启「局域网工作区」共享与手机扫码采集，断网也能正常创作',
+        '开放标准 MCP 接入 Codex / Claude Code，内置插件市场与多图盲选'
       ],
       icon: '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>'
     },
     web: {
       name: 'Web 工作台',
       shortName: 'Web',
-      subtitle: '免安装网页版 · 打开浏览器即可创作',
-      desc: '打开浏览器即刻进入画布与创作页，并支持 OPAQUE 云端账号同步。',
+      subtitle: '免安装网页版 · 打开浏览器即可实时同步',
+      desc: '打开浏览器即可进入完整无限画布与创作页，登录云账号即刻开启四端实时云同步与 P2P 加速，也支持直接扫码绑定手机接收加密灵感直投。',
       bullets: [
-        '免安装即开即用，支持桌面浏览器与移动平板触控操作',
-        '支持多端同账号云端协同与协作工作区，换设备也能无缝接续'
+        '免安装即开即用，桌面浏览器与平板触控均获完整支持',
+        '支持多端同账号实时云同步、独立协作工作区与手机加密采集'
       ],
       icon: '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>'
     },
     android: {
       name: 'Android 客户端',
       shortName: 'Android',
-      subtitle: '官方签名 APK · 原生磁盘流式加解密',
-      desc: '针对 Android 原生网络流、安全存储与系统文件选择器深度适配，手机专注创作对话、平板畅享触控画布。',
+      subtitle: '官方签名 APK · 手机灵感采集 + 平板触控画布',
+      desc: '针对 Android 原生网络流、私有存储与系统分享深度适配：手机专注 Agent 创作、随拍/语音灵感直投和远程挑图；平板完整保留触控无限画布与双向离线直连。',
       bullets: [
-        '1 MiB 分块原生磁盘流式加解密，轻松同步 200 MiB 高清视频',
-        '与 Web、Android、桌面端同账号实时接续个人与协作工作区'
+        '1 MiB 分块原生磁盘流式加解密，轻松同步 200 MiB 高清视频不爆内存',
+        '支持系统分享、拍照与语音听写直投画布，并实时接收批次成图挑图通知',
+        '与 Web、桌面、鸿蒙同账号实时云同步，也支持局域网 HTTPS 满速同步'
       ],
       icon: '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2.5"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>'
     },
@@ -1066,11 +1301,11 @@
       name: '鸿蒙 HarmonyOS',
       shortName: 'HarmonyOS',
       subtitle: '纯血鸿蒙 ArkTS 原生适配 · 华为应用市场',
-      desc: '针对 HarmonyOS 原生网络流、安全存储与系统文件选择器深度适配，手机专注创作对话、平板畅享触控画布，通过华为应用市场合规分发与更新。',
+      desc: '针对 HarmonyOS 原生常驻网络会话、安全存储与系统合规导出深度适配，手机专注创作对话与灵感直投，平板畅享触控无限画布，通过华为应用市场分发更新。',
       bullets: [
-        '原生 ArkTS 桥接流式传输与私有媒体索引，离线即可启动',
-        '接入华为应用市场 AppGallery Kit，系统级安全校验更新',
-        '与 Web、Android、桌面端同账号实时接续个人与协作工作区'
+        '原生 ArkTS 常驻会话与流式传输，弱网同步大素材不断线',
+        '支持手机随拍/语音直投画布与远程挑图，离线即可随时启动',
+        '接入华为应用市场 AppGallery Kit，系统级安全校验更新'
       ],
       icon: '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"></circle><path d="M5 12h14"></path><circle cx="12" cy="12" r="2.2" fill="currentColor"></circle></svg>'
     }
@@ -1087,7 +1322,6 @@
     };
   }
 
-  // 动态拉取云服务 /v1/releases/<platform>/<channel>（204 或失败自动静默回退）
   async function fetchCloudReleases(channel) {
     const nextState = createDefaultReleaseState();
     releaseState = nextState;
@@ -1096,7 +1330,6 @@
     renderDownloadSection();
     renderChangelogModal();
 
-    // 各平台独立展示，避免一个慢请求挡住其他平台的下载。
     await Promise.all([...pendingPlatforms].map(async (platform) => {
       const url = `${SITE_CONFIG.cloudServiceUrl}/v1/releases/${platform}/${channel}`;
       let data;
@@ -1106,7 +1339,6 @@
       } catch {
         // 该平台继续使用默认信息。
       }
-      // 对照请求实例：同一个渠道也可能被用户来回选中多次。
       if (releaseState !== nextState) return;
       pendingPlatforms.delete(platform);
       if (data?.platform === platform && data.channel === channel && typeof data.version === 'string') {
@@ -1166,7 +1398,7 @@
       box.innerHTML = `
         <div class="space-y-1">
           <div class="text-xs font-semibold text-ink">立即开始创作</div>
-          <p class="text-xs text-muted leading-relaxed">免安装、纯前端本地持久化，随时登录云账号接续手机或桌面端进度。</p>
+          <p class="text-xs text-muted leading-relaxed">免安装、纯前端本地持久化，随时登录云账号实时接续手机或桌面端进度。</p>
         </div>
         <a href="${escapeHtml(SITE_CONFIG.webAppUrl)}" target="_blank" rel="noopener noreferrer" class="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-full bg-ink text-white text-xs font-medium hover:bg-neutral-800 transition-colors shadow-sm">
           <span>打开 Web 工作台</span>
@@ -1176,7 +1408,7 @@
           <span>${rel.buildId ? '当前构建标识' : '运行方式'}</span>
           ${rel.buildId
             ? `<code class="font-mono text-ink truncate">${escapeHtml(rel.buildId)}</code>`
-            : `<span class="font-medium text-ink">浏览器本地持久化 + 云端同步</span>`}
+            : `<span class="font-medium text-ink">浏览器本地持久化 + 实时云同步</span>`}
         </div>
       `;
       return;
@@ -1246,7 +1478,9 @@
     const headlineVersion = computeHeadlineVersion();
     const channelLabel = activeChannel === 'preview' ? '预览版' : '正式版';
 
-    document.getElementById('heroReleasePillText').textContent = releasesLoading ? '正在获取版本信息…' : `v${headlineVersion} ${channelLabel} · 全端支持 OPAQUE 零知识账号协同`;
+    document.getElementById('heroReleasePillText').textContent = releasesLoading
+      ? '正在获取版本信息…'
+      : `v${headlineVersion} ${channelLabel} · 全端实时云同步、P2P 直连加速与手机灵感采集`;
     document.getElementById('releaseStatusSummary').textContent = releasesLoading
       ? `${channelLabel} · 正在获取版本信息…`
       : `${channelLabel} v${headlineVersion}${cloudConnected ? ' · 已同步云服务' : ''}`;
@@ -1342,23 +1576,23 @@
       <div>
         <div class="flex items-center gap-2 mb-2">
           <span class="px-2.5 py-0.5 rounded-full bg-ink text-white text-xs font-mono font-medium">最新进展</span>
-          <span class="text-xs text-subtle">多端同步与云协同升级</span>
+          <span class="text-xs text-subtle">实时云同步、P2P 加速与手机灵感直投</span>
         </div>
         <ul class="space-y-1.5 text-[13px] text-muted list-disc pl-4">
-          <li>云端协同全面升级为 OPAQUE 零知识账号登录，同账号多端免配对自动接续同步。</li>
-          <li>新增「独立协作工作区」与 24 小时一次性协同码（支持移动端扫码与 PC 输入），撤销成员即时轮换密钥。</li>
-          <li>云端协同默认使用云服务本地磁盘存储与自签限时链接（可选私有 S3），SSE 长连接实时推送。</li>
-          <li>桌面版接入云服务版本检测，支持局域网 HTTPS 双向同步与 MCP 外部 Agent 连接。</li>
+          <li>全端实时云同步支持 SSE 长连接推送与同账号 P2P 设备直连加速，优先同步模型渠道、脚本与工作台偏好。</li>
+          <li>新增手机灵感采集与远程挑图：支持拍照、系统分享与语音听写直投画布，并可在手机端实时接收批次成图通知提交挑图建议。</li>
+          <li>画布新增多图并排、滑杆、闪切、局部放大与匿名盲选对比，音频节点支持接入参考音频自动切换声音克隆。</li>
+          <li>新增云账号官方体验点、云端调用脚本一键下发更新与纯本地「图像工具」（印章/签名抠图）插件。</li>
         </ul>
       </div>
       <div class="pt-4 border-t border-hairline">
         <div class="flex items-center gap-2 mb-2">
           <span class="px-2.5 py-0.5 rounded-full bg-track border border-hairline text-ink text-xs font-mono font-medium">v1.0.0</span>
-          <span class="text-xs text-subtle">新一代创作工作台</span>
+          <span class="text-xs text-subtle">新一代多端创作工作台</span>
         </div>
         <ul class="space-y-1.5 text-[13px] text-muted list-disc pl-4">
-          <li>Web 与本地版独立解耦，界面重新组织为首页、创作、画布、资产与素材。</li>
-          <li>重做创作页 Agent 对话确认流程与画布助手，开放插件 SDK v3 与在线插件市场。</li>
+          <li>支持 OPAQUE 零知识账号同步、独立协作工作区与 24 小时一次性协同码，撤销成员即刻轮换密钥。</li>
+          <li>开放插件 SDK v3、内置插件市场与标准 MCP 外部 Agent 连接。</li>
         </ul>
       </div>
     `;
@@ -1382,7 +1616,7 @@
 
   void fetchCloudReleases(activeChannel);
 
-  /* ---------- 9. FAQ 手风琴交互 ---------- */
+  /* ---------- 11. FAQ 手风琴交互 ---------- */
   document.querySelectorAll('.accordion-trigger').forEach((trigger) => {
     trigger.addEventListener('click', () => {
       const item = trigger.closest('.accordion-item');

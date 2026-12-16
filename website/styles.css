@@ -1,8 +1,11 @@
 /* 极简白底浅灰点阵无限画布背景 */
 body {
   background-color: #FFFFFF;
-  background-image: radial-gradient(#DFE3EA 1.15px, transparent 1.15px);
-  background-size: 22px 22px;
+  background-image:
+    radial-gradient(circle at 50% -10%, rgba(11, 11, 12, 0.035), transparent 55%),
+    radial-gradient(#DFE3EA 1.15px, transparent 1.15px);
+  background-size: 100% 640px, 22px 22px;
+  background-repeat: no-repeat, repeat;
   color: #0B0B0C;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -13,6 +16,37 @@ body {
   background-color: #FFFFFF;
   background-image: radial-gradient(#DCE0E8 1.1px, transparent 1.1px);
   background-size: 18px 18px;
+}
+
+/* 实时在线脉冲点 */
+@keyframes liveRipple {
+  0% { transform: scale(1); opacity: 0.7; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+.live-dot {
+  position: relative;
+  display: inline-flex;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background-color: #10B981;
+}
+.live-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: #10B981;
+  animation: liveRipple 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* 同步链路流动虚线 */
+@keyframes dashFlow {
+  to { stroke-dashoffset: -24; }
+}
+.sync-flow-line {
+  stroke-dasharray: 4 4;
+  animation: dashFlow 1.2s linear infinite;
 }
 
 /* 平滑折叠动画（内层不放 padding，避免 0fr 时撑出截断文字） */
@@ -27,7 +61,7 @@ body {
   opacity: 1;
 }
 .accordion-item[data-open="true"] {
-  border-color: #D5D9E0;
+  border-color: #CFD4DC;
 }
 .accordion-inner {
   overflow: hidden;
@@ -64,6 +98,11 @@ body {
 }
 .audio-playing .eq-bar {
   animation: eqPulse 0.9s ease-in-out infinite;
+}
+
+/* 多图滑杆对比预览 */
+.compare-divider-handle {
+  box-shadow: 0 2px 10px rgba(11, 11, 12, 0.25);
 }
 
 /* 隐藏横向滚动条但保持可滑动 */
