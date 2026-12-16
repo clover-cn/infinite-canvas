@@ -1,5 +1,8 @@
 import { stunAddress, type PeerOptions, type PeerRoute } from "@infinite-canvas/shared/peer";
 
+const localAddress = (address: string) =>
+    /(?:\.local\.?$)|^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.|169\.254\.|f[cd][a-f0-9]{2}:|fe[89ab][a-f0-9]:|::1$)/i.test(address);
+
 /** 单条可靠有序通道。协商由调用方携带在配对码或已认证密文中。 */
 export class PeerLink<T extends object> {
     private readonly pc: RTCPeerConnection;
@@ -72,13 +75,22 @@ export class PeerLink<T extends object> {
         if (!pair) return;
         const local = stats.get(pair.localCandidateId), remote = stats.get(pair.remoteCandidateId);
         const host = (c?: { candidateType?: string; address?: string }) => c?.candidateType === "host" &&
-            (!c.address || /(?:\.local$)|^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.|169\.254\.|f[cd][a-f0-9]{2}:|fe[89ab][a-f0-9]:|::1$)/i.test(c.address));
+            (!c.address || localAddress(c.address));
         this.setRoute(host(local) && host(remote) ? "lan" : "direct");
+    }
+
+    private candidates(sdp: string) {
+        if (this.stun) return sdp;
+        return sdp.split("\r\n").filter(line => {
+            if (!line.startsWith("a=candidate:")) return true;
+            const fields = line.split(/\s+/);
+            return fields[7] === "host" && localAddress(fields[4]);
+        }).join("\r\n");
     }
 
     async describe(offer?: string) {
         const pc = this.pc;
-        if (offer) await pc.setRemoteDescription({ type: "offer", sdp: offer });
+        if (offer) await pc.setRemoteDescription({ type: "offer", sdp: this.candidates(offer) });
         await pc.setLocalDescription(offer ? await pc.createAnswer() : await pc.createOffer());
         if (!this.closed && pc.iceGatheringState !== "complete") await new Promise<void>((resolve) => {
             this.gathering = resolve;
@@ -87,11 +99,11 @@ export class PeerLink<T extends object> {
         this.gathering = undefined;
         pc.onicegatheringstatechange = null;
         if (this.closed) throw new Error("直连配对已取消");
-        const sdp = pc.localDescription?.sdp;
+        const sdp = this.candidates(pc.localDescription?.sdp ?? "");
         if (!sdp?.includes("a=candidate:")) throw new Error("未检测到直连地址，请连接同一局域网。");
         return sdp;
     }
-    accept(sdp: string) { return this.pc.setRemoteDescription({ type: "answer", sdp }); }
+    accept(sdp: string) { return this.pc.setRemoteDescription({ type: "answer", sdp: this.candidates(sdp) }); }
 
     send(frame: T, payload?: Uint8Array<ArrayBuffer>) {
         const write = async (bytes: Uint8Array<ArrayBuffer>) => {

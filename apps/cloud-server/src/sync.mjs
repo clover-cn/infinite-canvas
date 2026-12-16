@@ -7,6 +7,7 @@ import {
     cloudCipherBytes,
     cloudWorkspaceNameSchema,
 } from "@infinite-canvas/shared/cloud-sync";
+import { peerOptions } from "./peer.mjs";
 import { mountCaptureRelay } from "./capture.mjs";
 import { AuthError, authenticateSession, initializeAuth, mountAuthRoutes, sweepAuth } from "./auth.mjs";
 import { cloudErrorFields, cloudLog } from "./logger.mjs";
@@ -133,6 +134,45 @@ export class SyncEventHub {
         return workspace ? this.#workspaces.get(workspace)?.size ?? 0 : this.#all.size;
     }
 
+    // 与 SSE 实例同生共灭，不经 pg_notify 广播设备身份、候选地址或协商密文。
+    #peers(entry) {
+        return [...(this.#workspaces.get(entry.workspace) ?? [])].filter(other =>
+            other.peer && other.accountId === entry.accountId && other.sessionId !== entry.sessionId &&
+            other.epoch === entry.epoch && other.generation === entry.generation &&
+            other.expires > Date.now() && !other.res.destroyed && !other.res.writableEnded);
+    }
+
+    #leave(entry) {
+        if (!entry.peer) return;
+        for (const other of this.#peers(entry)) this.#send(other.res, { type: "peer-left", id: entry.peer });
+        entry.peer = undefined;
+    }
+
+    direct(session, workspace, body) {
+        const { device, from, to, cipher, leave } = body ?? {};
+        requireInput(uuid.test(device) && uuid.test(from));
+        const group = [...(this.#workspaces.get(workspace.id) ?? [])];
+        const entry = group.find(e => e.device === device && e.sessionId === session.session_id &&
+            e.accountId === session.account_id && e.epoch === workspace.epoch && e.generation === workspace.reset_generation &&
+            !e.res.destroyed && !e.res.writableEnded);
+        if (!entry) throw new SyncError(409, "工作区事件连接已更新。");
+        if (leave === true) {
+            if (entry.peer === from) this.#leave(entry);
+            return {};
+        }
+        if (to === undefined && cipher === undefined) {
+            requireInput(!group.some(e => e !== entry && e.peer === from));
+            this.#leave(entry);
+            entry.peer = from;
+            return { peers: this.#peers(entry).map(e => e.peer) };
+        }
+        requireInput(entry.peer === from && uuid.test(to) && typeof cipher === "string" && /^[A-Za-z0-9_-]+$/.test(cipher));
+        const other = this.#peers(entry).find(e => e.peer === to);
+        if (!other) throw new SyncError(409, "对端不在线。");
+        this.#send(other.res, { type: "peer-signal", signal: { from, to, cipher } });
+        return {};
+    }
+
     attach(entry) {
         this.#all.add(entry);
         let group = this.#workspaces.get(entry.workspace);
@@ -142,6 +182,11 @@ export class SyncEventHub {
         }
         group.add(entry);
         const timer = setInterval(() => {
+            if (entry.expires <= Date.now()) {
+                this.#leave(entry);
+                this.#end(entry, "expired");
+                return;
+            }
             if (entry.res.writableEnded || entry.res.destroyed || entry.res.writableNeedDrain) return;
             entry.heartbeatsWritten++;
             entry.lastHeartbeatAt = performance.now();
@@ -149,6 +194,7 @@ export class SyncEventHub {
         }, sseHeartbeatMs);
         return () => {
             clearInterval(timer);
+            this.#leave(entry);
             this.#all.delete(entry);
             group.delete(entry);
             if (!group.size) this.#workspaces.delete(entry.workspace);
@@ -172,6 +218,7 @@ export class SyncEventHub {
 
     #end(entry, reason) {
         if (entry.res.writableEnded || entry.res.destroyed) return;
+        this.#leave(entry);
         entry.closeReason ??= reason;
         entry.res.end();
     }
@@ -205,6 +252,7 @@ export class SyncEventHub {
         const group = this.#workspaces.get(event.workspace);
         if (!group) return;
         for (const entry of [...group]) {
+            if (["member_revoked", "cleared", "key_rotated"].includes(event.type)) this.#leave(entry);
             if (event.type === "member_revoked") {
                 if (entry.accountId === event.accountId) {
                     this.#send(entry.res, { type: "revoked" });
@@ -959,6 +1007,16 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
     });
 
     // SSE 实时事件流：支持工作区记录、素材、成员变更、密钥轮换、撤销与服务暂停推送。
+    router.post("/workspaces/:workspaceId/peers", json, async (req, res) => {
+        const result = await transact(pool, async db => {
+            const { session, workspace } = await memberAccess(db, req, req.params.workspaceId, "read");
+            requireInput(req.get("x-canvas-epoch") === String(workspace.epoch));
+            requireInput(req.get("x-canvas-reset-generation") === String(workspace.reset_generation));
+            return hub.direct(session, workspace, req.body);
+        });
+        res.set("Cache-Control", "no-store").json(result);
+    });
+
     router.get("/workspaces/:workspaceId/events", async (req, res) => {
         const initial = await transact(pool, async (db) => {
             const { session, workspace } = await memberAccess(db, req, req.params.workspaceId, "read");
@@ -983,6 +1041,9 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
             accountId: initial.session.account_id,
             sessionId: initial.session.session_id,
             epoch: initial.workspace.epoch,
+            generation: initial.workspace.reset_generation,
+            device: randomUUID(),
+            expires: new Date(initial.session.absolute_expires_at).getTime(),
             heartbeatsWritten: 0,
             heartbeatBackpressure: 0,
         };
@@ -1007,7 +1068,8 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
                 workspaceConnections: hub.connectionCount(entry.workspace),
             });
         });
-        res.write(`data: ${JSON.stringify({ type: "ready", workspace: initial.detail })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: "ready", workspace: initial.detail,
+            direct: { ...peerOptions(), id: entry.device, protocol: "canvas-peer-v1" } })}\n\n`);
     });
 
     router.get("/workspaces/:workspaceId/records", async (req, res) => {

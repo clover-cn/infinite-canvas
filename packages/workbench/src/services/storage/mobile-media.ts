@@ -20,6 +20,21 @@ export async function nativeMediaInfo(collection: MediaCollection, key: string, 
     return response.json();
 }
 
+/** 读取确切范围。不支持 Range 的 WebView 不把整段视频读进 JS 堆。 */
+export async function nativeMediaBlock(collection: MediaCollection, key: string, offset: number, length: number, bytes: number, signal: AbortSignal) {
+    const end = offset + length - 1;
+    const response = await fetch(nativeMediaUrl(collection, key), {
+        signal, cache: "no-store", headers: { Range: "bytes=" + offset + "-" + end },
+    });
+    if (response.status === 206 && response.headers.get("Content-Range") === "bytes " + offset + "-" + end + "/" + bytes ||
+        response.status === 200 && !offset && length === bytes) {
+        const block = new Uint8Array(await response.arrayBuffer());
+        if (block.length === length) return block;
+    }
+    await response.body?.cancel().catch(() => {});
+    return undefined;
+}
+
 export async function nativeMediaEntries(collection: MediaCollection): Promise<NativeMedia[]> {
     if (!isNativeWorkbench()) return [];
     const response = await fetch(root + collection, { cache: "no-store" });

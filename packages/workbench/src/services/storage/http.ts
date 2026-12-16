@@ -11,6 +11,7 @@ import { saveArchivePreferences } from "./browser-archive";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
 import { appPreferencesKey } from "@infinite-canvas/shared/lan-sync";
 import { callScriptDirectoryKey } from "@infinite-canvas/shared/models";
+import { PeerMesh } from "../peer-mesh";
 import { openLocalSocket } from "@workbench/lib/local-socket";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, workspaceClientId } from "../lan-workspace";
 import { enableLocalLanSync, receiveLocalLanState, type LocalLanState } from "./lan-sync";
@@ -30,7 +31,9 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
         if (revision) revisions.set(id, revision);
         else revisions.delete(id);
     }
+    let mesh: PeerMesh | undefined;
     const closeSocket = openLocalSocket(`/api/storage/events?clientId=${clientId}`, (type, data) => {
+        if (type === "peer") return mesh?.command(data);
         if (type === "ready") {
             listeners.forEach((callbacks) => callbacks.forEach((listener) => listener(null)));
             if (data?.lan) receiveLocalLanState(data.lan as LocalLanState);
@@ -41,8 +44,18 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
         const change = data as StorageChange;
         if (change.clientId === clientId) return;
         listeners.get(change.collection)?.forEach((listener) => listener(change.key));
-    }, () => receiveWorkspaceRuns([]));
-    window.addEventListener("pagehide", closeSocket, { once: true });
+    }, () => {
+        mesh?.close();
+        receiveWorkspaceRuns([]);
+    }, send => {
+        if (typeof RTCPeerConnection === "undefined") return;
+        mesh = new PeerMesh(message => send({ type: "peer", message }));
+        send({ type: "peer-ready", protocol: "canvas-peer-v1" });
+    });
+    window.addEventListener("pagehide", () => {
+        mesh?.close();
+        closeSocket();
+    }, { once: true });
 
     async function request(path: string, init?: RequestInit) {
         try {

@@ -38,7 +38,7 @@ import { callScriptDirectoryKey } from "@infinite-canvas/shared/models";
 import { appDatabase, namedStorageTransaction, readIDBRequest } from "@workbench/utils/indexed-db";
 import type { ChannelAdapter } from "../channels/runtime";
 import { network, type NativeTransfer } from "../network/runtime";
-import { importNativeMedia, nativeMediaInfo } from "./mobile-media";
+import { importNativeMedia, nativeMediaBlock, nativeMediaInfo } from "./mobile-media";
 import { canUseCanvas, isNativeWorkbench } from "../workbench-device";
 import { nanoid } from "nanoid";
 import { receiveWorkspaceRun, receiveWorkspaceRuns, setLanRunTransport, type WorkspaceRun } from "../lan-workspace";
@@ -174,6 +174,28 @@ const authBridge: CloudAuthBridge = {
 
 export function captureAddress() {
     return localMode ? status.cloudServiceUrl : cloudServerAddress();
+}
+
+/** 本地服务及移动设备按范围回传原件，避免每个分片重新加载整段视频。 */
+export async function captureMediaSlice(collection: "images" | "media", key: string, offset: number, length: number, signal: AbortSignal) {
+    if (isNativeWorkbench()) {
+        const meta = await nativeMediaInfo(collection, key, signal);
+        if (!meta || offset >= meta.bytes) return;
+        const block = await nativeMediaBlock(collection, key, offset, Math.min(meta.bytes - offset, length), meta.bytes, signal);
+        if (block) return { block, size: meta.bytes, mime: meta.mimeType };
+    } else if (localMode) {
+        const response = await fetch("/api/assets/" + collection + "/" + encodeURIComponent(key), {
+            signal, cache: "no-store", headers: { Range: "bytes=" + offset + "-" + (offset + length - 1) },
+        });
+        const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("Content-Range") ?? "");
+        if (response.status === 206 && range && Number(range[1]) === offset && Number(range[2]) < offset + length) {
+            const block = new Uint8Array(await response.arrayBuffer());
+            if (block.length === Number(range[2]) - offset + 1) {
+                return { block, size: Number(range[3]), mime: response.headers.get("Content-Type") ?? "application/octet-stream" };
+            }
+        }
+        await response.body?.cancel().catch(() => {});
+    }
 }
 
 async function localCapture(room: string, path: string, account: string, data?: object, signal?: AbortSignal) {
@@ -599,8 +621,11 @@ export async function refreshCloudWorkspaces() {
                 return;
             }
             if (!acceptsDetail(connection, detail)) return;
+            if (!cloudWorkspaceClient || cloudWorkspaceDetail?.epoch !== detail.epoch) {
+                cloudWorkspaceClient = createCloudWorkspaceClient(authBridge, detail, cloudResetGeneration(connection.resetGeneration));
+                reconnect?.();
+            }
             cloudWorkspaceDetail = detail;
-            cloudWorkspaceClient = createCloudWorkspaceClient(authBridge, detail, cloudResetGeneration(connection.resetGeneration));
         } catch (error) {
             if (error instanceof CloudSyncError && error.status === 403) {
                 await suspendCloudRevoked("您已被移出该协作工作区，本机已下载的副本仍保留。");
@@ -800,6 +825,7 @@ export async function revokeCloudMember(workspaceId: string, targetAccountId: st
         if (!acceptsDetail(current, updated) || controller?.signal.aborted) return;
         cloudWorkspaceDetail = updated;
         cloudWorkspaceClient = createCloudWorkspaceClient(authBridge, updated, cloudResetGeneration(current.resetGeneration));
+        reconnect?.();
         change();
     }
     publish(status.phase, status.error);
@@ -974,7 +1000,8 @@ async function watch(connection: LanConnection, signal: AbortSignal) {
 }
 
 type CloudEvent =
-    | { type: "ready"; workspace: CloudWorkspaceStatus }
+    | import("@infinite-canvas/shared/peer").PeerNotice
+    | { type: "ready"; workspace: CloudWorkspaceStatus; direct?: import("@infinite-canvas/shared/peer").PeerCapability }
     | { type: "record" | "asset"; slot: string; sourceSession?: string }
     | { type: "status" }
     | { type: "key_rotated"; epoch: number }
@@ -1006,7 +1033,9 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
         }
         if (!acceptsDetail(connection, detail)) return false;
         const previous = JSON.stringify(cloudWorkspaceDetail);
-        const client = createCloudWorkspaceClient(authBridge, detail, cloudResetGeneration(connection.resetGeneration));
+        const client = cloudWorkspaceClient && cloudWorkspaceDetail?.epoch === detail.epoch
+            ? cloudWorkspaceClient
+            : createCloudWorkspaceClient(authBridge, detail, cloudResetGeneration(connection.resetGeneration));
         await client;
         if (signal.aborted) return false;
         cloudWorkspaceDetail = detail;
@@ -1092,8 +1121,21 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
                             let event: CloudEvent;
                             try { event = JSON.parse(data) as CloudEvent; }
                             catch { return; }
+                            if (requestSignal.aborted) return;
+                            if (event.type === "peer-signal" || event.type === "peer-left") {
+                                void cloudWorkspaceClient?.then(client => {
+                                    if (!requestSignal.aborted) return client.notice(event);
+                                }).catch(() => {});
+                                return;
+                            }
                             if (event.type === "ready") {
-                                void applyDetail(event.workspace, true).catch((error) => {
+                                void applyDetail(event.workspace, false).then(async ok => {
+                                    if (!ok || requestSignal.aborted || current !== connection) return;
+                                    const ready = await cloudWorkspaceClient;
+                                    if (requestSignal.aborted) return;
+                                    if (event.direct) ready?.startDirect(event.direct, requestSignal);
+                                    change();
+                                }).catch((error) => {
                                     if (requestSignal.aborted || current !== connection) return;
                                     publish("offline", error instanceof Error ? error.message : "工作区详情无效，请重试同步。");
                                     stream.abort();
@@ -1112,7 +1154,11 @@ async function watchCloud(connection: CloudWorkspaceConnection, signal: AbortSig
                                 } else stopped = false;
                                 return;
                             }
-                            if (event.type === "status" || event.type === "key_rotated") {
+                            if (event.type === "key_rotated") {
+                                stream.abort();
+                                return;
+                            }
+                            if (event.type === "status") {
                                 void getCloudWorkspaceDetailDirect(authBridge, connection.workspaceId, requestSignal).then((detail) => {
                                     if (!requestSignal.aborted) return applyDetail(detail, true);
                                 }).catch(() => {});
@@ -1526,6 +1572,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             ? { sharedWorkspace: { accountId: connection.accountId, workspaceId: connection.workspaceId } }
             : { excludeSharedProjects: true }));
         const entries = new Map<string, Entry>();
+        await api.indexDirect(base, local.values(), signal);
         for (const entry of local.values()) entries.set(await api.recordSlot(entry.collection, entry.key), entry);
         const recovering = previousStatus.phase === "offline" && status.phase === "offline" && previousStatus.error === status.error;
         if (!signal.aborted && (status.phase === "syncing" || recovering)) publish("syncing", undefined, "applying-records");

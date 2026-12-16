@@ -5,7 +5,6 @@ export type PeerCapability = PeerOptions & { id: string; protocol: "canvas-peer-
 export type PeerDescription = { type: "offer" | "answer"; sdp: string };
 export type PeerSignal = { from: string; to: string; cipher: string };
 export type PeerNotice =
-    | { type: "peer-ready"; self: PeerCapability; peers: string[] }
     | { type: "peer-left"; id: string }
     | { type: "peer-signal"; signal: PeerSignal };
 
@@ -23,3 +22,29 @@ export function stunAddress(value?: string) {
     if (!match || match[2] && !(Number(match[2]) > 0 && Number(match[2]) <= 65535)) return undefined;
     return raw;
 }
+
+export type PeerFrame = {
+    id: string;
+    type: "get" | "miss" | "block";
+    slot: string;
+    epoch: number;
+    bytes: number;
+    offset: number;
+    part?: string;
+};
+
+// 桌面工作台只处理会话信令和密文块；素材路径、记录和密钥都不跨桥。
+export type PeerCommand =
+    | { type: "init"; scope: string; options: PeerOptions; peers: string[] }
+    | { type: "description"; scope: string; peer: string; description: PeerDescription }
+    | { type: "close"; scope: string; peer?: string }
+    | { type: "send"; scope: string; peer: string; frame: PeerFrame };
+
+export type PeerFeedback =
+    | { type: "route"; scope: string; peer: string; route: PeerRoute }
+    | { type: "description"; scope: string; peer: string; description: PeerDescription }
+    | { type: "receive"; scope: string; peer: string; frame: PeerFrame };
+
+export type PeerRegistration = { device: string; from: string; to?: string; cipher?: string; leave?: boolean };
+export type PeerAsset = { bytes: number; keyEpoch: number };
+export type PeerPort = (command: PeerCommand) => void;

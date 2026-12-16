@@ -3,7 +3,7 @@ import { CaptureDirect, captureQr } from "./capture-direct";
 import { createParser } from "eventsource-parser";
 import type { CaptureDevice, CaptureReceipt, CaptureResult, CaptureSelection, CaptureTarget, CaptureTransfer } from "@infinite-canvas/shared/capture";
 import { fromBase64Url, randomBytesWeb, toBase64Url, toHex } from "./cloud-crypto";
-import { captureAddress, captureCall, captureEvents, getLanSyncStatus } from "./storage/lan-sync";
+import { captureAddress, captureCall, captureEvents, captureMediaSlice, getLanSyncStatus } from "./storage/lan-sync";
 import { storage } from "./storage/runtime";
 import { saveImageBlob, imageBlobDimensions } from "./image-storage";
 import { partBytes, seal, unseal, type CapturePacket, type Envelope } from "./capture-wire";
@@ -324,7 +324,11 @@ export class BrowserCapture {
         const row = rows.find(r => r.id === resultId);
         if (kind !== "results" || !row || !slot) throw new Error(invalid);
         const key = slot === "video" ? row.video : row.images.find(i => i.id === decodeURIComponent(slot))?.storageKey;
-        const file = key && await (slot === "video" ? storage.media : storage.images).getItem<Blob>(key);
+        if (!key || !Number.isSafeInteger(offset) || offset < 0) throw new Error(invalid);
+        const collection = slot === "video" ? "media" : "images";
+        const slice = await captureMediaSlice(collection, key, offset, partBytes, signal);
+        if (slice) return { part: toBase64Url(slice.block), last: offset + slice.block.length >= slice.size, mime: slice.mime };
+        const file = await storage[collection].getItem<Blob>(key);
         if (!file || offset >= file.size) throw new Error(invalid);
         return { part: toBase64Url(await file.slice(offset, offset + partBytes).arrayBuffer()), last: offset + partBytes >= file.size, mime: file.type };
     }

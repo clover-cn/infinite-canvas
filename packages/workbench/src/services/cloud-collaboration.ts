@@ -1,5 +1,8 @@
 import type { LanSyncCollection, LanSyncMedia, LanSyncRow } from "@infinite-canvas/shared/lan-sync";
-import { lanSyncCollectionSchema } from "@infinite-canvas/shared/lan-sync";
+import { PeerExchange } from "@infinite-canvas/shared/peer-exchange";
+import type { PeerCapability, PeerNotice } from "@infinite-canvas/shared/peer";
+import { PeerMesh } from "./peer-mesh";
+import { lanMediaReferences, lanSyncCollectionSchema } from "@infinite-canvas/shared/lan-sync";
 import {
     cloudCipherBytes,
     cloudResetGeneration,
@@ -16,9 +19,11 @@ import {
     type CloudWorkspaceStatus,
     type CloudWorkspaceSummary,
 } from "@infinite-canvas/shared/cloud-sync";
-import type { StorageCollection } from "@infinite-canvas/shared/storage";
+import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { cloudServerAddress } from "./cloud-runtime";
 import {
+    aesGcmDecrypt,
+    aesGcmEncrypt,
     computeRecoveryVerifier,
     decryptAccountPrivateKey,
     decryptInviteBundle,
@@ -39,9 +44,9 @@ import {
     unwrapWorkspaceKey,
     wrapWorkspaceKeyForMember,
 } from "./cloud-crypto";
-import { downloadCloudFile, uploadCloudFile } from "./cloud-stream";
+import { downloadCloudFile, temporaryFile, uploadCloudFile } from "./cloud-stream";
 import { network } from "./network/runtime";
-import { nativeMediaInfo } from "./storage/mobile-media";
+import { importNativeMedia, nativeMediaBlock, nativeMediaInfo } from "./storage/mobile-media";
 import { isNativeWorkbench } from "./workbench-device";
 
 export type { CloudAccountInfo, CloudAvailability, CloudLimits, CloudWorkspaceStatus, CloudWorkspaceSummary };
@@ -551,10 +556,71 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
         return { ...entry, revision: next.revision };
     }
 
+    let peers: PeerExchange | undefined;
+    let sources = new Map<string, { storage: StorageCollection; target: LanSyncMedia }>();
+
+    function startDirect(capability: PeerCapability, signal: AbortSignal) {
+        if (typeof RTCPeerConnection === "undefined" || signal.aborted || capability.protocol !== "canvas-peer-v1") return;
+        const login = session!;
+        const exchange = new PeerExchange(capability, [workspaceId, login.account.id, currentEpoch, generation], {
+            uuid: () => crypto.randomUUID(),
+            pack: value => encode(JSON.stringify(value)),
+            unpack: bytes => JSON.parse(decode(bytes.buffer)),
+            seal: aesGcmEncrypt,
+            open: aesGcmDecrypt,
+            key: epoch => dataKeys.get(epoch)?.mediaKey,
+            signal: body => callCloudAuth(bridge, `/workspaces/${workspaceId}/peers`, "POST", body, signal, currentEpoch, generation),
+            async read({ slot, offset, bytes, epoch }, length) {
+                const source = sources.get(slot);
+                if (!source || !sameLogin(bridge.getSession(), login)) return;
+                signal.throwIfAborted();
+                if (!offset) {
+                    const metadata = await callCloudAuth<{ bytes: number; keyEpoch: number }>(
+                        bridge, `/workspaces/${workspaceId}/assets/${slot}`, "GET", undefined, signal, undefined, generation);
+                    if (metadata.bytes !== bytes || metadata.keyEpoch !== epoch) return;
+                }
+                const { target, storage } = source;
+                if (isNativeWorkbench()) return nativeMediaBlock(target.collection, target.key, offset, length, bytes, signal);
+                const file = await storage.getItem<Blob>(target.key);
+                if (file?.size !== bytes) return;
+                return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+            },
+        });
+        const mesh = new PeerMesh(message => { void exchange.feedback(message).catch(() => exchange.detach()); });
+        peers = exchange;
+        signal.addEventListener("abort", () => {
+            exchange.detach();
+            if (peers === exchange) {
+                peers = undefined;
+                sources.clear();
+            }
+        }, { once: true });
+        exchange.attach(mesh.command);
+    }
+
+    // 索引来自本工作区实际同步的记录，不接受对端给出的文件路径或存储键。
+    async function indexDirect(base: StorageAdapter, entries: Iterable<Entry>, signal: AbortSignal) {
+        if (!peers) return;
+        const index = new Map<string, { storage: StorageCollection; target: LanSyncMedia }>();
+        const seen = new Set<string>();
+        for (const { collection, value } of entries) {
+            for (const target of lanMediaReferences(collection, value)) {
+                signal.throwIfAborted();
+                const name = JSON.stringify([target.collection, target.key]);
+                if (seen.has(name)) continue;
+                seen.add(name);
+                const slot = await slotFor("asset", target.collection, target.key);
+                index.set(slot, { storage: base[target.collection], target });
+            }
+        }
+        if (peers) sources = index;
+    }
+
     async function asset(storage: StorageCollection, target: LanSyncMedia, direction: "push" | "pull", sourceCollection: LanSyncCollection, signal: AbortSignal) {
         const native = isNativeWorkbench();
         const context = await slotFor("asset", target.collection, target.key);
         const path = `/workspaces/${workspaceId}/assets/${context}`;
+        if (peers) sources.set(context, { storage, target });
         const existing = native ? await nativeMediaInfo(target.collection, target.key, signal) : null;
         const local = native ? null : await storage.getItem<Blob>(target.key);
         if (direction === "pull") {
@@ -562,6 +628,23 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
             const remote = await callCloudAuth<{ url: string; bytes: number; mime: string; keyEpoch: number }>(bridge, path, "GET", undefined, signal, undefined, generation);
             const keys = dataKeys.get(remote.keyEpoch);
             if (!keys) throw new CloudSyncError(409, "素材密钥已更新，正在重新获取。", "KEY_EPOCH_CHANGED");
+            if (peers && typeof navigator.storage?.getDirectory === "function") {
+                const received = await peers.pull(context, remote, signal, write =>
+                    temporaryFile(out => write(block => out.write(block)), async file => {
+                        if (file.size !== remote.bytes) throw new Error("素材下载不完整。");
+                        signal.throwIfAborted();
+                        const media = file.slice(0, file.size, remote.mime);
+                        if (native) {
+                            await importNativeMedia(target.collection, target.key, media, signal);
+                        } else {
+                            const detached = await new Response(media.stream(), { headers: { "Content-Type": remote.mime } }).blob();
+                            signal.throwIfAborted();
+                            await storage.setItem(target.key, detached);
+                        }
+                    }));
+                if (received) return;
+            }
+            signal.throwIfAborted();
             if (native && network.request) {
                 const response = await network.request(remote.url, { signal }, "cloud-asset", {
                     destination: target,
@@ -631,6 +714,9 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
         putRecord,
         asset,
         openEvents,
+        startDirect,
+        indexDirect,
+        notice: (event: PeerNotice) => peers?.notice(event),
         async *pages(signal: AbortSignal) {
             let after = "";
             do {

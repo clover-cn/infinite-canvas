@@ -440,6 +440,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         } }));
         closeSockets = mountEventSockets(http, session, storage, runs, {
             snapshot: lanSnapshot,
+            peers: send => cloudClient.peerPort(send),
             subscribe: (listener) => {
                 lanStateListeners.add(listener);
                 return () => { lanStateListeners.delete(listener); };

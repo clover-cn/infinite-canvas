@@ -1,3 +1,5 @@
+import { PeerExchange } from "@infinite-canvas/shared/peer-exchange";
+import type { PeerCapability, PeerFeedback, PeerNotice, PeerPort } from "@infinite-canvas/shared/peer";
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open, rm, stat } from "node:fs/promises";
@@ -43,6 +45,8 @@ import {
 import { lanStorageCollection, type FsStorage } from "../storage/fs-storage.js";
 import { logger } from "../utils/logger.js";
 import {
+    aesGcmDecrypt,
+    aesGcmEncrypt,
     computeRecoveryVerifier,
     decryptAccountPrivateKey,
     decryptInviteBundle,
@@ -111,7 +115,8 @@ type CipherRow = ManifestRow & { cipher: string };
 type RecordPage<T> = { records: T[]; nextCursor: string | null; resetGeneration: number };
 type WorkspaceFence = { generation: number; paused: boolean };
 type CloudEvent =
-    | { type: "ready"; workspace: CloudWorkspaceStatus }
+    | PeerNotice
+    | { type: "ready"; workspace: CloudWorkspaceStatus; direct?: PeerCapability }
     | { type: "record" | "asset"; slot: string; sourceSession?: string }
     | { type: "status" }
     | { type: "key_rotated"; epoch: number }
@@ -1068,6 +1073,79 @@ export class CloudSyncClient {
         this.publish("revoked", message);
     }
 
+    private readonly ports = new Set<PeerPort>();
+    private peers?: PeerExchange;
+    private readonly peerAssets = new Map<string, LanSyncMedia>();
+
+    /** 由一个在线工作台持有 WebRTC；该页关闭时换用另一在线窗口。 */
+    peerPort(send: PeerPort) {
+        this.ports.add(send);
+        const selected = () => this.ports.values().next().value;
+        if (send === selected()) this.peers?.attach(send);
+        return {
+            receive: (message: PeerFeedback) => {
+                if (send !== selected()) return;
+                const peers = this.peers;
+                void peers?.feedback(message).catch(() => peers.detach(true));
+            },
+            close: () => {
+                const active = selected() === send;
+                this.ports.delete(send);
+                if (!active) return;
+                this.peers?.detach(true);
+                const next = selected();
+                if (next) this.peers?.attach(next);
+            },
+        };
+    }
+
+    private startDirect(capability: PeerCapability, signal: AbortSignal) {
+        const ring = this.keyRing;
+        const accountId = this.session?.account.id;
+        if (!ring || !accountId || capability.protocol !== "canvas-peer-v1" || signal.aborted) return;
+        const { workspaceId, currentEpoch } = ring;
+        const generation = this.generation;
+        const exchange = new PeerExchange(capability, [workspaceId, accountId, currentEpoch, generation], {
+            uuid: randomUUID,
+            pack: value => new TextEncoder().encode(JSON.stringify(value)),
+            unpack: bytes => JSON.parse(new TextDecoder().decode(bytes)),
+            seal: aesGcmEncrypt,
+            open: aesGcmDecrypt,
+            key: epoch => {
+                const key = ring.dataKeys.get(epoch)?.mediaKey;
+                return key && new Uint8Array(key);
+            },
+            signal: body => this.callAuth(`/workspaces/${workspaceId}/peers`, "POST", body, signal, currentEpoch, generation),
+            read: async ({ slot, offset, epoch, bytes }, length) => {
+                const target = this.peerAssets.get(slot);
+                if (!target || this.session?.account.id !== accountId || this.keyRing !== ring) return;
+                if (!offset) {
+                    const metadata = await this.callAuth<{ bytes: number; keyEpoch: number }>(
+                        `/workspaces/${workspaceId}/assets/${slot}`, "GET", undefined, signal, undefined, generation);
+                    if (metadata.bytes !== bytes || metadata.keyEpoch !== epoch) return;
+                }
+                signal.throwIfAborted();
+                const source = await this.storage.openAsset(target.collection, target.key);
+                if (!source) return;
+                try {
+                    if ((await source.handle.stat()).size !== bytes) return;
+                    const data = new Uint8Array(length);
+                    if ((await source.handle.read(data, 0, length, offset)).bytesRead === length) return data;
+                } finally { await source.handle.close(); }
+            },
+        });
+        this.peers = exchange;
+        signal.addEventListener("abort", () => {
+            exchange.detach();
+            if (this.peers === exchange) {
+                this.peers = undefined;
+                this.peerAssets.clear();
+            }
+        }, { once: true });
+        const port = this.ports.values().next().value;
+        if (port) exchange.attach(port);
+    }
+
     private async watch(workspaceId: string, signal: AbortSignal) {
         let consecutiveFailures = 0;
         let streamController: AbortController | undefined;
@@ -1129,11 +1207,17 @@ export class CloudSyncClient {
                             let event: CloudEvent;
                             try { event = JSON.parse(data) as CloudEvent; }
                             catch { return; }
+                            if (requestSignal.aborted) return;
+                            if (event.type === "peer-signal" || event.type === "peer-left") {
+                                void this.peers?.notice(event).catch(() => {});
+                                return;
+                            }
                             if (event.type === "ready") {
                                 void (async () => {
                                     if (!this.session || signal.aborted) return;
                                     await this.installWorkspaceDetail(event.workspace, signal);
-                                    signal.throwIfAborted();
+                                    if (requestSignal.aborted) return;
+                                    if (event.direct) this.startDirect(event.direct, requestSignal);
                                     this.emit();
                                     this.scheduleSync();
                                 })().catch(async (error) => {
@@ -1158,7 +1242,11 @@ export class CloudSyncClient {
                                 void this.pauseOnReset(workspaceId, event.resetGeneration).catch((error) => logger.warn("保存云副本清理状态失败", { error }));
                                 return;
                             }
-                            if (event.type === "status" || event.type === "key_rotated") {
+                            if (event.type === "key_rotated") {
+                                stream.abort();
+                                return;
+                            }
+                            if (event.type === "status") {
                                 void this.callAuth<CloudWorkspaceStatus>(`/workspaces/${workspaceId}`, "GET", undefined, requestSignal).then(async (detail) => {
                                     if (requestSignal.aborted || !this.session) return;
                                     await this.installWorkspaceDetail(detail, signal);
@@ -1326,6 +1414,7 @@ export class CloudSyncClient {
     private async transferAsset(workspaceId: string, ring: WorkspaceKeyRing, target: LanSyncMedia, direction: "push" | "pull", signal: AbortSignal, generation: number) {
         const context = createHmac("sha256", ring.slotKey).update(JSON.stringify(["asset", target.collection, target.key])).digest("hex");
         const route = `/workspaces/${workspaceId}/assets/${context}`;
+        if (this.peers && this.keyRing === ring) this.peerAssets.set(context, target);
         const existing = await this.storage.openAsset(target.collection, target.key);
         if (direction === "pull") {
             if (existing) {
@@ -1340,8 +1429,19 @@ export class CloudSyncClient {
             const encryptedTemp = path.join(tempDir, `${randomUUID()}.enc`);
             const plainTemp = path.join(tempDir, `${randomUUID()}.bin`);
             try {
-                await downloadEncryptedFile(remote.url, encryptedTemp, remote.bytes, signal);
-                await cryptDiskFile(encryptedTemp, plainTemp, remote.bytes, keys.mediaKey, context, false, signal);
+                const received = this.keyRing === ring && await this.peers?.pull(context, remote, signal, async write => {
+                    const out = await open(plainTemp, "wx", 0o600);
+                    try {
+                        await write(block => out.writeFile(block));
+                        if ((await out.stat()).size !== remote.bytes) throw new Error("素材下载不完整。");
+                    } finally { await out.close(); }
+                });
+                signal.throwIfAborted();
+                if (!received) {
+                    await downloadEncryptedFile(remote.url, encryptedTemp, remote.bytes, signal);
+                    await cryptDiskFile(encryptedTemp, plainTemp, remote.bytes, keys.mediaKey, context, false, signal);
+                }
+                signal.throwIfAborted();
                 await this.storage.saveLanAsset(target.collection, target.key, createReadStream(plainTemp), remote.mime || "application/octet-stream", syncClientId);
             } finally {
                 await rm(encryptedTemp, { force: true }).catch(() => {});
@@ -1452,6 +1552,15 @@ export class CloudSyncClient {
         let sharedListDirty = false;
         const route = `/workspaces/${workspaceId}/records`;
         const entries = new Map<string, Entry>();
+        if (this.peers && this.keyRing === ring) {
+            this.peerAssets.clear();
+            for (const { collection, value } of local.values()) {
+                for (const target of lanMediaReferences(collection, value)) {
+                    const slot = createHmac("sha256", ring.slotKey).update(JSON.stringify(["asset", target.collection, target.key])).digest("hex");
+                    this.peerAssets.set(slot, target);
+                }
+            }
+        }
         for (const entry of local.values()) {
             const slot = slotFor(entry.collection, entry.key);
             if (entry.collection === "projects" && entry.value === null && !baselines[slot]) continue;

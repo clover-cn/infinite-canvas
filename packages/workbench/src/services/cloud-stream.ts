@@ -1,7 +1,7 @@
 import { cloudCipherBlockBytes, cloudCipherBytes, cloudCipherHeaderBytes, cloudCipherTagBytes } from "@infinite-canvas/shared/cloud-sync";
 import type { LanSyncCollection } from "@infinite-canvas/shared/lan-sync";
 
-async function temporaryFile<T>(write: (output: FileSystemWritableFileStream) => Promise<void>, read: (file: File) => Promise<T>) {
+export async function temporaryFile<T>(write: (output: FileSystemWritableFileStream) => Promise<void>, read: (file: File) => Promise<T>) {
     const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle("cloud-sync-transfer", { create: true });
     const name = crypto.randomUUID();
     try {

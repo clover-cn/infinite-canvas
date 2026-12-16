@@ -3,6 +3,7 @@ import type { PluginManager } from "../plugins/manager.js";
 import { mountPlugins } from "./plugins.js";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import type { Server } from "node:http";
+import type { PeerFeedback, PeerPort } from "@infinite-canvas/shared/peer";
 import { WebSocketServer } from "ws";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { FsStorage } from "../storage/fs-storage.js";
@@ -21,7 +22,7 @@ import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
 import type { WorkspaceRuns } from "./workspace-runs.js";
 
 type HostOptions = { storage: FsStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager; runs?: WorkspaceRuns; sharing?: () => boolean; syncing?: () => boolean; admin?: (app: express.Express) => void };
-type LanStateSource = { snapshot: () => unknown; subscribe: (listener: (state: unknown) => void) => () => void };
+type LanStateSource = { peers?: (send: PeerPort) => { receive: (message: PeerFeedback) => void; close: () => void }; snapshot: () => unknown; subscribe: (listener: (state: unknown) => void) => () => void };
 
 export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: HostOptions) {
     const app = express();
@@ -146,7 +147,20 @@ export function mountEventSockets(http: Server, session: CanvasSession, storage:
                 const unsubscribeLan = lanState?.subscribe((state) => {
                     if (client.readyState === 1) client.send(JSON.stringify({ type: "lan", data: state }));
                 });
+                // 仅复用已经过 loopback Host + 同源检查的本机工作台连接，不开放 LAN 路由。
+                let bridge: ReturnType<NonNullable<LanStateSource["peers"]>> | undefined;
+                if (owner && lanState?.peers) client.on("message", raw => {
+                    try {
+                        const envelope = JSON.parse(raw.toString());
+                        if (envelope?.type === "peer-ready" && envelope.protocol === "canvas-peer-v1" && !bridge) {
+                            bridge = lanState.peers?.(command => {
+                                if (client.readyState === 1) client.send(JSON.stringify({ type: "peer", data: command }));
+                            });
+                        } else if (envelope?.type === "peer" && envelope.message) bridge?.receive(envelope.message);
+                    } catch { /* 无效帧不影响原存储通知。 */ }
+                });
                 client.on("close", () => {
+                    bridge?.close();
                     unsubscribe?.();
                     unsubscribeLan?.();
                     disconnect?.();
