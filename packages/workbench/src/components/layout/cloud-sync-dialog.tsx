@@ -1,3 +1,5 @@
+import { peerLabels } from "@infinite-canvas/shared/peer";
+import { subscribeSyncPeer, syncPeerRoute } from "@workbench/services/peer-mesh";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import QRCode from "qrcode";
@@ -83,6 +85,7 @@ type CloudSyncDialogProps = {
 /** 顶栏云朵按钮弹窗：采用分段视图分离个人空间与协作工作区，支持移动端扫码与 PC/网页协同码连接。 */
 export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAccount }: CloudSyncDialogProps) {
     const status = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
+    const peerRoute = useSyncExternalStore(subscribeSyncPeer, syncPeerRoute);
     const projects = useCanvasStore((state) => state.projects);
     const copyText = useCopyText();
     const native = isNativeWorkbench();
@@ -264,6 +267,11 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                             {loggedIn
                                 ? `账号 @${account!.username}${personalQuotaBytes ? ` · 单区上限 ${formatQuotaBytes(personalQuotaBytes)}` : ""}`
                                 : showCollaboration ? "登录账号后自动同步个人空间，或通过协同码加入协作工作区。" : "登录账号后自动同步个人空间。"}
+                            {connected && (status.phase === "online" || status.phase === "syncing") && (
+                                <span className="inline-block whitespace-nowrap" title="素材下载优先使用可用直连，完整备份仍上传云端">
+                                    {" · "}{peerLabels[peerRoute]}
+                                </span>
+                            )}
                         </Dialog.Description>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">

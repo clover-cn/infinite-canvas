@@ -1,7 +1,8 @@
 import { nativeAppVersion, nativeDeviceDetails } from "@workbench/services/workbench-device";
 import { getLanSyncStatus, subscribeLanSyncStatus, waitForReconnect } from "@workbench/services/storage/lan-sync";
 import { cloudCaptureRequest, pairCloudCapture, watchCaptureResults, type CloudPeer } from "@workbench/services/capture-wire";
-import { CaptureDirect, captureQr, directLinks } from "@workbench/services/capture-direct";
+import { peerLabels } from "@infinite-canvas/shared/peer";
+import { CaptureDirect, captureQr, directLinks, subscribeCaptureRoute } from "@workbench/services/capture-direct";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { CloudSyncError } from "@workbench/services/cloud-collaboration";
 import { cloudServerAddress } from "@workbench/services/cloud-runtime";
@@ -208,6 +209,7 @@ export function MobileCapture() {
     const paired = active ? hosts.find(h => h.fingerprint === active) : hosts[0];
     const account = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus).cloudAccount;
     const peer = paired?.cloud;
+    const route = useSyncExternalStore(subscribeCaptureRoute, () => peer && directLinks.get(peer.id)?.route || "cloud");
     const direct = peer && directLinks.get(peer.id)?.open;
     const cloud = peer && (peer.token ? peer.account === account?.id && peer.address === cloudServerAddress() : direct) ? peer : undefined;
     const device = preferCloud && cloud ? cloud : paired?.lan ?? cloud;
@@ -594,7 +596,7 @@ export function MobileCapture() {
     }
 
     const hasDraftContent = draft.photos.length > 0 || draft.text.trim().length > 0;
-    const hostLabel = device ? ("room" in device ? direct ? "局域网直连" : "云端加密投送" : "局域网 · " + device.address.replace(/^https:\/\//, "")) : "";
+    const hostLabel = device ? ("room" in device ? peerLabels[route] : "局域网 · " + device.address.replace(/^https:\/\//, "")) : "";
     const draftSummary = [
         draft.photos.length ? `${draft.photos.length} 张图片` : "",
         draft.text.trim() ? "文字" : "",

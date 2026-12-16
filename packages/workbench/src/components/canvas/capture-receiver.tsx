@@ -1,5 +1,7 @@
 import { BrowserCapture } from "@workbench/services/browser-capture";
-import { captureAddress, getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { peerLabels } from "@infinite-canvas/shared/peer";
+import { CloudSyncError } from "@workbench/services/cloud-collaboration";
+import { captureAddress, getLanSyncStatus, subscribeLanSyncStatus, waitForReconnect } from "@workbench/services/storage/lan-sync";
 import { storage } from "@workbench/services/storage/runtime";
 import { isNativeWorkbench } from "@workbench/services/workbench-device";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -352,7 +354,11 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             else if (data.type === "transfer") void receive(data, true).catch(failed);
         }
         const hooks = {
-            ready: () => { if (!inactive()) setCloud("ready"); },
+            ready: () => {
+                if (inactive()) return;
+                setFailure("");
+                setCloud("ready");
+            },
             receive,
             paired: () => handle({ type: "paired" }),
             changed: () => {
@@ -371,7 +377,27 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                 setId("");
                 setFailure(reason instanceof Error ? reason.message : "云端接收已断开，请重新开启接收。");
             };
-            void receiver.listen(target, hooks, controller.signal).then(() => disconnected(), disconnected);
+            // 与手机端的重连规则一致；不为已失效的会话或不支持的云端重复开流。
+            void (async () => {
+                while (!inactive()) {
+                    let delay: number | undefined;
+                    try {
+                        await receiver.listen(target, hooks, controller.signal);
+                    } catch (reason) {
+                        if (reason instanceof CloudSyncError) {
+                            if ([401, 403, 404, 409, 501].includes(reason.status)) return disconnected(reason);
+                            if (reason.status === 429) delay = reason.retryAfterMs;
+                        } else if (!(reason instanceof TypeError)) {
+                            return disconnected(reason);
+                        }
+                    }
+                    if (inactive()) return;
+                    setCloud("connecting");
+                    setQr("");
+                    receiver.cancel();
+                    await waitForReconnect(controller.signal, delay, delay === undefined);
+                }
+            })().catch(disconnected);
         } else if (tablet) {
             receiver.bind(target, hooks, controller.signal);
         }
@@ -892,6 +918,9 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                                                     <Smartphone className="size-3.5" />
                                                 </div>
                                                 <span className="truncate font-medium text-foreground">{d.name}</span>
+                                                {mode === "cloud" && cloud === "ready" && (
+                                                    <span className="shrink-0 text-xs text-muted-foreground">{peerLabels[receiver.route(d.id)]}</span>
+                                                )}
                                             </div>
                                             <Button
                                                 type="button"
