@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { audioReferenceModes, modelCapabilities } from "./models.js";
 
 export const cloudPlatformSchema = z.enum(["web", "android", "harmony", "cli", "desktop"]);
 export const releaseChannelSchema = z.enum(["stable", "preview"]);
@@ -119,6 +120,39 @@ export const cloudFeedbackAdminUpdateSchema = z.object({
     adminNote: z.string().trim().max(1000).optional(),
 }).strict();
 export type CloudFeedbackAdminUpdate = z.infer<typeof cloudFeedbackAdminUpdateSchema>;
+
+export const CLOUD_CALL_SCRIPTS_PATH = "/v1/call-scripts";
+
+const cloudCallScriptLogoDataUrl = /^data:image\/(?:png|jpeg|gif|webp|svg\+xml|avif);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+const cloudCallScriptLogoSchema = z.string().trim().refine(
+    (value) => value === "" || cloudCallScriptLogoDataUrl.test(value),
+    { message: "图标仅支持 PNG、JPEG、GIF、WebP、SVG 或 AVIF 的 base64 data URL" },
+).transform((value) => (value || undefined));
+
+export const cloudCallScriptInputSchema = z.object({
+    name: z.string().trim().min(1),
+    description: z.string().default(""),
+    capability: z.enum(modelCapabilities),
+    audioReference: z.enum(audioReferenceModes).optional(),
+    source: z.string().refine((value) => value.trim().length > 0, { message: "脚本源码不能为空" }),
+    logo: cloudCallScriptLogoSchema.optional(),
+    invertInDark: z.boolean().optional(),
+}).strict();
+export type CloudCallScriptInput = z.infer<typeof cloudCallScriptInputSchema>;
+
+export const cloudCallScriptSchema = z.object({
+    id: z.string().min(1),
+    name: z.string().trim().min(1),
+    description: z.string(),
+    capability: z.enum(modelCapabilities),
+    audioReference: z.enum(audioReferenceModes).optional(),
+    source: z.string().min(1),
+    logo: z.string().optional(),
+    invertInDark: z.boolean().optional(),
+    updatedAt: z.string(),
+}).strict();
+export type CloudCallScript = z.infer<typeof cloudCallScriptSchema>;
 
 export function cloudUsageDay(date = new Date()) {
     return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);

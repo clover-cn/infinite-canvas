@@ -1,4 +1,5 @@
 import { setupAnnouncementAdmin } from "./announcement.js";
+import { setupCallScriptsAdmin } from "./call-scripts.js";
 import { setupFeedbackAdmin } from "./feedback.js";
 import { setupPromptAdmin } from "./prompts.js";
 import { setupUsersAdmin } from "./users.js";
@@ -26,6 +27,7 @@ let observedBuilds = [];
 const pendingPluginVisibility = new Set();
 const pendingPluginVersion = new Set();
 const announcementAdmin = setupAnnouncementAdmin(request, () => session);
+const callScriptsAdmin = setupCallScriptsAdmin(request, () => session);
 const feedbackAdmin = setupFeedbackAdmin(request, () => session);
 const promptAdmin = setupPromptAdmin(request, () => session);
 const usersAdmin = setupUsersAdmin(request, () => session);
@@ -75,6 +77,7 @@ function logout(message = "") {
     session?.controller.abort();
     session = undefined;
     announcementAdmin.reset();
+    callScriptsAdmin.reset();
     feedbackAdmin.reset();
     promptAdmin.reset();
     usersAdmin.reset();
@@ -560,6 +563,7 @@ for (const button of document.querySelectorAll("[data-screen]")) button.addEvent
     if (button.dataset.screen === "users" && session) usersAdmin.open();
     if (button.dataset.screen === "feedback" && session) feedbackAdmin.open();
     if (button.dataset.screen === "plugins" && session) void loadPlugins();
+    if (button.dataset.screen === "scripts" && session) callScriptsAdmin.open();
     if (button.dataset.screen === "prompts" && session) promptAdmin.open();
 });
 $("plugins-sync").addEventListener("click", () => void loadPlugins(true));

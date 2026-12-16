@@ -41,6 +41,7 @@
                     <button type="button" data-screen="releases"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V3m-4 4 4-4 4 4M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/></svg>软件更新</button>
                     <button type="button" data-screen="announcement"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10h4l11-5v14L8 14H4zm4 4 1.5 6h3L11 15m10-6v6"/></svg>公告管理</button>
                     <button type="button" data-screen="plugins"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h5a3 3 0 1 1 5 0h5v5a3 3 0 1 0 0 5v5h-5a3 3 0 1 0-5 0H4v-5a3 3 0 1 0 0-5z"/></svg>插件管理</button>
+                    <button type="button" data-screen="scripts"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m8 9-4 3 4 3m8-6 4 3-4 3M14 5l-4 14"/></svg>脚本管理</button>
                     <button type="button" data-screen="prompts"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4h14a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm3 5h8m-8 4h5"/></svg>提示词管理</button>
                 </div>
             </nav>
@@ -348,6 +349,72 @@
                             <tbody id="plugin-rows"></tbody>
                         </table>
                     </div>
+                </div>
+            </section>
+            <section id="scripts" aria-labelledby="scripts-title" hidden>
+                <header class="section-head">
+                    <div><h1 id="scripts-title" tabindex="-1">脚本管理</h1><p>维护云端模型调用脚本，客户端可在「选择调用方式 → 云端」按需下载或更新；客户端内置脚本保持本地内置。</p></div>
+                    <div class="form-actions">
+                        <button id="script-refresh" class="secondary" type="button">刷新列表</button>
+                        <button id="script-new" class="primary" type="button">新增脚本</button>
+                    </div>
+                </header>
+                <div class="prompt-layout">
+                    <div class="panel prompt-stack">
+                        <h2>云端脚本</h2>
+                        <div class="script-filter-row">
+                            <select id="script-filter-capability" aria-label="按模型类型筛选">
+                                <option value="">全部类型</option>
+                                <option value="image">生图</option>
+                                <option value="video">视频</option>
+                                <option value="text">文本</option>
+                                <option value="audio">音频</option>
+                            </select>
+                            <input id="script-filter-search" type="search" placeholder="搜索名称或说明" aria-label="搜索云端脚本">
+                        </div>
+                        <p id="script-list-message" class="message" role="status"></p>
+                        <div id="script-list" class="feedback-list"></div>
+                    </div>
+                    <form id="script-form" class="panel prompt-stack">
+                        <div class="prompt-heading">
+                            <h2 id="script-editor-heading">新增脚本</h2>
+                            <button id="script-fill-template" class="secondary" type="button">填入示例模板</button>
+                        </div>
+                        <p id="script-editor-id" class="hint">保存后将生成唯一标识并立即可供客户端下载。</p>
+                        <div class="pair">
+                            <label>脚本名称<input name="name" placeholder="例如：MiMo 语音合成" required></label>
+                            <label>适用类型
+                                <select name="capability">
+                                    <option value="image">生图</option>
+                                    <option value="video">视频</option>
+                                    <option value="text">文本</option>
+                                    <option value="audio">音频</option>
+                                </select>
+                            </label>
+                        </div>
+                        <label id="script-audio-reference-field" hidden>参考音频
+                            <select name="audioReference">
+                                <option value="none">不支持</option>
+                                <option value="optional">可选</option>
+                                <option value="required">必需</option>
+                            </select>
+                        </label>
+                        <label>说明与调用路径<textarea name="description" rows="2" placeholder="例如：POST /v1/images/generations"></textarea></label>
+                        <div class="script-logo-row">
+                            <label>图标（可选）<input name="logoFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif"></label>
+                            <div class="script-logo-actions">
+                                <div id="script-logo-preview" class="script-logo-preview" hidden></div>
+                                <label id="script-invert-toggle" class="toggle" hidden><input name="invertInDark" type="checkbox">深色主题反色</label>
+                                <button id="script-logo-clear" class="secondary" type="button" hidden>清除图标</button>
+                            </div>
+                        </div>
+                        <label>脚本源码<textarea name="source" class="script-code" rows="16" spellcheck="false" placeholder="// 由应用调用 main(params)，请定义 async function main(params) 并 return 结果。" required></textarea></label>
+                        <div class="form-actions">
+                            <button class="primary" type="submit">保存脚本</button>
+                            <button id="script-delete" class="secondary danger" type="button" hidden>删除脚本</button>
+                            <p id="script-form-message" class="message" role="status"></p>
+                        </div>
+                    </form>
                 </div>
             </section>
             <section id="prompts" aria-labelledby="prompts-title" hidden>

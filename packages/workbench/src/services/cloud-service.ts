@@ -1,11 +1,14 @@
 import {
     CLOUD_ANNOUNCEMENT_PATH,
+    CLOUD_CALL_SCRIPTS_PATH,
     CLOUD_FEEDBACK_PATH,
     cloudAnnouncementSchema,
+    cloudCallScriptSchema,
     cloudReleaseSchema,
     cloudUsageDay,
     releaseChannelSchema,
     releaseVersionSchema,
+    type CloudCallScript,
     type CloudFeedbackCategory,
     type CloudFeedbackDeviceInfo,
     type CloudFeedbackImageInput,
@@ -267,6 +270,16 @@ export async function fetchCloudAnnouncement(signal?: AbortSignal) {
     if (response.status === 204) return null;
     if (!response.ok) throw new Error("读取公告失败。");
     return cloudAnnouncementSchema.parse(await response.json());
+}
+
+/** 从云服务读取可供客户端按需下载的调用脚本列表。 */
+export async function fetchCloudCallScripts(signal?: AbortSignal): Promise<CloudCallScript[]> {
+    if (!configuration) return [];
+    const response = await request(CLOUD_CALL_SCRIPTS_PATH, { signal, cache: "no-store" }, "download");
+    if (!response.ok) throw new Error("读取云端脚本列表失败，请稍后重试。");
+    const data: unknown = await response.json();
+    if (!Array.isArray(data)) throw new Error("云端脚本列表格式异常。");
+    return data.map((item) => cloudCallScriptSchema.parse(item));
 }
 
 export function hasCloudUpdate(release?: CloudRelease) {
