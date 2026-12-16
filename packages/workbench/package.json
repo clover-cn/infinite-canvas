@@ -75,6 +75,7 @@
     "./pages/*": "./src/pages/*/index.tsx",
     "./startup/*": "./src/startup/*.ts",
     "./services/*": "./src/services/*.ts",
+    "./hooks/*": "./src/hooks/*.ts",
     "./lib/*": "./src/lib/*.ts",
     "./constant/*": "./src/constant/*.ts"
   }

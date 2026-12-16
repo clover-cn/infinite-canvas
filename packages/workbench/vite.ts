@@ -78,7 +78,7 @@ export function workbenchViteConfig(rootUrl: URL) {
     return defineConfig({
         root,
         publicDir: resolve(workbenchDir, "public"),
-        css: { postcss: { plugins: [tailwindcss()] } },
+        css: { postcss: { plugins: [tailwindcss({ base: root })] } },
         base: process.env.VITE_BASE || "/",
         // 按实际请求转换，避免停止服务时等待已被取消的后台预转换。
         server: { preTransformRequests: false },

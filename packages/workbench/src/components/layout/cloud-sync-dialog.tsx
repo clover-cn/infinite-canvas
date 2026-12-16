@@ -22,6 +22,7 @@ import {
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { parseCloudInviteCode, type CloudAvailability, type CloudLimits } from "@infinite-canvas/shared/cloud-sync";
 import { readCloudAvailability } from "@workbench/services/cloud-collaboration";
 import { storage } from "@workbench/services/storage/runtime";
@@ -484,43 +485,47 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                     )}
                                 </div>
                             ) : (
-                                <div className="space-y-4">
-                                    {/* 协作区操作栏：按需展开，不铺满冗余表单 */}
-                                    <div className="flex items-center justify-between gap-2">
-                                        <p className="text-xs text-muted-foreground">
-                                            仅共享协作区画布和引用素材
-                                        </p>
-                                        <div className="flex shrink-0 items-center gap-1.5">
-                                            {scanner && (
-                                                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={triggerScan}>
-                                                    <ScanLine className="size-3.5" />扫码
+                                <div className="space-y-3">
+                                    {/* 有协作工作区时展示顶部紧凑操作栏；空态直接由空态卡片引导，避免重复按钮 */}
+                                    {sharedWorkspaces.length > 0 && (
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <p className="text-xs text-muted-foreground">
+                                                仅共享协作区画布与引用素材
+                                            </p>
+                                            <div className="flex shrink-0 items-center gap-1">
+                                                {scanner && (
+                                                    <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={triggerScan}>
+                                                        <ScanLine className="size-3.5" />扫码
+                                                    </Button>
+                                                )}
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant={composer === "join" ? "secondary" : "ghost"}
+                                                    className="h-7 px-2 text-xs"
+                                                    disabled={busy}
+                                                    onClick={() => { setComposer((prev) => prev === "join" ? "none" : "join"); setMessage(""); }}
+                                                >
+                                                    <Link2 className="size-3.5" />加入
                                                 </Button>
-                                            )}
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant={composer === "join" ? "secondary" : "ghost"}
-                                                disabled={busy}
-                                                onClick={() => { setComposer((prev) => prev === "join" ? "none" : "join"); setMessage(""); }}
-                                            >
-                                                <Link2 className="size-3.5" />加入他人
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant={composer === "create" ? "secondary" : "ghost"}
-                                                disabled={busy}
-                                                onClick={() => { setComposer((prev) => prev === "create" ? "none" : "create"); setMessage(""); }}
-                                            >
-                                                <Plus className="size-3.5" />新建
-                                            </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant={composer === "create" ? "secondary" : "ghost"}
+                                                    className="h-7 px-2 text-xs"
+                                                    disabled={busy}
+                                                    onClick={() => { setComposer((prev) => prev === "create" ? "none" : "create"); setMessage(""); }}
+                                                >
+                                                    <Plus className="size-3.5" />新建
+                                                </Button>
+                                            </div>
                                         </div>
-                                    </div>
+                                    )}
 
                                     {/* 展开态：加入他人工作区 */}
                                     {composer === "join" && (
                                         <form
-                                            className="flex items-center gap-2 rounded-xl bg-muted/45 p-2.5"
+                                            className="space-y-2.5 rounded-xl border border-border/70 bg-muted/30 p-3"
                                             onSubmit={(event) => {
                                                 event.preventDefault();
                                                 if (!inviteInput.trim()) return;
@@ -531,23 +536,44 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                 }, "已加入并连接协作工作区。");
                                             }}
                                         >
-                                            <Input
-                                                value={inviteInput}
-                                                onChange={(event) => setInviteInput(event.target.value)}
-                                                placeholder={scanner ? "扫码或粘贴协同码（ic1.…）" : "粘贴一次性协同码（ic1.…）"}
-                                                className="h-8 bg-background text-xs"
-                                                autoFocus
-                                            />
-                                            <Button type="submit" size="sm" disabled={busy || !inviteInput.trim()}>
-                                                连接
-                                            </Button>
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-xs font-medium text-foreground">输入协同码加入</span>
+                                                <div className="flex items-center gap-1">
+                                                    {scanner && (
+                                                        <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-[11px]" disabled={busy} onClick={triggerScan}>
+                                                            <ScanLine className="size-3" />扫码
+                                                        </Button>
+                                                    )}
+                                                    <Button
+                                                        type="button"
+                                                        size="icon-xs"
+                                                        variant="ghost"
+                                                        aria-label="收起加入表单"
+                                                        onClick={() => setComposer("none")}
+                                                    >
+                                                        <X className="size-3.5" />
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <Input
+                                                    value={inviteInput}
+                                                    onChange={(event) => setInviteInput(event.target.value)}
+                                                    placeholder="粘贴一次性协同码（ic1.…）"
+                                                    className="h-8 bg-background font-mono text-xs"
+                                                    autoFocus
+                                                />
+                                                <Button type="submit" size="sm" className="h-8 shrink-0" disabled={busy || !inviteInput.trim()}>
+                                                    加入
+                                                </Button>
+                                            </div>
                                         </form>
                                     )}
 
                                     {/* 展开态：新建协作工作区 */}
                                     {composer === "create" && (
                                         <form
-                                            className="flex items-center gap-2 rounded-xl bg-muted/45 p-2.5"
+                                            className="space-y-2.5 rounded-xl border border-border/70 bg-muted/30 p-3"
                                             onSubmit={(event) => {
                                                 event.preventDefault();
                                                 if (!newSharedName.trim()) return;
@@ -558,45 +584,63 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                 }, "协作工作区已创建并连接。");
                                             }}
                                         >
-                                            <Input
-                                                value={newSharedName}
-                                                onChange={(event) => setNewSharedName(event.target.value)}
-                                                placeholder="输入协作工作区名称"
-                                                className="h-8 bg-background text-xs"
-                                                autoFocus
-                                            />
-                                            <Button type="submit" size="sm" disabled={busy || !newSharedName.trim()}>
-                                                创建
-                                            </Button>
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-xs font-medium text-foreground">新建协作工作区</span>
+                                                <Button
+                                                    type="button"
+                                                    size="icon-xs"
+                                                    variant="ghost"
+                                                    aria-label="收起新建表单"
+                                                    onClick={() => setComposer("none")}
+                                                >
+                                                    <X className="size-3.5" />
+                                                </Button>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <Input
+                                                    value={newSharedName}
+                                                    onChange={(event) => setNewSharedName(event.target.value)}
+                                                    placeholder="输入协作工作区名称"
+                                                    className="h-8 bg-background text-xs"
+                                                    autoFocus
+                                                />
+                                                <Button type="submit" size="sm" className="h-8 shrink-0" disabled={busy || !newSharedName.trim()}>
+                                                    创建
+                                                </Button>
+                                            </div>
                                         </form>
                                     )}
 
-                                    {/* 协作工作区列表或极简空态 */}
+                                    {/* 协作工作区列表或统一空态卡片 */}
                                     {sharedWorkspaces.length ? (
-                                        <ul className="divide-y divide-border/70 rounded-xl bg-muted/25">
+                                        <ul className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/60 bg-muted/25">
                                             {sharedWorkspaces.map((ws) => {
                                                 const isActive = connected && workspaceId === ws.id;
                                                 return (
-                                                    <li key={ws.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+                                                    <li
+                                                        key={ws.id}
+                                                        className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs ${isActive ? "bg-background/60" : ""}`}
+                                                    >
                                                         <div className="min-w-0">
                                                             <div className="flex items-center gap-1.5">
+                                                                {isActive && <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />}
                                                                 <span className="truncate font-medium text-foreground">{ws.name}</span>
-                                                                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                                                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                                                                     {ws.role === "owner" ? "所有者" : "编辑"}
                                                                 </span>
                                                             </div>
-                                                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                                            <p className="mt-0.5 tabular-nums text-[11px] text-muted-foreground">
                                                                 {ws.memberCount} 人 · {formatQuotaBytes(ws.bytes)}
                                                                 {ws.quotaBytes ? ` / ${formatQuotaBytes(ws.quotaBytes)}` : ""}
                                                             </p>
                                                         </div>
                                                         <div className="shrink-0">
                                                             {isActive ? (
-                                                                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={pauseSync}>
+                                                                <Button type="button" size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={busy} onClick={pauseSync}>
                                                                     <Check className="size-3.5 text-emerald-500" />暂停
                                                                 </Button>
                                                             ) : (
-                                                                <CloudConnectButton type="button" size="sm" variant="ghost" disabled={busy} resetGeneration={ws.resetGeneration}
+                                                                <CloudConnectButton type="button" size="sm" variant="ghost" className="h-7 px-2.5 text-xs" disabled={busy} resetGeneration={ws.resetGeneration}
                                                                     onConnect={(generation) => void run(() => connectCloudWorkspace(ws.id, undefined, generation), `已切换到「${ws.name}」。`)}>
                                                                     进入同步
                                                                 </CloudConnectButton>
@@ -607,60 +651,74 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                             })}
                                         </ul>
                                     ) : composer === "none" ? (
-                                        <div className="flex flex-col items-center gap-3 rounded-xl bg-muted/30 px-4 py-6 text-center">
-                                            <div className="flex size-9 items-center justify-center rounded-full bg-background shadow-xs">
+                                        <div className="flex flex-col items-center gap-3.5 rounded-xl border border-border/60 bg-muted/25 px-5 py-7 text-center">
+                                            <div className="grid size-10 place-items-center rounded-xl border border-border/60 bg-background shadow-xs">
                                                 <Users className="size-4 text-muted-foreground" />
                                             </div>
-                                            <div className="space-y-1">
-                                                <p className="text-sm font-medium">还没有协作工作区</p>
+                                            <div className="max-w-[300px] space-y-1">
+                                                <p className="text-sm font-medium text-foreground">还没有协作工作区</p>
                                                 <p className="text-xs leading-relaxed text-muted-foreground">
-                                                    个人原画布、素材库与 API Key 留在个人空间，协作画布独立共享。
+                                                    仅共享协作区画布与引用素材，个人原画布、素材库与 API Key 留在个人空间。
                                                 </p>
                                             </div>
-                                            <div className="flex flex-wrap justify-center gap-2">
+                                            <div className="flex flex-wrap items-center justify-center gap-2">
                                                 {scanner ? (
-                                                    <Button type="button" size="sm" disabled={busy} onClick={triggerScan}>
-                                                        <ScanLine className="size-3.5" />扫码加入
-                                                    </Button>
+                                                    <>
+                                                        <Button type="button" size="sm" disabled={busy} onClick={triggerScan}>
+                                                            <ScanLine className="size-3.5" />扫码加入
+                                                        </Button>
+                                                        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setComposer("join"); setMessage(""); }}>
+                                                            <Link2 className="size-3.5" />输入协同码
+                                                        </Button>
+                                                    </>
                                                 ) : (
-                                                    <Button type="button" size="sm" disabled={busy} onClick={() => setComposer("join")}>
+                                                    <Button type="button" size="sm" disabled={busy} onClick={() => { setComposer("join"); setMessage(""); }}>
                                                         <Link2 className="size-3.5" />输入协同码加入
                                                     </Button>
                                                 )}
-                                                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setComposer("create")}>
+                                                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setComposer("create"); setMessage(""); }}>
                                                     <Plus className="size-3.5" />新建协作区
                                                 </Button>
                                             </div>
                                         </div>
                                     ) : null}
 
-                                    {/* 当前已连接协作工作区的详情管理（轻分割线，无嵌套框） */}
+                                    {/* 当前已连接协作工作区的详情管理 */}
                                     {connected && activeWorkspace?.kind === "shared" && (
-                                        <div className="space-y-4 border-t pt-4 text-xs">
-                                            <div className="flex items-center justify-between">
-                                                <span className="font-medium text-foreground">管理「{activeWorkspace.name}」</span>
-                                                <span className="text-[11px] text-muted-foreground">密钥 v{activeWorkspace.epoch}</span>
+                                        <div className="space-y-3 border-t border-border/70 pt-3.5 text-xs">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="truncate font-medium text-foreground">管理「{activeWorkspace.name}」</span>
+                                                <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+                                                    密钥 v{activeWorkspace.epoch}
+                                                </span>
                                             </div>
 
                                             {/* 复制个人画布到协作区 */}
-                                            <div className="space-y-1.5">
+                                            <div className="space-y-2 rounded-xl border border-border/60 bg-muted/25 p-3">
                                                 <p className="text-[11px] font-medium text-muted-foreground">添加共享画布（复制个人画布，原画布保留）</p>
                                                 {personalProjects.length ? (
-                                                    <div className="flex gap-1.5">
-                                                        <select
-                                                            aria-label="选择个人画布"
+                                                    <div className="flex items-center gap-2">
+                                                        <Select
                                                             value={selectedCopyProjectId || personalProjects[0]?.id || ""}
-                                                            onChange={(event) => setSelectedCopyProjectId(event.target.value)}
-                                                            className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs"
+                                                            disabled={busy}
+                                                            onValueChange={setSelectedCopyProjectId}
                                                         >
-                                                            {personalProjects.map((project) => (
-                                                                <option key={project.id} value={project.id}>{project.title || "未命名画布"}</option>
-                                                            ))}
-                                                        </select>
+                                                            <SelectTrigger aria-label="选择个人画布" className="h-8 min-w-0 flex-1 bg-background text-xs">
+                                                                <SelectValue placeholder="选择个人画布" />
+                                                            </SelectTrigger>
+                                                            <SelectContent className="z-[1220]">
+                                                                {personalProjects.map((project) => (
+                                                                    <SelectItem key={project.id} value={project.id} className="text-xs">
+                                                                        {project.title || "未命名画布"}
+                                                                    </SelectItem>
+                                                                ))}
+                                                            </SelectContent>
+                                                        </Select>
                                                         <Button
                                                             type="button"
                                                             size="sm"
                                                             variant="outline"
+                                                            className="h-8 shrink-0"
                                                             disabled={busy}
                                                             onClick={() => {
                                                                 const targetId = selectedCopyProjectId || personalProjects[0]?.id;
@@ -680,15 +738,16 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
 
                                             {/* 协同码与二维码（所有者） */}
                                             {activeWorkspace.role === "owner" && (
-                                                <div className="space-y-2">
+                                                <div className="space-y-2.5 rounded-xl border border-border/60 bg-muted/25 p-3">
                                                     <div className="flex items-center justify-between gap-2">
-                                                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                                                            <KeyRound className="size-3" />一次性协同码（24 小时有效）
+                                                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                                                            <KeyRound className="size-3.5" />一次性协同码（24 小时有效）
                                                         </span>
                                                         <Button
                                                             type="button"
                                                             size="sm"
                                                             variant="outline"
+                                                            className="h-7 px-2.5 text-xs"
                                                             disabled={busy}
                                                             onClick={() => void run(async () => {
                                                                 const created = await createCloudInvite(activeWorkspace.id);
@@ -700,12 +759,12 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                         </Button>
                                                     </div>
                                                     {generatedInvite && (
-                                                        <div className="grid items-center gap-3 rounded-xl bg-muted/40 p-3 sm:grid-cols-[108px_1fr]">
-                                                            <img src={generatedInvite.qr} alt="协作工作区协同码二维码" width={108} height={108} className="rounded-lg bg-white p-1" />
+                                                        <div className="grid items-center gap-3 rounded-xl border border-border/60 bg-background/80 p-2.5 sm:grid-cols-[104px_1fr]">
+                                                            <img src={generatedInvite.qr} alt="协作工作区协同码二维码" width={104} height={104} className="mx-auto rounded-lg border border-border/50 bg-white p-1" />
                                                             <div className="min-w-0 space-y-2">
                                                                 <div className="flex items-center gap-1.5">
                                                                     <Input value={generatedInvite.code} readOnly className="h-7 bg-background font-mono text-[11px]" onFocus={(event) => event.currentTarget.select()} />
-                                                                    <Button type="button" size="sm" variant="outline" onClick={() => void copyText(generatedInvite.code, "协同码已复制")}>
+                                                                    <Button type="button" size="icon-xs" variant="outline" aria-label="复制协同码" onClick={() => void copyText(generatedInvite.code, "协同码已复制")}>
                                                                         <Copy className="size-3.5" />
                                                                     </Button>
                                                                 </div>
@@ -718,12 +777,12 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                                     {activeWorkspace.invites.length > 0 && (
                                                         <ul className="space-y-1">
                                                             {activeWorkspace.invites.map((inv) => (
-                                                                <li key={inv.id} className="flex items-center justify-between gap-2 rounded-lg bg-muted/30 px-2.5 py-1.5">
+                                                                <li key={inv.id} className="flex items-center justify-between gap-2 rounded-lg bg-background/70 px-2.5 py-1.5">
                                                                     <span className="text-[11px] text-muted-foreground">
                                                                         有效至 {new Date(inv.expiresAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
                                                                         {inv.claimedBy ? ` · ${inv.claimedBy} 兑换中` : ""}
                                                                     </span>
-                                                                    <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-[11px]" disabled={busy} onClick={() => void run(() => cancelCloudInvite(activeWorkspace.id, inv.id), "协同码已取消。")}>
+                                                                    <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-[11px] text-muted-foreground hover:text-destructive" disabled={busy} onClick={() => void run(() => cancelCloudInvite(activeWorkspace.id, inv.id), "协同码已取消。")}>
                                                                         取消
                                                                     </Button>
                                                                 </li>
@@ -734,18 +793,25 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                             )}
 
                                             {/* 成员 */}
-                                            <div className="space-y-1.5">
-                                                <p className="text-[11px] font-medium text-muted-foreground">成员（{activeWorkspace.members.length}{limits ? ` / ${limits.members}` : ""}）</p>
-                                                <ul className="divide-y divide-border/60 rounded-xl bg-muted/25">
+                                            <div className="overflow-hidden rounded-xl border border-border/60 bg-muted/25">
+                                                <div className="flex items-center justify-between border-b border-border/60 px-3 py-2">
+                                                    <span className="text-[11px] font-medium text-muted-foreground">成员</span>
+                                                    <span className="tabular-nums text-[11px] text-muted-foreground">
+                                                        {activeWorkspace.members.length}{limits ? ` / ${limits.members}` : ""}
+                                                    </span>
+                                                </div>
+                                                <ul className="divide-y divide-border/60">
                                                     {activeWorkspace.members.map((member) => (
-                                                        <li key={member.accountId} className="flex items-center justify-between gap-2 px-3 py-1.5">
-                                                            <span className="min-w-0 truncate">
-                                                                {member.username}
-                                                                <span className="ml-1.5 text-[11px] text-muted-foreground">
+                                                        <li key={member.accountId} className="flex items-center justify-between gap-2 px-3 py-2">
+                                                            <div className="flex min-w-0 items-center gap-1.5">
+                                                                <span className="truncate font-medium text-foreground">{member.username}</span>
+                                                                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                                                                     {member.role === "owner" ? "所有者" : "编辑"}
-                                                                    {member.accountId === account!.id ? " · 我" : ""}
                                                                 </span>
-                                                            </span>
+                                                                {member.accountId === account!.id && (
+                                                                    <span className="shrink-0 text-[10px] text-muted-foreground">我</span>
+                                                                )}
+                                                            </div>
                                                             {activeWorkspace.role === "owner" && member.role !== "owner" && (
                                                                 <Button
                                                                     type="button"
@@ -769,18 +835,18 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                                             </div>
 
                                             {/* 底部危险操作 */}
-                                            <div className="flex items-center justify-end gap-2 pt-1">
+                                            <div className="flex items-center justify-end gap-1.5 pt-0.5">
                                                 {activeWorkspace.role === "owner" ? (
                                                     <>
-                                                        <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" disabled={busy} onClick={() => setConfirmAction({ type: "clear", workspaceId: activeWorkspace.id, name: activeWorkspace.name })}>
+                                                        <Button type="button" size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground hover:text-destructive" disabled={busy} onClick={() => setConfirmAction({ type: "clear", workspaceId: activeWorkspace.id, name: activeWorkspace.name })}>
                                                             清理云副本
                                                         </Button>
-                                                        <Button type="button" size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => setConfirmAction({ type: "delete", workspaceId: activeWorkspace.id, name: activeWorkspace.name })}>
+                                                        <Button type="button" size="sm" variant="ghost" className="h-7 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={() => setConfirmAction({ type: "delete", workspaceId: activeWorkspace.id, name: activeWorkspace.name })}>
                                                             <Trash2 className="size-3.5" />解散协作区
                                                         </Button>
                                                     </>
                                                 ) : (
-                                                    <Button type="button" size="sm" variant="ghost" className="text-muted-foreground hover:text-destructive" disabled={busy} onClick={() => void run(() => leaveCloudWorkspace(activeWorkspace.id), "已退出协作工作区，本机副本已保留。")}>
+                                                    <Button type="button" size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground hover:text-destructive" disabled={busy} onClick={() => void run(() => leaveCloudWorkspace(activeWorkspace.id), "已退出协作工作区，本机副本已保留。")}>
                                                         退出协作区
                                                     </Button>
                                                 )}

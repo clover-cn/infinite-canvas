@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
-import { ExternalLink, Network, ScanLine } from "lucide-react";
+import { AlertCircle, ExternalLink, History, Network, ScanLine, ShieldAlert, Unlink, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -10,11 +10,23 @@ import { canUseCanvas, isNativeWorkbench } from "@workbench/services/workbench-d
 
 type Scanner = { scan?: () => void; postMessage?: (command: string) => void; onmessage?: (event: MessageEvent<string>) => void };
 type Pairing = { address: string; code: string; fingerprint: string };
-const phaseText = {
-    idle: "未连接", connecting: "正在同步", syncing: "正在同步", online: "同步已连接",
+const phaseBadge = {
+    idle: "未连接",
+    connecting: "正在同步",
+    syncing: "正在同步",
+    online: "已连接",
+    offline: "暂时离线",
+    unauthorized: "配对已失效",
+    revoked: "权限已撤销",
+};
+const phaseDetail = {
+    idle: "未连接到局域网主机。",
+    connecting: "正在与局域网主机同步数据…",
+    syncing: "正在与局域网主机同步数据…",
+    online: "已与局域网主机建立实时同步。",
     offline: "暂时离线。修改会保存在此设备，重连后继续同步。",
-    unauthorized: "配对已失效，请在主机生成新配对码。",
-    revoked: "云端工作区访问权限已撤销。",
+    unauthorized: "配对已失效，请在主机重新生成配对码。",
+    revoked: "工作区访问权限已撤销。",
 };
 
 function parseLanHttpsOrigin(value: string) {
@@ -112,83 +124,261 @@ export function LanSyncDialog({ className, style, open: controlledOpen, onOpenCh
         } finally { setBusy(false); }
     }
 
+    const isLan = status.kind === "lan";
+    const isConnectedView = isLan && Boolean(status.address) && status.phase !== "unauthorized";
+    const lanSyncing = isLan && (status.phase === "connecting" || status.phase === "syncing");
+    const lanAttention = isLan && (status.phase === "offline" || status.phase === "unauthorized");
+    const showTriggerDot = lanSyncing || lanAttention;
+
+    const badgeLabel = hostSharing
+        ? "本机共享中"
+        : isLan
+            ? phaseBadge[status.phase]
+            : "未连接";
+
+    const statusDotClass = hostSharing || (isLan && status.phase === "online")
+        ? "bg-emerald-500"
+        : lanSyncing
+            ? "bg-sky-500 motion-safe:animate-pulse"
+            : lanAttention
+                ? "bg-amber-500"
+                : "bg-muted-foreground/45";
+
     const triggerTitle = hostSharing
         ? "局域网同步（本机正在共享）"
-        : status.kind === "lan" && status.phase === "online"
+        : isLan && status.phase === "online"
             ? "局域网同步（已连接）"
-            : "局域网同步";
+            : lanAttention
+                ? `局域网同步（${phaseBadge[status.phase]}）`
+                : "局域网同步";
 
-    return <Dialog.Root open={open} onOpenChange={changeOpen}>
-        {!hideTrigger && (
-            <Dialog.Trigger asChild>
-                <button type="button" className={className} style={style} title={triggerTitle} aria-label={triggerTitle}>
-                    <Network className="size-4" />
-                </button>
-            </Dialog.Trigger>
-        )}
-        <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/45" />
-            <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(440px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg">
-                <Dialog.Title className="text-base font-semibold">局域网同步</Dialog.Title>
-                <Dialog.Description className="mt-2 text-sm text-muted-foreground">连接后，{canUseCanvas() ? "画布、" : ""}创作记录、资产、模型渠道（含 API Key）和自定义调用脚本会与共享工作区合并。</Dialog.Description>
-                {hostSharing ? <div className="mt-4 space-y-4">
-                    <div role="status" className="rounded-lg border bg-muted/40 p-3 text-sm text-foreground">
-                        <p>本机已开启局域网共享{status.hostAddress ? `（${status.hostAddress}）` : ""}，不能同时连接其他局域网主机。</p>
-                        <p className="mt-1 text-muted-foreground">如需连接其他主机，请先前往「局域网工作区」关闭本机共享。</p>
-                    </div>
-                    <div className="flex justify-end gap-2">
-                        <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
-                        <Button asChild variant="outline">
-                            <Link to="/lan" onClick={() => setOpen(false)}>前往局域网工作区</Link>
-                        </Button>
-                    </div>
-                </div> : <>
-                    <div role="status" className="my-3 text-sm">{status.kind === "cloud" ? "正在使用云端同步。连接局域网主机后会切换同步方式。" : status.error ?? phaseText[status.phase]}</div>
-                    {status.kind === "lan" && status.address && status.phase !== "unauthorized" ? <div className="space-y-3">
-                        <p className="break-all font-mono text-sm">{status.address}</p>
-                        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-                        <div className="flex items-center gap-2">
-                            <Button type="button" variant="outline" disabled={busy} onClick={() => void disconnect()}>断开同步</Button>
-                            <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
+    const showReconnectSaved = saved && !isLan;
+    const showQuickActions = showReconnectSaved || Boolean(scanner);
+
+    return (
+        <Dialog.Root open={open} onOpenChange={changeOpen}>
+            {!hideTrigger && (
+                <Dialog.Trigger asChild>
+                    <button type="button" className={`${className} relative`} style={style} title={triggerTitle} aria-label={triggerTitle}>
+                        <Network className="size-4" />
+                        {showTriggerDot ? <span className={`pointer-events-none absolute right-1 top-1 size-1.5 rounded-full ${statusDotClass}`} aria-hidden /> : null}
+                    </button>
+                </Dialog.Trigger>
+            )}
+            <Dialog.Portal>
+                <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/45" />
+                <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[90dvh] w-[min(450px,calc(100%_-_24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border bg-popover p-5 text-popover-foreground shadow-xl outline-none">
+                    {/* 顶栏标题、状态胶囊与关闭 */}
+                    <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Dialog.Title className="shrink-0 text-base font-semibold tracking-tight">局域网同步</Dialog.Title>
+                                <span
+                                    role="status"
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                                >
+                                    <span className={`size-1.5 shrink-0 rounded-full ${statusDotClass}`} aria-hidden />
+                                    <span>{badgeLabel}</span>
+                                </span>
+                            </div>
+                            <Dialog.Description className="text-xs leading-relaxed text-muted-foreground">
+                                连接后，{canUseCanvas() ? "画布、" : ""}创作记录、资产、模型渠道（含 API Key）和自定义调用脚本会与共享工作区合并。
+                            </Dialog.Description>
                         </div>
-                    </div> : <form onSubmit={submit} className="space-y-3">
-                        {saved && status.kind !== "lan" && <Button type="button" variant="outline" disabled={busy} onClick={() => {
-                            setBusy(true);
-                            setError("");
-                            void switchSync("lan").catch((reason) => setError(reason instanceof Error ? reason.message : "无法切换同步方式。")).finally(() => setBusy(false));
-                        }}>连接已配对的主机</Button>}
-                        {scanner && <Button type="button" variant="outline" onClick={() => {
-                            if (scanner.scan) scanner.scan();
-                            else scanner.postMessage?.("scan");
-                        }}><ScanLine className="size-4" />扫描配对二维码</Button>}
-                        <label className="block space-y-1 text-sm"><span>主机 HTTPS 地址</span>
-                            <Input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="https://192.168.1.20:17371" required />
-                        </label>
-                        {!needsFingerprint && <div className="space-y-1.5 rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
-                            {unsupportedWebOrigin && <p className="text-destructive">当前网页为局域网 HTTP 地址，主机仅允许 HTTPS 或 localhost / 127.0.0.1 发起配对。</p>}
-                            <p>网页端首次连接自签名主机前，请先在当前浏览器新标签页打开主机 HTTPS 地址，在安全提示页点「高级 → 继续前往」，看到「局域网同步服务已启用」后再回来配对。</p>
-                            {trustOrigin && <a href={trustOrigin} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:opacity-80">
-                                <span>先打开 {trustOrigin} 信任证书</span>
-                                <ExternalLink className="size-3.5 shrink-0" />
-                            </a>}
-                        </div>}
-                        <label className="block space-y-1 text-sm"><span>一次性配对码</span>
-                            <Input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" required />
-                        </label>
-                        {needsFingerprint && <label className="block space-y-1 text-sm"><span>证书 SHA-256 指纹</span>
-                            <Input value={fingerprint} onChange={(event) => setFingerprint(event.target.value)} autoComplete="off" required />
-                        </label>}
-                        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-                        <div className="flex justify-end gap-2">
-                            {status.kind === "lan" && status.phase === "unauthorized" && (
-                                <Button type="button" variant="outline" disabled={busy} onClick={() => void disconnect()}>断开同步</Button>
-                            )}
-                            <Dialog.Close asChild><Button type="button" variant="ghost">关闭</Button></Dialog.Close>
-                            <Button type="submit" disabled={busy}>{busy ? "正在连接…" : "配对并同步"}</Button>
-                        </div>
-                    </form>}
-                </>}
-            </Dialog.Content>
-        </Dialog.Portal>
-    </Dialog.Root>;
+                        <Dialog.Close asChild>
+                            <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" aria-label="关闭">
+                                <X className="size-4" />
+                            </Button>
+                        </Dialog.Close>
+                    </div>
+
+                    <div className="mt-4 space-y-3.5">
+                        {hostSharing ? (
+                            <>
+                                <div role="status" className="rounded-xl border border-border/60 bg-muted/35 p-3.5 text-sm">
+                                    <p className="font-medium text-foreground">
+                                        本机已开启局域网共享{status.hostAddress ? `（${status.hostAddress}）` : ""}
+                                    </p>
+                                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                        不能同时连接其他局域网主机。如需连接其他主机，请先前往「局域网工作区」关闭本机共享。
+                                    </p>
+                                </div>
+                                <div className="flex justify-end">
+                                    <Button asChild size="sm" variant="outline">
+                                        <Link to="/lan" onClick={() => changeOpen(false)}>前往局域网工作区</Link>
+                                    </Button>
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                {status.kind === "cloud" && (
+                                    <div role="status" className="rounded-xl border border-border/60 bg-muted/35 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
+                                        当前正在使用云端同步，连接局域网主机后会切换同步方式。
+                                    </div>
+                                )}
+
+                                {isLan && status.phase === "unauthorized" && (
+                                    <div role="status" className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-foreground">
+                                        <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                                        <p className="min-w-0 flex-1">{status.error ?? phaseDetail.unauthorized}</p>
+                                    </div>
+                                )}
+
+                                {isConnectedView ? (
+                                    <div className="space-y-3.5">
+                                        <div className="space-y-2 rounded-xl border border-border/60 bg-muted/30 p-3.5">
+                                            <div className="text-[11px] font-medium text-muted-foreground">当前主机地址</div>
+                                            <p className="break-all font-mono text-sm font-medium text-foreground">{status.address}</p>
+                                            <p role="status" className="border-t border-border/50 pt-2 text-xs leading-relaxed text-muted-foreground">
+                                                {status.error ?? phaseDetail[status.phase]}
+                                            </p>
+                                        </div>
+                                        {error && (
+                                            <div role="alert" className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/8 px-3 py-2.5 text-xs text-destructive">
+                                                <AlertCircle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                                                <p className="min-w-0 flex-1 wrap-anywhere">{error}</p>
+                                            </div>
+                                        )}
+                                        <div className="flex items-center justify-end">
+                                            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void disconnect()}>
+                                                <Unlink className="size-3.5" />
+                                                断开同步
+                                            </Button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <form onSubmit={submit} className="space-y-3.5">
+                                        {showQuickActions && (
+                                            <>
+                                                <div className={`grid gap-2 ${showReconnectSaved && scanner ? "grid-cols-2" : "grid-cols-1"}`}>
+                                                    {scanner && (
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            className="h-9 w-full justify-center"
+                                                            disabled={busy}
+                                                            onClick={() => {
+                                                                if (scanner.scan) scanner.scan();
+                                                                else scanner.postMessage?.("scan");
+                                                            }}
+                                                        >
+                                                            <ScanLine className="size-4" />
+                                                            扫码配对
+                                                        </Button>
+                                                    )}
+                                                    {showReconnectSaved && (
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            className="h-9 w-full justify-center"
+                                                            disabled={busy}
+                                                            onClick={() => {
+                                                                setBusy(true);
+                                                                setError("");
+                                                                void switchSync("lan")
+                                                                    .catch((reason) => setError(reason instanceof Error ? reason.message : "无法切换同步方式。"))
+                                                                    .finally(() => setBusy(false));
+                                                            }}
+                                                        >
+                                                            <History className="size-4" />
+                                                            连回上次主机
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center gap-2.5 text-[11px] text-muted-foreground">
+                                                    <span className="h-px flex-1 bg-border/70" />
+                                                    <span>或手动输入配对信息</span>
+                                                    <span className="h-px flex-1 bg-border/70" />
+                                                </div>
+                                            </>
+                                        )}
+
+                                        <div className="space-y-3">
+                                            <label className="block space-y-1.5">
+                                                <span className="block text-xs font-medium text-muted-foreground">主机 HTTPS 地址</span>
+                                                <Input
+                                                    className="h-9 font-mono text-xs sm:text-sm"
+                                                    value={address}
+                                                    onChange={(event) => setAddress(event.target.value)}
+                                                    placeholder="https://192.168.1.20:17371"
+                                                    required
+                                                />
+                                            </label>
+
+                                            {!needsFingerprint && (
+                                                <div className="space-y-1.5 rounded-xl border border-border/60 bg-muted/35 p-3 text-xs leading-relaxed text-muted-foreground">
+                                                    {unsupportedWebOrigin && (
+                                                        <p className="font-medium text-destructive">
+                                                            当前网页为局域网 HTTP 地址，主机仅允许 HTTPS 或 localhost / 127.0.0.1 发起配对。
+                                                        </p>
+                                                    )}
+                                                    <p>网页端首次连接自签名主机前，请先在新标签页打开主机 HTTPS 地址，在安全提示页点「高级 → 继续前往」，看到「局域网同步服务已启用」后再回来配对。</p>
+                                                    {trustOrigin && (
+                                                        <a
+                                                            href={trustOrigin}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:opacity-80"
+                                                        >
+                                                            <span>先打开 {trustOrigin} 信任证书</span>
+                                                            <ExternalLink className="size-3.5 shrink-0" />
+                                                        </a>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            <label className="block space-y-1.5">
+                                                <span className="block text-xs font-medium text-muted-foreground">一次性配对码</span>
+                                                <Input
+                                                    className="h-9 font-mono text-xs sm:text-sm"
+                                                    value={code}
+                                                    onChange={(event) => setCode(event.target.value)}
+                                                    placeholder="输入主机生成的一次性配对码"
+                                                    autoComplete="off"
+                                                    required
+                                                />
+                                            </label>
+
+                                            {needsFingerprint && (
+                                                <label className="block space-y-1.5">
+                                                    <span className="block text-xs font-medium text-muted-foreground">证书 SHA-256 指纹</span>
+                                                    <Input
+                                                        className="h-9 font-mono text-xs sm:text-sm"
+                                                        value={fingerprint}
+                                                        onChange={(event) => setFingerprint(event.target.value)}
+                                                        placeholder="输入 64 位 SHA-256 指纹"
+                                                        autoComplete="off"
+                                                        required
+                                                    />
+                                                </label>
+                                            )}
+                                        </div>
+
+                                        {error && (
+                                            <div role="alert" className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/8 px-3 py-2.5 text-xs text-destructive">
+                                                <AlertCircle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                                                <p className="min-w-0 flex-1 wrap-anywhere">{error}</p>
+                                            </div>
+                                        )}
+
+                                        <div className="flex items-center justify-end gap-2 pt-1">
+                                            {isLan && status.phase === "unauthorized" && (
+                                                <Button type="button" size="sm" variant="outline" className="mr-auto" disabled={busy} onClick={() => void disconnect()}>
+                                                    断开同步
+                                                </Button>
+                                            )}
+                                            <Dialog.Close asChild><Button type="button" size="sm" variant="ghost">取消</Button></Dialog.Close>
+                                            <Button type="submit" size="sm" disabled={busy}>{busy ? "正在连接…" : "配对并同步"}</Button>
+                                        </div>
+                                    </form>
+                                )}
+                            </>
+                        )}
+                    </div>
+                </Dialog.Content>
+            </Dialog.Portal>
+        </Dialog.Root>
+    );
 }
