@@ -65,6 +65,7 @@ app.use("/v1/sync", logCloudSyncRequest);
 serveAdmin(app, {
     pool,
     token: CLOUD_ADMIN_TOKEN,
+    secret: CLOUD_USAGE_SECRET,
     releasesFile: CLOUD_RELEASES_FILE,
     syncSettings,
     syncStorage,
@@ -87,7 +88,7 @@ app.use("/v1", (req, res, next) => {
         res.set({
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Canvas-Epoch, X-Canvas-Reset-Generation, If-None-Match",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Canvas-Epoch, X-Canvas-Reset-Generation, X-Canvas-Request-Id, If-None-Match",
             "Access-Control-Expose-Headers": "Retry-After",
         });
     }

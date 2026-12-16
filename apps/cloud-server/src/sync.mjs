@@ -8,6 +8,7 @@ import {
     cloudWorkspaceNameSchema,
 } from "@infinite-canvas/shared/cloud-sync";
 import { peerOptions } from "./peer.mjs";
+import { trialRouter } from "./trial.mjs";
 import { mountCaptureRelay } from "./capture.mjs";
 import { AuthError, authenticateSession, initializeAuth, mountAuthRoutes, sweepAuth } from "./auth.mjs";
 import { cloudErrorFields, cloudLog } from "./logger.mjs";
@@ -563,7 +564,8 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         });
     });
 
-    router.use((_req, res, next) => {
+    const gate = express.Router();
+    gate.use((_req, res, next) => {
         if (!settings.get().enabled) {
             res.locals.cloudRequestDetails = { reason: "云端协同已暂停" };
             return void res.status(503).json({ error: "云端协同已暂停，修改已保存到本机。" });
@@ -571,11 +573,11 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         next();
     });
 
-    router.use(async (req, res, next) => {
+    gate.use(async (req, res, next) => {
         // 已认证的工作区请求按稳定会话分桶，登录/无效凭据继续共享来源 IP 防护。
         // 不能信任客户端声明的设备或令牌：只有数据库中当前有效的会话才有独立额度。
         const ipBucket = createHmac("sha256", secret).update(`sync:${req.ip}`).digest("hex");
-        const bearer = (req.path.startsWith("/workspaces") || req.path.startsWith("/capture/")) && /^Bearer ([0-9a-f]{64})$/.exec(req.get("authorization") ?? "")?.[1];
+        const bearer = (req.baseUrl === "/v1/trial" || req.path.startsWith("/workspaces") || req.path.startsWith("/capture/")) && /^Bearer ([0-9a-f]{64})$/.exec(req.get("authorization") ?? "")?.[1];
         const limit = settings.get().requestsPerMinute;
         const { rows } = await pool.query(`
             WITH now_at AS (SELECT extract(epoch FROM statement_timestamp())::numeric AS ts),
@@ -602,6 +604,8 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         next();
     });
 
+    router.use(gate);
+    app.use("/v1/trial", gate, trialRouter(pool, settings, secret, transact));
     mountAuthRoutes(router, { pool, settings, hub, secret, serverSetup, transact });
 
     const jsonBytes = 256 * 1024;

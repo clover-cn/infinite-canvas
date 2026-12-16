@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { mountCreditsAdmin, TrialError } from "./credits.mjs";
+import { mountPoolAdmin } from "./trial.mjs";
 import { cloudAnnouncementSchema, cloudPlatformSchema, cloudReleaseSchema, cloudUsageDay, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { PLUGIN_PACKAGE_MAX_BYTES, PluginError } from "@infinite-canvas/shared/plugins";
 import { publishAnnouncement, readAnnouncement, withdrawAnnouncement } from "./announcement.mjs";
@@ -30,7 +31,7 @@ function validDay(value) {
     return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncStorage, syncHub, plugins, callScripts, prompts, feedback }) {
+export function serveAdmin(app, { pool, token, secret, releasesFile, syncSettings, syncStorage, syncHub, plugins, callScripts, prompts, feedback }) {
     app.get("/", (_req, res) => res.redirect("/admin/"));
     app.use("/admin", (_req, res, next) => {
         res.set({
@@ -208,6 +209,7 @@ export function serveAdmin(app, { pool, token, releasesFile, syncSettings, syncS
     const trial = express.Router();
     trial.use(["/trial", "/users/:id/credits"], express.json());
     mountCreditsAdmin(trial, pool, transact);
+    mountPoolAdmin(trial, pool, transact, secret);
     trial.use((error, _req, res, next) => {
         if (error instanceof TrialError) return res.status(error.status).json({ error: error.message });
         next(error);

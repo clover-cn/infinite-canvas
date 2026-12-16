@@ -3,6 +3,7 @@ import { setupCallScriptsAdmin } from "./call-scripts.js";
 import { setupFeedbackAdmin } from "./feedback.js";
 import { setupPromptAdmin } from "./prompts.js";
 import { setupUsersAdmin } from "./users.js";
+import { setupPools } from "./pools.js";
 
 const $ = (id) => document.getElementById(id);
 const platformNames = { web: "Web", android: "Android", harmony: "鸿蒙", cli: "CLI", desktop: "桌面版" };
@@ -31,6 +32,7 @@ const callScriptsAdmin = setupCallScriptsAdmin(request, () => session);
 const feedbackAdmin = setupFeedbackAdmin(request, () => session);
 const promptAdmin = setupPromptAdmin(request, () => session);
 const usersAdmin = setupUsersAdmin(request, () => session);
+const poolsAdmin = setupPools(request, () => session);
 
 function status(target, text, error = false) {
     $(target).textContent = text;
@@ -81,6 +83,7 @@ function logout(message = "") {
     feedbackAdmin.reset();
     promptAdmin.reset();
     usersAdmin.reset();
+    poolsAdmin.reset();
     $("workspace").hidden = true;
     $("platforms").replaceChildren();
     $("usage-rows").replaceChildren();
@@ -561,6 +564,7 @@ for (const button of document.querySelectorAll("[data-screen]")) button.addEvent
     if (button.dataset.screen === "announcement" && session) announcementAdmin.open();
     if (button.dataset.screen === "sync" && session) void loadSync();
     if (button.dataset.screen === "users" && session) usersAdmin.open();
+    if (button.dataset.screen === "pools" && session) poolsAdmin.open();
     if (button.dataset.screen === "feedback" && session) feedbackAdmin.open();
     if (button.dataset.screen === "plugins" && session) void loadPlugins();
     if (button.dataset.screen === "scripts" && session) callScriptsAdmin.open();

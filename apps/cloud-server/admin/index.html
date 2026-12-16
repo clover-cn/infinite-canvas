@@ -34,6 +34,7 @@
                     <button type="button" data-screen="usage" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4v16h16M8 16v-4m5 4V7m5 9v-6"/></svg>使用统计</button>
                     <button type="button" data-screen="sync"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 17a4.5 4.5 0 0 1-.6-9 6.4 6.4 0 0 1 12.2 0 4.6 4.6 0 0 1 .4 9M9 17l3-3 3 3m-3-3v7"/></svg>云端协同</button>
                     <button type="button" data-screen="users"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2m2-7a4 4 0 0 1 3 4v2"/><circle cx="10" cy="7" r="3.4"/></svg>用户管理</button>
+                    <button type="button" data-screen="pools"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h2M7 17h2"/></svg>官方渠道</button>
                     <button type="button" data-screen="feedback"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 9h8M8 13h5"/></svg>意见反馈</button>
                 </div>
                 <div class="nav-group" role="group" aria-labelledby="nav-publishing">
@@ -174,6 +175,35 @@
                         <p id="sync-message" class="message" role="status"></p>
                     </div>
                 </form>
+            </section>
+            <section id="pools" aria-labelledby="pools-title" hidden>
+                <header class="section-head">
+                    <div><h1 id="pools-title" tabindex="-1">官方渠道</h1><p>管理 OpenAI Images 生图池。每张 1 点，服务总开关和赠送额度在用户管理中设置。</p></div>
+                    <button type="button" id="pool-add">新增渠道</button>
+                </header>
+                <div class="panel" id="pool-editor" hidden>
+                    <h2 id="pool-title"></h2>
+                    <form id="pool-form">
+                        <div class="date-form">
+                            <label>渠道名称<input name="title" required></label>
+                            <label>Base URL<input name="base" type="url" placeholder="https://example.com/v1" required></label>
+                            <label>API Key<input name="key" type="password" autocomplete="new-password"></label>
+                        </div>
+                        <p id="pool-http" class="message" data-error hidden>HTTP 会明文传输密钥、提示词和参考图，请使用可信网络或 HTTPS。</p>
+                        <div class="date-form">
+                            <label>模型名称（每行一个）<textarea name="models" rows="4" required></textarea></label>
+                            <label>默认体验模型<select name="preferred"></select></label>
+                            <label><input type="checkbox" name="enabled"> 启用渠道</label>
+                            <button type="submit">保存渠道</button>
+                            <button type="button" class="secondary" id="pool-cancel">取消</button>
+                        </div>
+                    </form>
+                </div>
+                <p class="message" role="status" id="pool-message"></p>
+                <div class="panel table-wrap" tabindex="0" aria-label="生图池列表">
+                    <table><thead><tr><th>渠道</th><th>接口地址</th><th>模型</th><th>默认模型</th><th>状态</th><th>操作</th></tr></thead>
+                    <tbody id="pool-list"></tbody></table>
+                </div>
             </section>
             <section id="users" aria-labelledby="users-title" hidden>
                 <header class="section-head">
