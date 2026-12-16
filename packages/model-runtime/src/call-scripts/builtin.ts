@@ -1,5 +1,5 @@
 import { openaiScripts } from "./openai.js";
-import { mimoVoiceClone } from "./mimo.js";
+import { mimoTts, mimoVoiceClone } from "./mimo.js";
 import { anthropicScripts } from "./anthropic.js";
 import { geminiScripts } from "./gemini.js";
 import { agnesScripts } from "./agnes.js";
@@ -16,6 +16,7 @@ import type { CallScript } from "@infinite-canvas/shared/models";
 export const builtinCallScripts: CallScript[] = [
     ...openaiScripts,
     mimoVoiceClone,
+    mimoTts,
     ...anthropicScripts,
     ...geminiScripts,
     ...agnesScripts,

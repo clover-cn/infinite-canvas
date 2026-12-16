@@ -395,6 +395,25 @@ const fixtures: Fixture[] = [
         }],
     },
     {
+        id: "mimo-tts",
+        cases: [{
+            name: "MiMo 预置音色合成 MP3",
+            input: { model: "mimo-v2.5-tts", options: { voice: "冰糖", speed: "1" } },
+            steps: [{
+                method: "post", url: root + "/v1/chat/completions",
+                headers: { ...bearer, "api-key": "test-key", "Content-Type": "application/json" },
+                data: {
+                    model: "mimo-v2.5-tts",
+                    messages: [{ role: "user", content: "轻声朗读。" }, { role: "assistant", content: "测试提示词" }],
+                    audio: { format: "mp3", voice: "冰糖" },
+                    stream: false,
+                },
+                response: { choices: [{ message: { audio: { data: "YXVkaW8=" } } }] },
+            }],
+            result: audioBlob,
+        }],
+    },
+    {
         id: "mimo-voiceclone",
         cases: [
             {
