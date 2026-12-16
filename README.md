@@ -115,6 +115,25 @@ pnpm build:cloud
 
 会在 `apps/cloud-server/dist/cloud-server-deploy.zip` 生成独立部署压缩包（不依赖整个 Monorepo），上传服务器解压并安装生产依赖后即可运行，详见 [云服务说明](apps/cloud-server/README.md#打包独立部署包)。
 
+#### 使用 Docker 部署 STUN（可选）
+
+如需跨网络 P2P 直连，可在已安装 Docker 的服务器上运行 coturn。未配置 STUN 时，仍可使用局域网直连和云端传输。
+
+```bash
+docker run -d --name canvas-stun --restart unless-stopped \
+  -p 3478:3478/udp \
+  coturn/coturn -n --stun-only --listening-port=3478 \
+  --no-tcp --no-tls --log-file=stdout
+```
+
+在服务器防火墙和云安全组放行入站 UDP 3478。在云服务部署目录的 `.env` 中添加以下配置，将 `stun.example.com` 替换为指向该服务器公网 IP 的域名。
+
+```dotenv
+CLOUD_SYNC_STUN_URL=stun:stun.example.com:3478
+```
+
+重启 Node.js 云服务并让设备重新连接。STUN 仅帮助发现公网地址，直连失败时仍走云端。详见[同账号设备直连](apps/cloud-server/README.md#可选同账号设备直连)。
+
 ### Docker 运行（纯 Web 版）
 
 ```bash
