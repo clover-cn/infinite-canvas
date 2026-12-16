@@ -53,11 +53,33 @@ export function setupPools(request, session) {
                 for (const text of [pool.name, pool.baseUrl, pool.models.join("、"), pool.defaultModel || "—", pool.enabled ? "已启用" : "已停用"]) {
                     row.insertCell().textContent = text;
                 }
-                const button = document.createElement("button");
-                button.className = "secondary";
-                button.textContent = "编辑";
-                button.onclick = () => edit(pool);
-                row.insertCell().append(button);
+                const actions = document.createElement("div");
+                actions.className = "user-actions";
+                const editButton = document.createElement("button");
+                editButton.type = "button";
+                editButton.className = "secondary";
+                editButton.textContent = "编辑";
+                editButton.onclick = () => edit(pool);
+                const deleteButton = document.createElement("button");
+                deleteButton.type = "button";
+                deleteButton.className = "secondary danger";
+                deleteButton.textContent = "删除";
+                deleteButton.onclick = async () => {
+                    if (!window.confirm(`确认删除官方渠道「${pool.name}」？删除后将无法继续通过该渠道生成，历史流水仍会保留。`)) return;
+                    deleteButton.disabled = true;
+                    try {
+                        await request(`trial/pools/${pool.id}`, { method: "DELETE" });
+                        if (current?.id === pool.id) close();
+                        if (session()) {
+                            await open();
+                            notify(`已删除官方渠道「${pool.name}」。`);
+                        }
+                    } catch (error) {
+                        if (session() === active) notify(error.message, true);
+                    } finally { deleteButton.disabled = false; }
+                };
+                actions.append(editButton, deleteButton);
+                row.insertCell().append(actions);
             }
         } catch (error) {
             if (session() === active) notify(error.message, true);

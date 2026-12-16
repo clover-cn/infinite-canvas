@@ -55,6 +55,13 @@ export function mountPoolAdmin(admin, pool, transact, secret) {
         });
         res.json({ id });
     });
+    admin.delete("/trial/pools/:id", async (req, res) => {
+        const { id } = req.params;
+        if (!uuid.test(id)) throw new TrialError(400, "渠道标识无效。");
+        const { rowCount } = await pool.query("DELETE FROM trial_pools WHERE id=$1", [id]);
+        if (!rowCount) throw new TrialError(404, "官方渠道不存在或已删除。");
+        res.json({ ok: true });
+    });
 }
 
 async function readRequest(req, limit) {
