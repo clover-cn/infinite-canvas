@@ -292,16 +292,20 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                 </div>
 
                 {/* 主内容区 */}
-                <div className="mt-4 space-y-4">
+                <div className="mt-4 space-y-3">
                     {loggedIn && connected && (status.phase === "online" || status.phase === "syncing") && (
-                        <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-3">
-                            <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <TransferPath label="可用通道" route={status.availableRoute ?? peerRoute} />
+                        <div className="space-y-2.5 rounded-xl border border-border/60 bg-muted/30 p-3.5">
+                            <div role="status" className="space-y-2">
+                                <TransferPath label="可用通道" route={status.availableRoute ?? peerRoute} className="flex items-center justify-between gap-2" />
                                 {status.assetDownload && (
-                                    <TransferPath label={status.assetDownload.active ? "正在下载" : "上次下载"} route={status.assetDownload.route} />
+                                    <TransferPath
+                                        label={status.assetDownload.active ? "正在下载" : "上次下载"}
+                                        route={status.assetDownload.route}
+                                        className="flex items-center justify-between gap-2"
+                                    />
                                 )}
                             </div>
-                            <p className="text-xs leading-relaxed text-muted-foreground">素材下载优先直连，记录同步和素材备份始终走云端。</p>
+                            <p className="border-t border-border/50 pt-2 text-[11px] leading-relaxed text-muted-foreground">素材下载优先直连，记录同步和素材备份始终走云端。</p>
                         </div>
                     )}
                     {loggedIn && !hostSharing && (cloudOffline || showPauseFallback) && (
@@ -424,11 +428,11 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                             </div>}
 
                             {!showCollaboration || tab === "personal" ? (
-                                <div className="space-y-4">
+                                <div className="space-y-3">
                                     {personalWorkspace ? (
                                         <>
                                             {/* 配额与进度条 */}
-                                            <div className="space-y-2 rounded-xl bg-muted/35 p-3.5">
+                                            <div className="space-y-2 rounded-xl border border-border/60 bg-muted/30 p-3.5">
                                                 <div className="flex items-baseline justify-between text-xs">
                                                     <span className="font-medium text-foreground">云端空间占用</span>
                                                     <span className="tabular-nums text-muted-foreground">
