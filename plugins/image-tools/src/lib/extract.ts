@@ -269,6 +269,27 @@ function finalizeExtract(
     };
 }
 
+/** 照片中色度常比亮度模糊，用绿通道的局部反差找回红印细笔画和字孔。 */
+function redInkDetail(data: Uint8ClampedArray, width: number, height: number, i: number) {
+    const x = (i / 4) % width;
+    const y = Math.floor(i / 4 / width);
+    const green = data[i + 1];
+    let contrast = 0;
+    for (const [dx, dy] of detailOffsets) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+        const j = (ny * width + nx) * 4;
+        contrast += (data[j + 1] - green) * (data[j + 3] / 255);
+    }
+    return contrast / detailOffsets.length;
+}
+
+const detailOffsets = [
+    [-5, 0], [5, 0], [0, -5], [0, 5],
+    [-3, -3], [3, -3], [-3, 3], [3, 3],
+];
+
 /**
  * 印章抠图：
  * 通过红/蓝通道色差与色度提取印泥前景，自动滤除白纸、阴影及黑色印刷文字，
@@ -309,6 +330,11 @@ export function extractStamp(source: PixelBuffer, options: StampOptions, extras?
             const secondary = r - (g * 0.55 + b * 0.45);
             if (r >= g && r >= b && redness > 0) {
                 score = redness * 0.78 + secondary * 0.22;
+                // 只修正过渡区，避免纸纹和黑字单凭亮度反差变成红印。
+                if (score < high && score * 2 > low) {
+                    const detail = redInkDetail(data, width, height, i);
+                    score += clamp(detail * 1.5, score - high, score);
+                }
             }
         } else if (options.color === "blue") {
             const blueness = b - Math.max(r, g * 0.88);

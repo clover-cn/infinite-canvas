@@ -59,6 +59,21 @@ test("印章抠图：提取红色印章并滤除白纸与黑色文字干扰，�
     assert.equal(corner[3], 0);
 });
 
+test("印章抠图：浅红数字保留两侧深色细笔画，字孔不被扩散的红色填满", () => {
+    const src = createSolidBuffer(32, 32, [185, 160, 150, 255]);
+    paintRect(src, 8, 6, 15, 20, [186, 132, 125, 255]);
+    paintRect(src, 8, 6, 3, 20, [120, 75, 69, 255]);
+    paintRect(src, 20, 6, 3, 20, [159, 101, 96, 255]);
+    paintRect(src, 3, 6, 2, 20, [34, 31, 30, 255]);
+
+    const { image } = extractStamp(src, { ...defaultStampOptions, autoTrim: false });
+    assert.ok(pixelAt(image, 9, 16)[3] > 128);
+    assert.ok(pixelAt(image, 21, 16)[3] > 128);
+    assert.equal(pixelAt(image, 15, 16)[3], 0);
+    assert.equal(pixelAt(image, 3, 16)[3], 0);
+    assert.equal(pixelAt(image, 27, 16)[3], 0);
+});
+
 test("印章抠图：支持蓝色财务章提取", () => {
     const src = createSolidBuffer(80, 80, [250, 250, 250, 255]);
     paintRect(src, 30, 30, 16, 16, [25, 76, 210, 255]);
