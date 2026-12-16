@@ -616,8 +616,19 @@ export default function CreatePage() {
                     {composer}
                 </>}
             </section>
-            <GenerationWorkspaceSheet title="创作记录" open={historyOpen} onOpenChange={setHistoryOpen} height="min(736px, 100dvh)">
-                <CreateHistory sessions={sessions} activeId={activeSessionId} onSelect={(id) => { openSession(id); setHistoryOpen(false); }} onCreate={() => { createSession(); setHistoryOpen(false); }} onDelete={(id) => void deleteSession(id)} className="border-r-0 p-0" />
+            <GenerationWorkspaceSheet
+                side="right"
+                title="创作记录"
+                open={historyOpen}
+                onOpenChange={setHistoryOpen}
+                headerAction={
+                    <Button type="button" variant="ghost" size="sm" className="h-8 gap-1 px-2.5 text-xs" onClick={() => { createSession(); setHistoryOpen(false); }}>
+                        <Plus className="size-3.5" />新建
+                    </Button>
+                }
+                bodyClassName="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            >
+                <CreateHistory sessions={sessions} activeId={activeSessionId} loading={!loaded} onSelect={(id) => { openSession(id); setHistoryOpen(false); }} onDelete={(id) => void deleteSession(id)} />
             </GenerationWorkspaceSheet>
             <PromptSelectDialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen} onSelect={setPrompt} />
             <AssetPickerModal open={assetPickerOpen} parentSignal={pageSignal.current.signal} onInsert={insertPickedAsset} onClose={() => setAssetPickerOpen(false)} />

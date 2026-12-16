@@ -1,18 +1,17 @@
-import { Plus, Trash2, X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { CreateSession } from "@workbench/services/create/logs";
 import { WorkStatusIndicator } from "@workbench/components/layout/work-status-indicator";
 import { clearWorkOutcome, useWorkStatusStore } from "@workbench/stores/use-work-status-store";
 
-export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete, className }: {
+export function CreateHistory({ sessions, activeId, loading, onSelect, onDelete, className }: {
     sessions: CreateSession[];
     activeId: string;
+    loading?: boolean;
     onSelect: (id: string) => void;
-    onCreate: () => void;
     onDelete: (id: string) => void;
     className?: string;
 }) {
@@ -22,52 +21,55 @@ export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete
     const workStatuses = useWorkStatusStore((state) => state.statuses);
 
     return (
-        <TooltipProvider>
-            <aside className={cn("flex h-full min-h-0 flex-col bg-foreground/[0.025] px-3 py-4", className)}>
-                <div className="flex h-10 items-center justify-between px-2">
-                    <h1 className="text-[15px] font-semibold tracking-tight">创作记录</h1>
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <Button variant="ghost" size="icon-sm" aria-label="新建对话" onClick={onCreate}><Plus /></Button>
-                        </TooltipTrigger>
-                        <TooltipContent>新建对话</TooltipContent>
-                    </Tooltip>
-                </div>
-                <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pt-3">
-                    {sessions.map((session) => (
-                        <div key={session.id} className="group relative">
+        <>
+            <div className={cn("flex flex-col gap-1", className)}>
+                {sessions.length ? sessions.map((session) => {
+                    const active = session.id === activeId;
+                    return (
+                        <div
+                            key={session.id}
+                            className={cn(
+                                "group relative flex items-center gap-1 rounded-lg transition hover:bg-foreground/[0.045]",
+                                active && "bg-foreground/[0.07]",
+                            )}
+                        >
+                            {active ? <span className="pointer-events-none absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-foreground" /> : null}
                             <button
                                 type="button"
                                 className={cn(
-                                    "flex h-11 w-full items-center gap-2 rounded-lg px-3 pr-9 text-left text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
-                                    session.id === activeId && "bg-foreground/[0.07] text-foreground",
+                                    "flex min-h-11 min-w-0 flex-1 items-center gap-2 py-2 pl-3 pr-1 text-left text-muted-foreground transition hover:text-foreground",
+                                    active && "text-foreground",
                                 )}
                                 onClick={() => {
                                     clearWorkOutcome("session", session.id);
                                     onSelect(session.id);
                                 }}
                             >
-                                {session.id === activeId ? <span className="absolute inset-y-3 left-0 w-0.5 rounded-full bg-foreground" /> : null}
                                 <WorkStatusIndicator status={workStatuses[`session:${session.id}`]} />
                                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{session.title || "新对话"}</span>
-                                <span className="text-[11px] tabular-nums text-muted-foreground group-hover:invisible group-focus-within:invisible">{session.count}</span>
+                                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{session.count}</span>
                             </button>
                             <Button
+                                type="button"
                                 variant="ghost"
                                 size="icon-xs"
-                                className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
+                                className="mr-1.5 shrink-0 text-muted-foreground/60 hover:text-destructive"
                                 aria-label={`删除${session.title || "新对话"}`}
                                 onClick={(event) => {
                                     trigger.current = event.currentTarget;
                                     setDeleteId(session.id);
                                 }}
                             >
-                                <Trash2 />
+                                <Trash2 className="size-3.5" />
                             </Button>
                         </div>
-                    ))}
-                </div>
-            </aside>
+                    );
+                }) : (
+                    <div className="flex min-h-40 items-center justify-center rounded-lg border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
+                        {loading ? "加载中…" : "暂无创作记录"}
+                    </div>
+                )}
+            </div>
             <Dialog.Root open={Boolean(deleteId)} onOpenChange={(open) => { if (!open) setDeleteId(null); }}>
                 <Dialog.Portal>
                     <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
@@ -91,6 +93,6 @@ export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete
                     </Dialog.Content>
                 </Dialog.Portal>
             </Dialog.Root>
-        </TooltipProvider>
+        </>
     );
 }

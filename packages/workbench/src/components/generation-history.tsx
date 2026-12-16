@@ -2,6 +2,7 @@ import { type ReactNode, type RefObject, useRef } from "react";
 import { Dialog } from "radix-ui";
 import { CheckSquare, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@workbench/components/ui/sheet";
 import "./generation-history.css";
 
@@ -48,13 +49,28 @@ export function GenerationHistory<T extends { id: string; title: string; status:
     );
 }
 
-export function GenerationWorkspaceSheet({ title, open, height, onOpenChange, onClosed, children }: { title: string; open: boolean; height: string; onOpenChange: (open: boolean) => void; onClosed?: () => void; children: ReactNode }) {
+export function GenerationWorkspaceSheet({ title, open, height, side = "bottom", headerAction, bodyClassName, onOpenChange, onClosed, children }: {
+    title: string;
+    open: boolean;
+    height?: string;
+    side?: "bottom" | "right";
+    headerAction?: ReactNode;
+    bodyClassName?: string;
+    onOpenChange: (open: boolean) => void;
+    onClosed?: () => void;
+    children: ReactNode;
+}) {
     const trigger = useRef<HTMLElement | null>(null);
     const panel = useRef<HTMLDivElement>(null);
     return <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" ref={panel} tabIndex={-1} style={{ height }} showCloseButton={false} aria-describedby={undefined}
+        <SheetContent side={side} ref={panel} tabIndex={-1} style={side === "bottom" && height ? { height } : undefined} showCloseButton={false} aria-describedby={undefined}
             overlayClassName="bg-black/45 supports-backdrop-filter:backdrop-blur-none"
-            className="generation-history-sheet gap-0 bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none data-[side=bottom]:border-0"
+            className={cn(
+                "generation-history-sheet gap-0 bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none",
+                side === "bottom"
+                    ? "data-[side=bottom]:border-0"
+                    : "max-w-full data-[side=right]:w-[min(360px,86vw)] data-[side=right]:border-0 data-[side=right]:sm:max-w-none",
+            )}
             onOpenAutoFocus={(event) => {
                 event.preventDefault();
                 trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -67,11 +83,12 @@ export function GenerationWorkspaceSheet({ title, open, height, onOpenChange, on
                 }
                 onClosed?.();
             }}>
-            <SheetHeader className="h-[57px] shrink-0 flex-row items-center gap-2 border-b px-6 py-4">
-                <SheetClose aria-label="关闭" className="grid size-6 place-items-center rounded text-current/50 hover:bg-muted hover:text-current"><X className="size-4" /></SheetClose>
-                <SheetTitle className="text-base font-semibold text-inherit">{title}</SheetTitle>
+            <SheetHeader className="h-[57px] shrink-0 flex-row items-center gap-2 border-b border-border px-4 py-3 sm:px-5">
+                <SheetClose aria-label="关闭" className="grid size-7 shrink-0 place-items-center rounded text-current/60 hover:bg-muted hover:text-current"><X className="size-4" /></SheetClose>
+                <SheetTitle className="min-w-0 flex-1 truncate text-base font-semibold text-inherit">{title}</SheetTitle>
+                {headerAction}
             </SheetHeader>
-            <div className="min-h-0 flex-1 overflow-y-auto p-6">{children}</div>
+            <div className={cn("thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain", bodyClassName ?? "p-6")}>{children}</div>
         </SheetContent>
     </Sheet>;
 }
