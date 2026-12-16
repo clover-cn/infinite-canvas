@@ -60,7 +60,13 @@ export function CanvasAudioSettingsPopover({ config, cloneMode, onConfigChange, 
                 <Button type="button" size="sm" variant="ghost" aria-expanded={open} className={buttonClassName || "h-8 max-w-[170px] justify-start rounded-full px-2.5"} style={{ background: theme.node.fill, color: theme.node.text }} onClick={() => setOpen((current) => !current)}>
                     <Settings2 className="size-3.5" />
                     <span className="truncate">
-                        {cloneMode === "mimo" ? "声音克隆 · WAV" : `${cloneMode ? "声音克隆" : audioVoiceLabel(config.audioVoice, config.generationOptions.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`}
+                        {cloneMode === "mimo"
+                            ? "声音克隆 · WAV"
+                            : [
+                                cloneMode ? "声音克隆" : audioVoiceLabel(config.audioVoice, config.generationOptions.audioVoice),
+                                audioFormatLabel(config.audioFormat),
+                                audioSpeedLabel(config.audioSpeed),
+                            ].filter(Boolean).join(" · ")}
                     </span>
                 </Button>
             </span>

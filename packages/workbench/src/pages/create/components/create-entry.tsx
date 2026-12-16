@@ -172,7 +172,7 @@ function AudioResult({ log, audio, actions }: { log: AudioLog; audio: StoredOutp
                 <MediaPlayer source={{ kind: "audio", aiGenerated: true, storageKey: audio.storageKey, url: audio.url, signal: actions.signal }} className="w-full" />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5">
-                <p className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">{requiresGeneratedExport() ? "AI生成 · " : ""}{`${formatBytes(audio.bytes)} · ${audioFormatLabel(log.config.audioFormat)} · ${audioVoiceLabel(log.config.audioVoice)}`}</p>
+                <p className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">{requiresGeneratedExport() ? "AI生成 · " : ""}{[formatBytes(audio.bytes), audioFormatLabel(log.config.audioFormat), audioVoiceLabel(log.config.audioVoice)].filter(Boolean).join(" · ")}</p>
                 <div className="flex shrink-0 gap-1">
                     <ResultButton label="加入资产" busy={saving} icon={<FolderPlus className="size-3.5" />} onClick={async () => {
                         setSaving(true);

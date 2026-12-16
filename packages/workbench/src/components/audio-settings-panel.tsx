@@ -37,7 +37,7 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, onCustomizeV
                     </p>
                 </div> : <div className="grid grid-cols-3 gap-2.5">
                     {voiceList.map((item) => (
-                        <OptionPill key={item.value} selected={voice === item.value} theme={theme} onClick={() => onConfigChange("audioVoice", item.value)}>
+                        <OptionPill key={item.value} selected={voice === item.value} theme={theme} onClick={() => onConfigChange("audioVoice", voice === item.value ? "" : item.value)}>
                             <span className="block truncate" title={item.label}>{item.label}</span>
                         </OptionPill>
                     ))}

@@ -69,7 +69,7 @@ export const defaultConfig: AiConfig = {
     videoModel: "",
     textModel: "",
     audioModel: "",
-    audioVoice: "alloy",
+    audioVoice: "",
     audioFormat: "mp3",
     audioSpeed: "1",
     audioInstructions: "",
@@ -187,8 +187,8 @@ export const useConfigStore = create<ConfigStore>()(persist(
         name: CONFIG_STORE_KEY,
         storage: createJSONStorage(() => localStorage),
         version: 3,
-        partialize: (state) => ({ config: { ...state.config, channels: [], models: [], apiKey: "", baseUrl: "" } }),
-        merge: (persisted, current) => ({ ...current, config: { ...defaultConfig, ...(persisted as Pick<ConfigStore, "config"> | undefined)?.config, channels: [], models: [] } }),
+        partialize: (state) => ({ config: { ...state.config, audioVoice: defaultConfig.audioVoice, channels: [], models: [], apiKey: "", baseUrl: "" } }),
+        merge: (persisted, current) => ({ ...current, config: { ...defaultConfig, ...(persisted as Pick<ConfigStore, "config"> | undefined)?.config, audioVoice: defaultConfig.audioVoice, channels: [], models: [] } }),
     },
 ));
 
