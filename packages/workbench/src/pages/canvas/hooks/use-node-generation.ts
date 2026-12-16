@@ -26,7 +26,7 @@ import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-a
 import { useCanvasTasks } from "../use-canvas-tasks";
 import { models } from "@workbench/services/api/models/runtime";
 import { announceLanGeneration, getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
-import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
+import { requestEdit, requestGeneration, requestImageQuestion, trialBatchIssue } from "@workbench/services/api/image";
 import { requestAudioGeneration } from "@workbench/services/api/audio";
 import { defaultAudioCloneInstructions } from "@workbench/lib/audio-generation";
 import { createVideoGenerationTask, isVideoTaskFailed, resolveGeneratedVideo, videoChannelFingerprint, waitForVideoGenerationTask } from "@workbench/services/api/video";
@@ -540,6 +540,12 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 if (!effectivePrompt && (mode === "audio" || mode === "text" && !generationContext.referenceImages.length)) throw new PluginError("PLUGIN_OPERATION_FAILED");
                 if (mode === "image") {
                     const count = getGenerationCount(generationConfig.count);
+                    const issue = await trialBatchIssue(generationConfig.model, count);
+                    controller.signal.throwIfAborted();
+                    if (issue) {
+                        toast.error(issue, workbenchMessageOptions.error);
+                        throw new ModelExecutionError("MODEL_FAILED", issue);
+                    }
                     const sourceReference = sourceResource?.kind === "image" && (sourceResource.storageKey || sourceResource.url)
                         ? [{ id: sourceNode.id, name: `${sourceNode.title || sourceNode.id}.png`, type: sourceNode.metadata?.mimeType || "image/png", dataUrl: sourceResource.url, storageKey: sourceResource.storageKey }] : [];
                     const referenceImages = [...new Map([...sourceReference, ...generationContext.referenceImages].map((image) => [image.id, image])).values()];

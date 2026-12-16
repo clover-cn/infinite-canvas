@@ -40,6 +40,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
     };
     app.post("/api/models/task", async (req, res) => {
         const input = taskSubmissionSchema.safeParse(req.body);
+        if (options?.remote && input.success && input.data.request.call.trialAccount) return void res.sendStatus(403);
         if (!input.success) return void res.status(400).json({ error: { code: "MODEL_CONFIG_MISSING" } });
         if (options?.remote && (input.data.target?.page === "plugin" || !usesWorkspaceAssets(input.data.request))) return void res.status(400).json({ error: { code: "MODEL_REFERENCE_MISSING" } });
         try { res.status(202).json(visible(await tasks.submit(input.data.taskId, input.data.request, input.data.target))); }
@@ -131,7 +132,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
         const sendUpstream = () => { if (!options?.remote && upstream.length) send({ type: "upstream", upstream }); };
         const { track, release } = storage.protectGeneratedAssets();
         try {
-            const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), { track, onUpstream: (entry) => upstream.push(entry) });
+            const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), { trial: options?.remote ? undefined : tasks.trial, track, onUpstream: (entry) => upstream.push(entry) });
             sendUpstream();
             send({ type: "result", result });
         } catch (error) {

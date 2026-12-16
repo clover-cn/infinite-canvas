@@ -1,4 +1,6 @@
 import { StorageError } from "@infinite-canvas/shared/storage-data";
+import { trialPoolId } from "@infinite-canvas/shared/trial";
+import { useTrialStore } from "./use-trial-store";
 import { appPreferencesKey, appPreferencesSchema, sameLanValue } from "@infinite-canvas/shared/lan-sync";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -121,7 +123,7 @@ export function findModelGroup(channels: ModelChannel[], groupId: string) {
 export function findGroupModel(config: AiConfig, value: string) {
     const decoded = decodeGroupModel(value);
     if (decoded) {
-        const target = findModelGroup(config.channels, decoded.groupId);
+        const target = findModelGroup(trialPoolId(decoded.groupId) ? useTrialStore.getState().channels : config.channels, decoded.groupId);
         return target && { ...target, model: target.group.models.find((item) => item.name === decoded.model) };
     }
     const matches = config.channels.flatMap((channel) => channel.groups.flatMap((group) => group.models.filter((model) => model.name === value).map((model) => ({ channel, group, model }))));
@@ -133,7 +135,7 @@ export function modelCapabilityOf(config: AiConfig, value: string): ModelCapabil
 }
 
 export function resolveModelForCapability(config: AiConfig, currentModel: string | undefined, capability: ModelCapability) {
-    const defaultModel = capability === "image" ? config.imageModel : capability === "video" ? config.videoModel : capability === "audio" ? config.audioModel : config.textModel;
+    const defaultModel = capability === "image" ? defaultImage(config) : capability === "video" ? config.videoModel : capability === "audio" ? config.audioModel : config.textModel;
     for (const model of [currentModel, defaultModel]) {
         if (!model) continue;
         const configuredCapability = modelCapabilityOf(config, model);
@@ -144,15 +146,32 @@ export function resolveModelForCapability(config: AiConfig, currentModel: string
     return "";
 }
 
-export function selectableModelsByCapability(config: AiConfig, capability?: ModelCapability) {
+function localModels(config: AiConfig, capability?: ModelCapability) {
     if (!capability) return config.models;
     return config.channels.flatMap((channel) => channel.groups.flatMap((group) => group.models.filter((model) => model.capability === capability).map((model) => encodeGroupModel(group.id, model.name))));
+}
+
+export function selectableModelsByCapability(config: AiConfig, capability?: ModelCapability) {
+    const local = localModels(config, capability);
+    return capability && capability !== "image" ? local : [...local, ...modelOptionsFromChannels(useTrialStore.getState().channels)];
+}
+
+export function isTrialModel(value: string) {
+    return Boolean(trialPoolId(decodeGroupModel(value)?.groupId));
+}
+
+function defaultImage(config: AiConfig) {
+    return config.imageModel || selectableModelsByCapability(config, "image")[0] || "";
 }
 
 export function getModelConfigIssue(config: AiConfig, value: string, scripts: CallScript[] = listCallScripts(), requestedScriptId?: string) {
     const decoded = decodeGroupModel(value);
     const name = modelOptionName(value);
     const { channel, group, model } = findGroupModel(config, value) || {};
+    if (isTrialModel(value) && !model) return {
+        message: "官方体验模型不可用，请检查云账号登录状态或重新选择模型。",
+        channelId: channel?.id, groupId: group?.id,
+    };
     const scriptId = requestedScriptId ?? (model && (model.scriptId ?? defaultCallScriptId(model.name, model.capability)));
     const script = scripts.find((item) => item.id === scriptId);
     let reason: string;
@@ -248,7 +267,8 @@ export async function loadAppPreferences() {
 
 export function useEffectiveConfig() {
     const config = useConfigStore((state) => state.config);
-    return useMemo(() => ({ ...config, channelMode: "local" as const }), [config]);
+    const official = useTrialStore(state => state.channels);
+    return useMemo(() => ({ ...config, imageModel: defaultImage(config), channelMode: "local" as const }), [config, official]);
 }
 
 /**
@@ -288,7 +308,7 @@ export function modelOptionName(value: string) {
 export function modelOptionLabel(config: AiConfig, value: string) {
     const decoded = decodeGroupModel(value);
     if (!decoded) return value;
-    const target = findModelGroup(config.channels, decoded.groupId);
+    const target = findGroupModel(config, value);
     return target ? `${decoded.model}（${target.channel.name} / ${target.group.name}）` : decoded.model;
 }
 
@@ -311,6 +331,7 @@ export function resolveModelRequestConfig(config: AiConfig, value: string, reque
     const callScript = listCallScripts().find((item) => item.id === scriptId)!;
     return {
         groupId: group.id,
+        ...(trialPoolId(group.id) && { trialAccount: useTrialStore.getState().account }),
         model: model!.name,
         baseUrl: channel.baseUrl,
         apiKey: group.apiKey,
@@ -417,7 +438,7 @@ function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {
 }
 
 function pickDefaultModel(config: AiConfig, capability: ModelCapability, current: string) {
-    const options = selectableModelsByCapability(config, capability);
+    const options = localModels(config, capability);
     const normalized = normalizeModelOptionValue(current, config.channels);
     return current ? normalized : options[0] || "";
 }

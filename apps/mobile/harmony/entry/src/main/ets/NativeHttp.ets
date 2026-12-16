@@ -7,7 +7,7 @@ import { MediaTarget, NativeMedia, validMediaTarget } from './NativeMedia';
 import { CloudCipherSpec, copyCloudCipher, validCloudCipher } from './CloudCipher';
 
 const modelHeaders: string[] = [
-  'accept', 'content-type', 'authorization', 'api-key', 'x-api-key', 'x-goog-api-key',
+  'accept', 'content-type', 'authorization', 'x-canvas-request-id', 'api-key', 'x-api-key', 'x-goog-api-key',
   'anthropic-version', 'anthropic-beta', 'anthropic-dangerous-direct-browser-access', 'x-dashscope-async'
 ];
 const syncHeaders: string[] = ['authorization', 'content-type', 'x-canvas-client-id'];

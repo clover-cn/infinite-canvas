@@ -86,7 +86,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         }
     })();
     try {
-        tasks = new ModelTasks(storage);
+        tasks = new ModelTasks(storage, cloudClient.trial.bind(cloudClient));
         await tasks.ready;
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
@@ -161,6 +161,16 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         }
         http.on("request", createCanvasHttpApp(config, session, { ...host, admin: (app) => {
             // 仅本机管理端可用，配对凭据留在工作区私有配置中。
+            app.get("/api/lan/admin/trial/:action", async (req, res) => {
+                const action = req.params.action;
+                if (!["models", "balance", "transactions"].includes(action)) return void res.sendStatus(404);
+                try {
+                    const response = await cloudClient.trial(req.get("x-trial-account") ?? "", "/v1/trial/" + action, {});
+                    res.status(response.status).set("Cache-Control", "no-store").type("json").send(await response.text());
+                } catch {
+                    res.status(502).json({ error: "无法获取官方体验信息，请检查账号和网络。" });
+                }
+            });
             app.post("/api/lan/admin/cloud-capture/state", async (req, res) => {
                 const { key, value } = req.body ?? {};
                 if (typeof key !== "string" || !key.startsWith("capture:")) return void res.sendStatus(400);

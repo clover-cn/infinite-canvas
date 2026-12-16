@@ -9,16 +9,23 @@ import type { WorkspaceConfig } from "@infinite-canvas/shared/workspace-config";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { findChannelGroup } from "./channels.js";
+import { trialChannel, trialPoolId } from "@infinite-canvas/shared/trial";
+import { trialHost } from "@infinite-canvas/model-runtime/trial";
 
 export type RemoteVideo = { upstreamId: string; channelFingerprint: string; call: LocalModelRequest["call"] };
-type TaskOptions = { taskId?: string; remote?: RemoteVideo; onUpstream?: (entry: ModelCallUpstream) => void; track: (key: string) => void };
+export type TrialRequest = (account: string, path: string, init: RequestInit) => Promise<Response>;
+type TaskOptions = { trial?: TrialRequest; taskId?: string; remote?: RemoteVideo; onUpstream?: (entry: ModelCallUpstream) => void; track: (key: string) => void };
 
-export async function executeModel(storage: FsStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream, track }: TaskOptions): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
+export async function executeModel(storage: FsStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream, track, trial }: TaskOptions): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
     if (remote && (!taskId || !remote.channelFingerprint)) throw new ModelExecutionError("MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
-    const { channel, group } = await findChannelGroup(storage, request.call.groupId);
+    const pool = trialPoolId(request.call.groupId);
+    const account = request.call.trialAccount;
+    if (pool && (!trial || !account || request.action !== "image")) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+    const official = pool && trialChannel({ id: pool, name: "", models: [request.call.model], defaultModel: null });
+    const { channel, group } = official ? { channel: official, group: official.groups[0] } : await findChannelGroup(storage, request.call.groupId);
     if (remote && remote.channelFingerprint !== await modelConnectionFingerprint(taskId!, channel, group)) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
     const model = group.models.find((item) => item.name === request.call.model);
-    if (!model || !group.apiKey || !channel.baseUrl) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+    if (!model || (!official && !group.apiKey) || !channel.baseUrl) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
     const capability = request.action === "video-query" ? "video" : request.action;
     if (model.capability !== capability || request.action !== "video-query" && model.scriptId !== request.call.scriptId) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
     const config = { ...request.call, baseUrl: channel.baseUrl, apiKey: group.apiKey, agentSettings: model.agentSettings };
@@ -79,7 +86,7 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
     };
     const scripts = savedScripts?.value?.state ?? { scripts: [], removedBuiltinIds: [], pluginScripts: [] };
     // 文本只记录摘要，图片、音频与视频记录实际发给模型服务的请求。
-    const run = { config, scripts, signal, onDelta: onText, onUpstream: request.action === "text" ? undefined : onUpstream };
+    const run = { config, scripts, signal, onDelta: onText, onUpstream: official || request.action === "text" ? undefined : onUpstream };
     if (request.action === "video-query") {
         if (!remote) throw new ModelExecutionError("MODEL_TASK_MISSING");
         const state = await runModel({ ...run, action: "video-query", call: remote.call, taskId: remote.upstreamId }, host);
@@ -97,7 +104,12 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
         }))),
     });
     const generation = { ...run, call: request.call, prompt: request.prompt, options: request.options, inputs };
-    if (request.action === "image") return saveMedia(await runModel({ ...generation, action: "image" }, host), "images", "image");
+    if (request.action === "image") {
+        const adapter = official && account && trial
+            ? trialHost(host, request.call, (path, init) => trial(account, path, init))
+            : host;
+        return saveMedia(await runModel({ ...generation, action: "image" }, adapter), "images", "image");
+    }
     if (request.action === "text") return runModel({ ...generation, action: "text" }, host);
     if (request.action === "audio") {
         const [file] = await saveMedia([await runModel({ ...generation, action: "audio" }, host)], "media", "audio");

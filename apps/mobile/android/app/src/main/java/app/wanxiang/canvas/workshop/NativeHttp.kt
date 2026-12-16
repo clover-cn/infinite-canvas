@@ -28,7 +28,7 @@ import javax.net.ssl.X509TrustManager
 import org.json.JSONObject
 
 private val responseHeaders = mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff")
-private val modelHeaders = setOf("accept", "content-type", "authorization", "api-key", "x-api-key", "x-goog-api-key",
+private val modelHeaders = setOf("accept", "content-type", "authorization", "x-canvas-request-id", "api-key", "x-api-key", "x-goog-api-key",
     "anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access", "x-dashscope-async")
 private val syncHeaders = setOf("authorization", "content-type", "x-canvas-client-id")
 private val cloudSyncHeaders = setOf("authorization", "content-type", "x-canvas-epoch", "x-canvas-reset-generation")

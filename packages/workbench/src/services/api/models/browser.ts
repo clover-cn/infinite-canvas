@@ -1,4 +1,5 @@
 import { network } from "@workbench/services/network/runtime";
+import { trialHost } from "@infinite-canvas/model-runtime/trial";
 import { executeModel, type ModelAction, type ModelResults, type ModelRun } from "@infinite-canvas/model-runtime/execute";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { useCallScriptStore } from "@workbench/stores/use-call-script-store";
@@ -51,7 +52,13 @@ async function runBrowserModel<A extends ModelAction>(
     const binary = run.action === "audio" ? "audio" : run.action === "video" || run.action === "video-query" ? "video" : undefined;
     const media = network.kind === "mobile" ? createMobileModelMedia(run.signal, binary) : undefined;
     try {
-        return await executeModel({ ...run, inputs: inputs ? (signal) => inputs(signal, media) : undefined }, createBrowserScriptHost(run.signal, media));
+        let host = createBrowserScriptHost(run.signal, media);
+        const account = run.config.trialAccount;
+        if (account && run.action === "image") {
+            const { trialFetch } = await import("../../storage/lan-sync");
+            host = trialHost(host, { ...run.call, groupId: run.config.groupId }, (path, init) => trialFetch(account, path, init, media?.request));
+        }
+        return await executeModel({ ...run, onUpstream: account ? undefined : run.onUpstream, inputs: inputs ? (signal) => inputs(signal, media) : undefined }, host);
     } finally {
         await media?.dispose();
     }

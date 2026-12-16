@@ -7,6 +7,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { CanvasDialog } from "./canvas-dialog";
 
 import { ModelPicker } from "@workbench/components/model-picker";
+import { getGenerationCount } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { defaultAudioCloneInstructions } from "@workbench/lib/audio-generation";
 import { defaultConfig, findGroupModel, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
@@ -147,7 +148,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                     <CanvasPromptLibrary onSelect={updatePrompt} />
                     {mode === "image" ? (
                         <>
-                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="image" onMissingConfig={() => openConfigDialog(true)} className="max-w-[190px]" />
+                            <ModelPicker config={config} value={config.model} imageCount={getGenerationCount(config.count)} onChange={(model) => onConfigChange(node.id, { model })} capability="image" onMissingConfig={() => openConfigDialog(true)} className="max-w-[190px]" />
                             <CanvasImageSettingsPopover
                                 config={config}
                                 fixedRatio={fixedRatio}

@@ -1,3 +1,5 @@
+import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { refreshTrial, setTrialAccount } from "@workbench/stores/use-trial-store";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useMatch } from "react-router-dom";
@@ -91,6 +93,20 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         return next;
     });
     useEffect(finishStartup, []);
+    useEffect(() => {
+        const sync = () => {
+            const state = getLanSyncStatus();
+            setTrialAccount(state.phase === "unauthorized" ? undefined : state.cloudAccount?.id);
+        };
+        sync();
+        const unsubscribe = subscribeLanSyncStatus(sync);
+        const refresh = () => void refreshTrial();
+        window.addEventListener("focus", refresh);
+        return () => {
+            unsubscribe();
+            window.removeEventListener("focus", refresh);
+        };
+    }, []);
     useEffect(() => {
         const query = window.matchMedia("(min-width: 64rem)");
         const update = () => setIsDesktop(query.matches);

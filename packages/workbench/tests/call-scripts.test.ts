@@ -5,6 +5,8 @@ import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/
 import { executeModel, toModelError, type ModelRun } from "@infinite-canvas/model-runtime/execute";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import type { ScriptHost } from "@infinite-canvas/model-runtime/script";
+import { trialHost } from "@infinite-canvas/model-runtime/trial";
+import { trialOrigin } from "@infinite-canvas/shared/trial";
 import type { CallScript } from "@infinite-canvas/shared/models";
 
 // 只运行真实脚本 main；网络、流事件与素材转换使用固定样例，不需要账号。
@@ -951,6 +953,38 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
         result: { status: "failed" },
     });
 }
+
+test("官方体验仅转发内置 Images 的文生图和编辑参数，不携带脚本凭据", async () => {
+    const script = builtinCallScripts.find(item => item.id === "openai-image")!;
+    const pool = crypto.randomUUID();
+    const call = { groupId: "trial-" + pool, scriptId: script.id, script: script.source };
+    const host: ScriptHost = {
+        mapUrl: () => assert.fail(), toBlob: async () => imageBlob,
+        toPublicUrl: async () => assert.fail(), toDataUrl: async () => assert.fail(),
+    };
+    assert.throws(() => trialHost(host, { ...call, script: "" }, async () => assert.fail()), ModelExecutionError);
+    for (const edit of [false, true]) {
+        const adapter = trialHost(host, call, async (path, init) => {
+            assert.equal(path, `/v1/trial/pools/${pool}/v1/images/${edit ? "edits" : "generations"}`);
+            const headers = new Headers(init.headers);
+            assert.ok(headers.get("x-canvas-request-id"));
+            assert.equal(headers.get("authorization"), null);
+            const data = init.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(String(init.body));
+            if (edit) assert.ok(data.image instanceof Blob);
+            assert.equal(data.model, "gpt-image-1");
+            assert.equal(data.prompt, "测试");
+            assert.equal(Number(data.n), 2);
+            assert.equal(data.quality, "high");
+            return Response.json({ data: [{ url: imageUrl }, { b64_json: "AA==" }] });
+        });
+        const result = await executeModel({
+            action: "image", call, scripts: { scripts: [], removedBuiltinIds: [], pluginScripts: [] },
+            config: { model: "gpt-image-1", baseUrl: trialOrigin, apiKey: "", systemPrompt: "", reasoningEffort: "auto" },
+            prompt: "测试", options: { ...options.image, count: 2 }, inputs: async () => ({ images: edit ? [imageUrl] : [] }),
+        }, adapter);
+        assert.deepEqual(result, [imageUrl, imageData]);
+    }
+});
 
 test("生成脚本保留完整上游错误，过滤凭据和无关响应字段", async () => {
     const error = { code: "400", message: "Param Incorrect", param: "Unknown voice: alloy. Available voices: [冰糖, Mia]", type: "", extra: { request_id: "abc" } };

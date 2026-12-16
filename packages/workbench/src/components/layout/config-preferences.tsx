@@ -10,7 +10,7 @@ import { useId, useRef, useState } from "react";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { generationOptionCatalog, normalizeGenerationOptions, type GenerationOptionCategory } from "@workbench/lib/generation-options";
-import { useConfigStore } from "@workbench/stores/use-config-store";
+import { useConfigStore, useEffectiveConfig } from "@workbench/stores/use-config-store";
 import styles from "./app-config-modal.module.css";
 import { SettingsNetworkSwitch } from "./settings-network-controls";
 
@@ -28,7 +28,7 @@ export function ConfigPreferences() {
     const [omitLabel, setOmitLabel] = useState(() => requiresGeneratedExport() ? readDebugImageLabelOption() : undefined);
     const [labelNoticeOpen, setLabelNoticeOpen] = useState(false);
     const [labelSaveFailed, setLabelSaveFailed] = useState(false);
-    const config = useConfigStore((state) => state.config);
+    const config = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const options = normalizeGenerationOptions(config.generationOptions);
     const saveLabelOption = (enabled: boolean) => {

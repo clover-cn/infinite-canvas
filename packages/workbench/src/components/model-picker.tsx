@@ -8,7 +8,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
-import { findGroupModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
+import { findGroupModel, isTrialModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
+import { refreshTrial, useTrialStore } from "@workbench/stores/use-trial-store";
 
 type ModelPickerProps = {
     id?: string;
@@ -16,13 +17,14 @@ type ModelPickerProps = {
     value?: string;
     onChange: (model: string) => void;
     capability?: ModelCapability;
+    imageCount?: number;
     className?: string;
     fullWidth?: boolean;
     placeholder?: string;
     onMissingConfig?: () => void;
 };
 
-export function ModelPicker({ id, config, value, onChange, capability, className, fullWidth = false, placeholder, onMissingConfig }: ModelPickerProps) {
+export function ModelPicker({ id, config, value, onChange, capability, imageCount, className, fullWidth = false, placeholder, onMissingConfig }: ModelPickerProps) {
     const pickerId = useId();
     const mobile = useMobileWeb();
     const triggerRef = useRef<HTMLButtonElement>(null);
@@ -34,12 +36,14 @@ export function ModelPicker({ id, config, value, onChange, capability, className
     const [align, setAlign] = useState<"start" | "end">("start");
     const [search, setSearch] = useState("");
     const [activeIndex, setActiveIndex] = useState(0);
-    const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [capability, config, value]);
+    const official = useTrialStore(state => state.channels);
+    const available = useTrialStore(state => state.balance?.available);
+    const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [capability, config, value, official]);
     const keyword = search.toLowerCase();
     const visibleOptions = useMemo(() => keyword ? options.filter((model) => `${modelOptionName(model)} ${modelProviderLabel(config, model)}`.toLowerCase().includes(keyword)) : options, [config, keyword, options]);
     const current = value || "";
     const selected = current && options.includes(current) ? current : "";
-    const pickerPlaceholder = placeholder || "选择模型";
+    const pickerPlaceholder = isTrialModel(current) ? "体验不可用，请检查登录或重选" : placeholder || "选择模型";
 
     useEffect(() => {
         const closeOtherPicker = (event: Event) => {
@@ -66,6 +70,7 @@ export function ModelPicker({ id, config, value, onChange, capability, className
             onOpenChange={(nextOpen) => {
                 if (nextOpen && !options.length && config.channelMode === "local") onMissingConfig?.();
                 if (nextOpen) {
+                    if (capability === "image") void refreshTrial();
                     window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
                     setSearch("");
                     setActiveIndex(Math.max(options.indexOf(current), 0));
@@ -96,7 +101,8 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                     title={selected ? modelOptionLabel(config, selected) : pickerPlaceholder}
                 >
                     <ModelIcon model={selected} />
-                    <span className="min-w-0 flex-1 truncate text-left">{selected ? modelOptionName(selected) : current ? "请先选择模型" : pickerPlaceholder}</span>
+                    <span className="min-w-0 flex-1 truncate text-left">{selected ? modelOptionName(selected) : current && !isTrialModel(current) ? "请先选择模型" : pickerPlaceholder}</span>
+                    {isTrialModel(selected) && <span className="shrink-0 text-xs text-muted-foreground">体验{imageCount ? ` ${imageCount} 点` : ""} · 余 {available ?? "—"}</span>}
                     <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
                 </button>
             </PopoverTrigger>
@@ -144,7 +150,10 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                         className="h-8 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
                     />
                 </div>
-                <div ref={list} role="listbox" aria-label="模型列表" className="thin-scrollbar max-h-[min(18rem,calc(var(--radix-popover-content-available-height)_-_3rem))] overflow-y-auto overscroll-contain p-1">
+                {capability === "image" && official.length > 0 && <p className="border-b px-3 py-2 text-xs text-muted-foreground">
+                    官方体验每张 1 点，剩余 {available ?? "—"} 点。提示词和参考图将经云服务转发。
+                </p>}
+                <div ref={list} role="listbox" aria-label="模型列表" className="thin-scrollbar max-h-[min(18rem,calc(var(--radix-popover-content-available-height)_-_5rem))] overflow-y-auto overscroll-contain p-1">
                     {visibleOptions.map((model, index) => (
                         <button
                             key={model}
@@ -171,6 +180,7 @@ export function ModelPicker({ id, config, value, onChange, capability, className
 }
 
 function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
+    if (capability === "image" && !useTrialStore.getState().account) return "可添加自定义生图渠道，或登录云账号查看官方体验模型。";
     const label = capability ? modelCapabilityLabels[capability] : "";
     if (capability && config.models.length) return `请先在渠道里为${label}指定模型`;
     return config.models.length ? `暂无匹配的${label}模型` : "请先到配置里添加渠道和模型";

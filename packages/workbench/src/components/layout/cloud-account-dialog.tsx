@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { refreshTrial, useTrialStore } from "@workbench/stores/use-trial-store";
+import type { TrialEntry } from "@infinite-canvas/shared/trial";
 import { Cloud, Copy, KeyRound, LogOut, Monitor, Smartphone, User, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -20,6 +22,7 @@ import {
     refreshCloudWorkspaces,
     registerCloudAccount,
     subscribeLanSyncStatus,
+    trialInfo,
 } from "@workbench/services/storage/lan-sync";
 import { CloudConnectButton } from "./cloud-connect-button";
 import { cloudSyncStageLabel } from "./cloud-sync-stage-label";
@@ -35,6 +38,39 @@ type CloudAccountDialogProps = {
     onOpenChange: (open: boolean) => void;
     onOpenCloudSync?: () => void;
 };
+
+function TrialCredits({ account }: { account: string }) {
+    const { balance, error, channels, account: current } = useTrialStore();
+    const [expanded, setExpanded] = useState(false);
+    const [entries, setEntries] = useState<TrialEntry[] | null>();
+    useEffect(() => { void refreshTrial(account); }, [account]);
+    useEffect(() => {
+        if (!expanded) return;
+        let active = true;
+        setEntries(undefined);
+        trialInfo<TrialEntry[]>(account, "transactions").then(rows => {
+            if (active) setEntries(rows);
+        }).catch(() => { if (active) setEntries(null); });
+        return () => { active = false; };
+    }, [account, expanded, balance]);
+    if (current !== account) return null;
+    return <section className="space-y-2 rounded-lg border p-3 text-xs text-muted-foreground">
+        <div className="flex items-center justify-between gap-2">
+            <strong className="text-sm font-medium text-foreground">体验点 · {balance?.available ?? "—"} 可用</strong>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void refreshTrial(account)}>刷新</Button>
+            <Button type="button" size="sm" variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "收起" : "查看流水"}</Button>
+        </div>
+        {error || (balance && <p>冻结 {balance.frozen} 点 · 已用 {balance.spent} 点 · {channels.length ? "官方生图每张 1 点" : "暂无可用的官方模型"}</p>)}
+        {expanded && <div className="max-h-44 overflow-y-auto" role="status">
+            {entries === undefined ? "正在读取…" : !entries ? "流水读取失败" : !entries.length ? "暂无流水" : entries.map((row, i) =>
+                <div key={i} className="border-t py-2">
+                    <span className="float-right font-medium text-foreground">{row.state === "pending" ? `冻结 ${row.reserved}` : row.delta > 0 ? "+" + row.delta : row.delta} 点</span>
+                    <div className="break-all">{[row.pool, row.model, row.reason, row.state === "released" && "已释放"].filter(Boolean).join(" · ")}</div>
+                    <time>{new Date(row.time).toLocaleString()}</time>
+                </div>)}
+        </div>}
+    </section>;
+}
 
 /** 顶栏最右侧独立的云端账号弹窗，负责登录、注册、找回密码、紧急恢复密钥展示与退出登录。 */
 export function CloudAccountDialog({ className, style, open, onOpenChange, onOpenCloudSync }: CloudAccountDialogProps) {
@@ -163,6 +199,7 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                                     : `已关联 ${(status.cloudWorkspaces ?? []).length} 个云端工作区`}
                             </p>
                         </div>
+                        <TrialCredits key={account!.id} account={account!.id} />
                         {syncingToDevice && (
                             <div className="space-y-2 rounded-lg bg-muted/30 p-3 text-center text-xs text-muted-foreground">
                                 <div aria-hidden="true" className="mx-auto flex max-w-48 items-center gap-3">

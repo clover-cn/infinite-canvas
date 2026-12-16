@@ -4,13 +4,15 @@ import type { ModelCallFinished, ModelCallKind, ModelCallRequest, ModelCallRespo
 import { ModelExecutionError, modelErrorMessages } from "@infinite-canvas/shared/model-http";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { findModelGroup, useConfigStore } from "@workbench/stores/use-config-store";
+import { useTrialStore } from "@workbench/stores/use-trial-store";
 import type { ModelAdapter } from "./types";
 
 /**
  * 只发布调用元信息；插件监听与存储失败不能改变模型调用结果。
  */
 export function startModelCall(kind: ModelCallKind, config: ModelExecutionConfig, signal?: AbortSignal, request?: ModelCallRequest) {
-    const target = config.groupId ? findModelGroup(useConfigStore.getState().config.channels, config.groupId) : undefined;
+    const channels = config.trialAccount ? useTrialStore.getState().channels : useConfigStore.getState().config.channels;
+    const target = config.groupId ? findModelGroup(channels, config.groupId) : undefined;
     const started: ModelCallStarted = {
         id: nanoid(), kind, model: config.model, startedAt: Date.now(),
         channelId: target?.channel.id, channelName: target?.channel.name,

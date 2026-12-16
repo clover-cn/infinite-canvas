@@ -1,8 +1,9 @@
 import { nanoid } from "nanoid";
 
-import { channelWrites, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { channelWrites, isTrialModel, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { models } from "./models/runtime";
+import { refreshTrial, useTrialStore } from "@workbench/stores/use-trial-store";
 import type { ModelRequestOptions } from "./models/types";
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { buildImageReferencePromptText } from "@workbench/lib/image-reference-prompt";
@@ -59,6 +60,16 @@ function resolveRequestSize(size: string) {
     throw new Error("图像尺寸格式不支持，请使用 auto、9:16 或 1024x1024");
 }
 
+export async function trialBatchIssue(model: string, count: number) {
+    if (!isTrialModel(model) || count <= 1) return;
+    const { account } = useTrialStore.getState();
+    await refreshTrial(account, true);
+    const current = useTrialStore.getState();
+    if (!account || current.account !== account) return "请重新登录云账号。";
+    if (!current.balance) return "暂时无法读取体验点，请稍后重试。";
+    if (current.balance.available < count) return `本次需要 ${count} 点，剩余 ${current.balance.available} 点，请减少张数或切换自定义渠道。`;
+}
+
 export async function requestEdit(config: AiConfig, prompt: string, references: ReferenceImage[], options?: ModelRequestOptions) {
     return requestGeneration(config, buildImageReferencePromptText(prompt, references), options, references);
 }
@@ -81,7 +92,9 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
             count: Math.max(1, Math.min(15, Math.floor(Math.abs(Number(config.count)) || 1))),
             background: config.background,
         },
-    }, options);
+    }, options).finally(() => {
+        if (requestConfig.trialAccount) void refreshTrial(requestConfig.trialAccount, true);
+    });
     return result.map((dataUrl) => ({ id: nanoid(), dataUrl }));
 }
 

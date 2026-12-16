@@ -23,6 +23,7 @@ export type AgentModelSettings = {
  */
 export type ModelExecutionConfig = {
     groupId?: string;
+    trialAccount?: string;
     /**
      * 服务使用的模型名称，不含渠道分组标识。
      */

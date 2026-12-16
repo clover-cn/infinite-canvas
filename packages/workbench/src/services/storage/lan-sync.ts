@@ -1,4 +1,5 @@
 import localforage from "localforage";
+import type { TrialQuery } from "@infinite-canvas/shared/trial";
 import { createParser } from "eventsource-parser";
 import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
@@ -294,6 +295,26 @@ async function registerSharedProjects(accountId: string, workspaceId: string, pr
 }
 
 export function getLanSyncStatus() { return status; }
+
+export async function trialFetch(account: string, path: string, init: RequestInit, send?: (url: string, init: RequestInit) => Promise<Response>) {
+    if (localMode || !path.startsWith("/v1/trial/") || account !== status.cloudAccount?.id) throw new Error("请重新登录云账号。");
+    const session = await ensureFreshBrowserSession(authBridge, init.signal ?? undefined);
+    if (session.account.id !== account || status.cloudAccount?.id !== account) throw new Error("云账号已切换。");
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", "Bearer " + session.accessToken);
+    const url = session.address + path;
+    const options = { ...init, headers, credentials: "omit" as const, redirect: "error" as const };
+    if (send) return send(url, options);
+    return isNativeWorkbench() && network.request ? network.request(url, options, "model") : fetch(url, options);
+}
+
+export async function trialInfo<T>(account: string, action: TrialQuery): Promise<T> {
+    const response = localMode
+        ? await fetch("/api/lan/admin/trial/" + action, { headers: { "x-trial-account": account }, cache: "no-store" })
+        : await trialFetch(account, "/v1/trial/" + action, {});
+    if (!response.ok || account !== status.cloudAccount?.id) throw new Error("无法读取官方体验信息");
+    return response.json();
+}
 export function subscribeLanSyncStatus(listener: () => void) {
     observers.add(listener);
     return () => { observers.delete(listener); };

@@ -11,7 +11,7 @@ import { blobToDataUrl, readImageBlob } from "@workbench/services/image-storage"
 import { nextCanvasX } from "@infinite-canvas/shared/canvas/tools/tools";
 import type { CanvasAgentSnapshot } from "@workbench/lib/canvas/canvas-agent-ops";
 import { useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
-import { modelOptionLabel, selectableModelsByCapability, useConfigStore } from "@workbench/stores/use-config-store";
+import { modelOptionLabel, resolveModelForCapability, selectableModelsByCapability, useConfigStore } from "@workbench/stores/use-config-store";
 import { readWorkbenchStatus, type GenerationStatus } from "@workbench/services/generation-records";
 
 export const SITE_TOOL_NAMES = [
@@ -41,7 +41,10 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
             const { config } = useConfigStore.getState();
             const capabilities = input.capability ? [input.capability as "text" | "image" | "video" | "audio"] : ["text", "image", "video", "audio"] as const;
             const keyword = (input.keyword as string | undefined)?.toLowerCase();
-            return { models: capabilities.flatMap((capability) => selectableModelsByCapability(config, capability).map((id) => ({ id, capability, label: modelOptionLabel(config, id), selected: config[`${capability}Model`] === id }))).filter((model) => !keyword || model.label.toLowerCase().includes(keyword)) };
+            return { models: capabilities.flatMap((capability) => {
+                const selected = resolveModelForCapability(config, undefined, capability);
+                return selectableModelsByCapability(config, capability).map(id => ({ id, capability, label: modelOptionLabel(config, id), selected: selected === id }));
+            }).filter((model) => !keyword || model.label.toLowerCase().includes(keyword)) };
         }
         case "canvas_list_references": {
             if (!context.canvasSnapshot) throw new Error("CANVAS_NOT_OPEN");

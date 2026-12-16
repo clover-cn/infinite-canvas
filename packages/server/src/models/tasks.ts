@@ -5,7 +5,7 @@ import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { logger } from "../utils/logger.js";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
-import { executeModel, type RemoteVideo } from "./execute.js";
+import { executeModel, type RemoteVideo, type TrialRequest } from "./execute.js";
 
 type TaskRecord = { snapshot: ModelTask; fingerprint: string; remote?: RemoteVideo };
 type Worker = { controller: AbortController; started: Promise<void>; done: Promise<void> };
@@ -26,7 +26,7 @@ export class ModelTasks {
     private observers = new Map<string, Set<() => void>>();
     readonly ready: Promise<void>;
 
-    constructor(private storage: FsStorage) {
+    constructor(private storage: FsStorage, readonly trial?: TrialRequest) {
         this.ready = this.restore();
     }
 
@@ -99,7 +99,7 @@ export class ModelTasks {
             try {
                 await started;
                 if (request) {
-                    const result = await executeModel(this.storage, request, signal, onText, { taskId, track, onUpstream: (entry) => upstream.push(entry) });
+                    const result = await executeModel(this.storage, request, signal, onText, { trial: this.trial, taskId, track, onUpstream: (entry) => upstream.push(entry) });
                     await pendingWrite;
                     if (typeof result === "object" && "upstreamId" in result) {
                         record.remote = result;

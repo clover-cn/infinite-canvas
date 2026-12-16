@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 import { models } from "@workbench/services/api/models/runtime";
 import { requestAudioGeneration } from "@workbench/services/api/audio";
-import { requestEdit, requestGeneration } from "@workbench/services/api/image";
+import { requestEdit, requestGeneration, trialBatchIssue } from "@workbench/services/api/image";
 import { createVideoGenerationTask, isLocalVideoPending, isVideoTaskFailed, videoChannelFingerprint, waitForLocalVideo, waitForVideoGenerationTask } from "@workbench/services/api/video";
 import type { VideoGenerationResult, VideoGenerationTask } from "@workbench/services/api/models/types";
 import { storage } from "@workbench/services/storage/runtime";
@@ -224,6 +224,11 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             return;
         }
         const count = Math.max(1, Math.min(10, Number(activeConfig.count) || 1));
+        const issue = await trialBatchIssue(model, count);
+        if (issue) {
+            toast.error(issue, workbenchMessageOptions.error);
+            return;
+        }
         const log = buildImageLog(options.prompt, model, activeConfig, options.references, options.sessionId, count);
         options.onLog?.(log);
         if (models.tasks) log.tasks = log.slots.map((slot) => ({ taskId: slot.id }));

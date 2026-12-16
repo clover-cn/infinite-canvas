@@ -479,6 +479,16 @@ export class CloudSyncClient {
         return response.json() as Promise<T>;
     }
 
+    async trial(account: string, path: string, init: RequestInit) {
+        if (!account || this.session?.account.id !== account) throw new Error("官方体验账号已变更，请重新登录。");
+        await this.ensureFreshToken(init.signal ?? undefined);
+        const session = this.session;
+        if (session?.account.id !== account) throw new Error("官方体验账号已变更，请重新登录。");
+        const headers = new Headers(init.headers);
+        headers.set("Authorization", "Bearer " + session.accessToken);
+        return fetch(this.serviceUrl + path, { ...init, headers, redirect: "error" });
+    }
+
     /** 采集只使用当前账号，不读取工作区密钥，也不要求连接同步空间。 */
     async capture(account: string, room: string, action: string, data: unknown, signal: AbortSignal) {
         if (!/^[a-f0-9-]{36}$/.test(room) || !["events", "change", "reply"].includes(action)) {
