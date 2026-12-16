@@ -43,7 +43,9 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
     const visibleOptions = useMemo(() => keyword ? options.filter((model) => `${modelOptionName(model)} ${modelProviderLabel(config, model)}`.toLowerCase().includes(keyword)) : options, [config, keyword, options]);
     const current = value || "";
     const selected = current && options.includes(current) ? current : "";
-    const pickerPlaceholder = isTrialModel(current) ? "体验不可用，请检查登录或重选" : placeholder || "选择模型";
+    const pickerPlaceholder = isTrialModel(current)
+        ? (config.hideTrialModels && findGroupModel(config, current)?.model ? "官方模型已隐藏，请重选" : "体验不可用，请检查登录或重选")
+        : placeholder || "选择模型";
 
     useEffect(() => {
         const closeOtherPicker = (event: Event) => {
@@ -150,8 +152,8 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
                         className="h-8 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
                     />
                 </div>
-                {capability === "image" && official.length > 0 && <p className="border-b px-3 py-2 text-xs text-muted-foreground">
-                    官方体验每张 1 点，剩余 {available ?? "—"} 点。提示词和参考图将经云服务转发。
+                {capability === "image" && official.length > 0 && !config.hideTrialModels && <p className="border-b px-3 py-2 text-xs text-muted-foreground">
+                    官方体验每张 1 点，剩余 {available ?? "—"} 点。
                 </p>}
                 <div ref={list} role="listbox" aria-label="模型列表" className="thin-scrollbar max-h-[min(18rem,calc(var(--radix-popover-content-available-height)_-_5rem))] overflow-y-auto overscroll-contain p-1">
                     {visibleOptions.map((model, index) => (
@@ -180,6 +182,7 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
 }
 
 function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
+    if (capability === "image" && config.hideTrialModels && useTrialStore.getState().channels.length > 0) return "已隐藏官方体验模型，可在渠道设置中恢复或添加自定义渠道。";
     if (capability === "image" && !useTrialStore.getState().account) return "可添加自定义生图渠道，或登录云账号查看官方体验模型。";
     const label = capability ? modelCapabilityLabels[capability] : "";
     if (capability && config.models.length) return `请先在渠道里为${label}指定模型`;

@@ -52,6 +52,7 @@ export type AiConfig = {
     proxyEnabled: boolean;
     proxyUrl: string;
     autoFocusOnSelect: boolean;
+    hideTrialModels: boolean;
     generationOptions: GenerationOptions;
 };
 
@@ -92,6 +93,7 @@ export const defaultConfig: AiConfig = {
     proxyEnabled: false,
     proxyUrl: DEFAULT_LOCAL_PROXY_URL,
     autoFocusOnSelect: false,
+    hideTrialModels: false,
     generationOptions: defaultGenerationOptions,
 };
 
@@ -153,7 +155,7 @@ function localModels(config: AiConfig, capability?: ModelCapability) {
 
 export function selectableModelsByCapability(config: AiConfig, capability?: ModelCapability) {
     const local = localModels(config, capability);
-    return capability && capability !== "image" ? local : [...local, ...modelOptionsFromChannels(useTrialStore.getState().channels)];
+    return config.hideTrialModels || (capability && capability !== "image") ? local : [...local, ...modelOptionsFromChannels(useTrialStore.getState().channels)];
 }
 
 export function isTrialModel(value: string) {

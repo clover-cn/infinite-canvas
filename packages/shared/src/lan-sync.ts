@@ -16,6 +16,7 @@ export const appPreferencesSchema = z.object({
     audioModel: z.string(),
     canvasImageCount: z.string(),
     autoFocusOnSelect: z.boolean(),
+    hideTrialModels: z.boolean(),
     systemPrompt: z.string(),
     generationOptions: z.record(z.string(), z.array(z.object({ value: z.string(), label: z.string(), enabled: z.boolean(), custom: z.boolean().optional() }))),
 }).partial();

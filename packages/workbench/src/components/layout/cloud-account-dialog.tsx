@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { refreshTrial, useTrialStore } from "@workbench/stores/use-trial-store";
 import type { TrialEntry } from "@infinite-canvas/shared/trial";
-import { Cloud, Copy, KeyRound, LogOut, Monitor, Smartphone, User, X } from "lucide-react";
+import { ChevronDown, Cloud, Copy, KeyRound, LogOut, Monitor, RefreshCw, Smartphone, User, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -42,6 +42,7 @@ type CloudAccountDialogProps = {
 function TrialCredits({ account }: { account: string }) {
     const { balance, error, channels, account: current } = useTrialStore();
     const [expanded, setExpanded] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
     const [entries, setEntries] = useState<TrialEntry[] | null>();
     useEffect(() => { void refreshTrial(account); }, [account]);
     useEffect(() => {
@@ -54,20 +55,66 @@ function TrialCredits({ account }: { account: string }) {
         return () => { active = false; };
     }, [account, expanded, balance]);
     if (current !== account) return null;
-    return <section className="space-y-2 rounded-lg border p-3 text-xs text-muted-foreground">
-        <div className="flex items-center justify-between gap-2">
-            <strong className="text-sm font-medium text-foreground">体验点 · {balance?.available ?? "—"} 可用</strong>
-            <Button type="button" size="sm" variant="ghost" onClick={() => void refreshTrial(account)}>刷新</Button>
-            <Button type="button" size="sm" variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "收起" : "查看流水"}</Button>
+
+    const handleRefresh = async () => {
+        if (refreshing) return;
+        setRefreshing(true);
+        try {
+            await refreshTrial(account);
+        } finally {
+            setRefreshing(false);
+        }
+    };
+
+    return <section className="space-y-2.5 rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
+        <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1">
+                <div className="flex items-baseline gap-1.5">
+                    <span className="text-xs font-medium text-muted-foreground">体验点</span>
+                    <strong className="text-lg font-semibold leading-none tracking-tight text-foreground tabular-nums">{balance?.available ?? "—"}</strong>
+                    <span className="text-xs text-muted-foreground">可用</span>
+                </div>
+                {error
+                    ? <p role="alert" className="text-destructive">{error}</p>
+                    : balance && <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+                        <span>已用 {balance.spent} 点</span>
+                        {balance.frozen > 0 && <span className="text-amber-600 dark:text-amber-400">冻结 {balance.frozen} 点</span>}
+                        <span>· {channels.length ? "官方生图 1 点/张" : "暂无可用官方模型"}</span>
+                    </p>}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+                <Button type="button" size="icon-xs" variant="ghost" aria-label="刷新体验点" title="刷新体验点" disabled={refreshing} onClick={() => void handleRefresh()}>
+                    <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+                </Button>
+                <Button type="button" size="xs" variant="ghost" className="gap-1 px-2 text-muted-foreground hover:text-foreground" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                    <span>{expanded ? "收起" : "流水"}</span>
+                    <ChevronDown className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
+                </Button>
+            </div>
         </div>
-        {error || (balance && <p>冻结 {balance.frozen} 点 · 已用 {balance.spent} 点 · {channels.length ? "官方生图每张 1 点" : "暂无可用的官方模型"}</p>)}
-        {expanded && <div className="max-h-44 overflow-y-auto" role="status">
-            {entries === undefined ? "正在读取…" : !entries ? "流水读取失败" : !entries.length ? "暂无流水" : entries.map((row, i) =>
-                <div key={i} className="border-t py-2">
-                    <span className="float-right font-medium text-foreground">{row.state === "pending" ? `冻结 ${row.reserved}` : row.delta > 0 ? "+" + row.delta : row.delta} 点</span>
-                    <div className="break-all">{[row.pool, row.model, row.reason, row.state === "released" && "已释放"].filter(Boolean).join(" · ")}</div>
-                    <time>{new Date(row.time).toLocaleString()}</time>
-                </div>)}
+        {expanded && <div className="thin-scrollbar max-h-48 space-y-1 overflow-y-auto border-t pt-2" role="status">
+            {entries === undefined ? <p className="py-2 text-center">正在读取…</p>
+                : !entries ? <p className="py-2 text-center text-destructive">流水读取失败</p>
+                : !entries.length ? <p className="py-2 text-center">暂无流水</p>
+                : entries.map((row, i) => {
+                    const pending = row.state === "pending";
+                    const released = row.state === "released";
+                    const amount = pending ? `冻结 ${row.reserved} 点` : `${row.delta > 0 ? "+" : ""}${row.delta} 点`;
+                    const amountTone = pending
+                        ? "text-amber-600 dark:text-amber-400"
+                        : row.delta > 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : released
+                                ? "text-muted-foreground"
+                                : "text-foreground";
+                    return <div key={i} className="flex items-start justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-background/60">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="break-all font-medium text-foreground">{[row.pool, row.model, row.reason, released && "已释放"].filter(Boolean).join(" · ") || "体验点变动"}</div>
+                            <time className="block text-[11px] text-muted-foreground tabular-nums">{new Date(row.time).toLocaleString()}</time>
+                        </div>
+                        <span className={`shrink-0 font-medium tabular-nums ${amountTone}`}>{amount}</span>
+                    </div>;
+                })}
         </div>}
     </section>;
 }
