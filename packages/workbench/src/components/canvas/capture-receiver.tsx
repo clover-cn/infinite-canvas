@@ -1,5 +1,5 @@
-import { BrowserCapture } from "@workbench/services/browser-capture";
-import { peerLabels } from "@infinite-canvas/shared/peer";
+import { BrowserCapture, type CaptureTraffic } from "@workbench/services/browser-capture";
+import { TransferPath } from "../transfer-path";
 import { CloudSyncError } from "@workbench/services/cloud-collaboration";
 import { captureAddress, getLanSyncStatus, subscribeLanSyncStatus, waitForReconnect } from "@workbench/services/storage/lan-sync";
 import { storage } from "@workbench/services/storage/runtime";
@@ -61,6 +61,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
     const [cloudDevices, setCloudDevices] = useState<CaptureDevice[]>([]);
     const [directDevices, setDirectDevices] = useState<CaptureDevice[]>([]);
     const [lanDevices, setLanDevices] = useState<CaptureDevice[]>([]);
+    const [traffic, setTraffic] = useState<Record<string, CaptureTraffic>>({});
     const [open, setOpen] = useState(false);
     const [address, setAddress] = useState("");
     const [addresses, setAddresses] = useState<string[]>([]);
@@ -232,6 +233,15 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
         const controller = new AbortController();
         const stream = mode === "lan" && desktop && lanEnabled ? new EventSource(root + "/listen?" + new URLSearchParams(target)) : null;
         const inactive = () => controller.signal.aborted || session.signal.aborted;
+        // 路径变化不应刷新设备列表或重启生成结果的订阅。
+        function recordTraffic(device: string, next: CaptureTraffic) {
+            if (inactive()) return;
+            setTraffic(previous => {
+                const last = previous[device];
+                if (last?.route === next.route && last.direction === next.direction) return previous;
+                return { ...previous, [device]: next };
+            });
+        }
         function move(e: PointerEvent) {
             const target = e.target instanceof Element ? e.target : null;
             const rect = target?.closest("[data-canvas-viewport]")?.getBoundingClientRect();
@@ -313,7 +323,11 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                 if (!existing.length && targetNode) {
                     void executeCommand(nodeOpenPanel, { nodeId: targetNode.id }, { scope: view.scope, signal: session.signal, session }).catch(() => {});
                 }
-                if (local) await admin("/receipt", "POST", { ...receipt, nodeIds });
+                if (local) {
+                    await admin("/receipt", "POST", { ...receipt, nodeIds });
+                    const device = message.key.slice(0, -(message.transferId.length + 1));
+                    recordTraffic(device, { direction: "receive", route: "lan" });
+                }
                 toast.success("已接收手机素材");
                 return nodeIds;
             } catch (error) {
@@ -360,6 +374,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                 setCloud("ready");
             },
             receive,
+            traffic: recordTraffic,
             paired: () => handle({ type: "paired" }),
             changed: () => {
                 setCloudDevices(receiver.devices("cloud"));
@@ -411,6 +426,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
         return () => {
             controller.abort();
             stream?.close();
+            setTraffic({});
             window.removeEventListener("pointermove", move);
             window.removeEventListener("blur", clearCursor);
             document.documentElement.removeEventListener("pointerleave", clearCursor);
@@ -524,6 +540,11 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             } else {
                 setCloudDevices(await receiver.revoke(device.id, "cloud"));
             }
+            setTraffic(previous => {
+                const next = { ...previous };
+                delete next[device.id];
+                return next;
+            });
             toast.success(`已解除与「${device.name}」的配对`);
         } catch (error) {
             failed(error);
@@ -588,7 +609,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
             title="手机采集"
             description={canSwitchMode
                 ? "接收已配对手机发送的图片和文字，无需开启工作区同步。"
-                : "通过云端加密接收手机发送的图片和文字，无需开启工作区同步。"}
+                : "手机投送优先直连，无法直连时由云端加密中转。无需开启工作区同步。"}
             onClose={() => { setOpen(false); setQr(""); setDirectStep("qr"); }}
         >
             <div className="mt-4 space-y-4 text-sm">
@@ -687,7 +708,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                             <>
                                 <span className="flex items-center gap-1.5">
                                     <Cloud className="size-3.5 shrink-0" />
-                                    <span>云端投送</span>
+                                    <span>云端配对</span>
                                 </span>
                                 {cloudUnavailable ? (
                                     <span className="truncate text-destructive">{cloudUnavailable}</span>
@@ -910,6 +931,7 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                         <div className="space-y-2">
                             {devices.map(d => {
                                 const pushed = authorized.includes(d.id);
+                                const recent = traffic[d.id];
                                 return (
                                     <div key={d.id} className="rounded-xl border border-border/80 bg-muted/25 p-3 transition-colors">
                                         <div className="flex items-center justify-between gap-2">
@@ -918,9 +940,6 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                                                     <Smartphone className="size-3.5" />
                                                 </div>
                                                 <span className="truncate font-medium text-foreground">{d.name}</span>
-                                                {mode === "cloud" && cloud === "ready" && (
-                                                    <span className="shrink-0 text-xs text-muted-foreground">{peerLabels[receiver.route(d.id)]}</span>
-                                                )}
                                             </div>
                                             <Button
                                                 type="button"
@@ -934,6 +953,12 @@ export function CaptureReceiver({ session, view, title }: { session: CanvasSessi
                                                 解除配对
                                             </Button>
                                         </div>
+                                        {ready && (
+                                            <div role="status" className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+                                                <TransferPath label="当前通道" route={mode === "cloud" ? receiver.route(d.id) : "lan"} />
+                                                {recent && <TransferPath label={recent.direction === "receive" ? "最近接收" : "最近回传"} route={recent.route} />}
+                                            </div>
+                                        )}
                                         <label className="mt-2.5 flex cursor-pointer items-center justify-between gap-3 border-t border-border/50 pt-2.5 text-xs text-muted-foreground">
                                             <span>同步推送本画布生成结果与参数（用于手机预览挑图）</span>
                                             <Switch

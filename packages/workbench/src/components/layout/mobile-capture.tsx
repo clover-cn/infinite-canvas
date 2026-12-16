@@ -1,7 +1,7 @@
 import { nativeAppVersion, nativeDeviceDetails } from "@workbench/services/workbench-device";
 import { getLanSyncStatus, subscribeLanSyncStatus, waitForReconnect } from "@workbench/services/storage/lan-sync";
 import { cloudCaptureRequest, pairCloudCapture, watchCaptureResults, type CloudPeer } from "@workbench/services/capture-wire";
-import { peerLabels } from "@infinite-canvas/shared/peer";
+import type { TransferRoute } from "@infinite-canvas/shared/peer";
 import { CaptureDirect, captureQr, directLinks, subscribeCaptureRoute } from "@workbench/services/capture-direct";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { CloudSyncError } from "@workbench/services/cloud-collaboration";
@@ -24,6 +24,7 @@ import { network } from "@workbench/services/network/runtime";
 import { storage } from "@workbench/services/storage/runtime";
 import { nativeMediaUrl } from "@workbench/services/storage/mobile-media";
 import { CanvasDialog } from "../canvas/canvas-dialog";
+import { TransferPath } from "../transfer-path";
 
 type Device = { address: string; fingerprint: string; token: string } | (CloudPeer & { fingerprint: string });
 type Host = { fingerprint: string; name: string; lan?: Device; cloud?: CloudPeer & { fingerprint: string } };
@@ -34,12 +35,14 @@ const empty = (): Draft => ({ id: crypto.randomUUID(), text: "", photos: [] });
 /** 离线直连回执码有效倒计时（秒），与 WebView 底层 ICE 握手超时窗口匹配。 */
 const answerTimeoutSeconds = 25;
 
-async function request(device: Device, path: string, data?: object, photo?: Photo, session?: string, signal?: AbortSignal) {
-    if ("room" in device) return cloudCaptureRequest(device, path, data, photo, session, signal);
+async function request(device: Device, path: string, data?: object, photo?: Photo, session?: string,
+    signal?: AbortSignal, via?: (route: TransferRoute) => void) {
+    if ("room" in device) return cloudCaptureRequest(device, path, data, photo, session, signal, via);
     const headers = new Headers();
     if (device.token) headers.set("authorization", "Bearer " + device.token);
     if (session) headers.set("x-canvas-client-id", session);
     if (data || photo) headers.set("content-type", photo?.mime || "application/json");
+    via?.("lan");
     const response = await network.request!(device.address + "/api/lan/capture/" + path, {
         method: photo ? "PUT" : data ? "POST" : "GET", headers, body: data ? JSON.stringify(data) : undefined, signal,
     }, "lan-capture", { lanFingerprint: device.fingerprint, parts: photo ? [{ file: { collection: "images", key: photo.key } }] : undefined });
@@ -62,6 +65,7 @@ function formatShortTime(timestamp: number) {
 const ImageCompare = lazy(() => import("../canvas/image-compare"));
 
 function ResultPreview({ device, row, close }: { device: Device; row: CaptureResult; close: () => void }) {
+    const [source, setSource] = useState<TransferRoute>();
     const [index, setIndex] = useState(0);
     const [compare, setCompare] = useState(false);
     const [url, setUrl] = useState("");
@@ -69,7 +73,8 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
     const [scale, setScale] = useState(1);
     const [recommending, setRecommending] = useState(false);
     const image = row.images[index];
-    const read = async (slot: string, signal: AbortSignal) => (await request(device, "results/" + row.id + "/" + encodeURIComponent(slot), undefined, undefined, undefined, signal)).blob();
+    const read = async (slot: string, signal: AbortSignal, via?: (route: TransferRoute) => void) =>
+        (await request(device, "results/" + row.id + "/" + encodeURIComponent(slot), undefined, undefined, undefined, signal, via)).blob();
     const recommend = async (imageId: string) => {
         setRecommending(true);
         try {
@@ -86,7 +91,10 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
         setMissing(false);
         setUrl("");
         setScale(1);
-        void read(row.video ? "video" : image.id, controller.signal).then(blob => {
+        setSource(undefined);
+        void read(row.video ? "video" : image.id, controller.signal, route => {
+            if (!controller.signal.aborted) setSource(route);
+        }).then(blob => {
             if (!controller.signal.aborted) setUrl(local = URL.createObjectURL(blob));
         }).catch(() => { if (!controller.signal.aborted) setMissing(true); });
         return () => { controller.abort(); if (local) URL.revokeObjectURL(local); };
@@ -96,6 +104,7 @@ function ResultPreview({ device, row, close }: { device: Device; row: CaptureRes
     }))} close={() => setCompare(false)} apply={item => recommend(item.id)}/></Suspense>;
     return <CanvasDialog title={row.title} description={resultStatus(row) + " · " + formatShortTime(row.createdAt)} open onClose={close} width={640}>
         <div className="mt-3 space-y-3">
+            {source && !missing && <TransferPath label="原件回传" route={source} />}
             <div className="relative overflow-hidden rounded-xl border border-border/80 bg-muted/40">
                 <div className="max-h-[54dvh] min-h-[200px] overflow-auto">
                     {missing ? (
@@ -215,6 +224,7 @@ export function MobileCapture() {
     const device = preferCloud && cloud ? cloud : paired?.lan ?? cloud;
     const refreshVersion = useRef(0);
     const sending = useRef<AbortController | null>(null);
+    const [sent, setSent] = useState<{ host: string; session: string; route: TransferRoute }>();
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const [target, setTarget] = useState<CaptureTarget>();
     const [refreshingTarget, setRefreshingTarget] = useState(false);
@@ -553,9 +563,18 @@ export function MobileCapture() {
         if (item.host && item.host !== paired.fingerprint) throw new Error("请切换回原接收设备");
         if (item.target && item.target.projectId !== target.projectId) throw new Error("请先在原画布开启接收");
         const controller = sending.current = new AbortController();
+        setSent(undefined);
+        let lastRoute: TransferRoute | undefined;
+        const via = (route: TransferRoute) => {
+            if (controller.signal.aborted || route === lastRoute) return;
+            lastRoute = route;
+            setSent({ host: paired.fingerprint, session: target.captureSessionId, route });
+        };
         const deliver = async (route: Device) => {
+            // 照片按实际发送分片显示；纯文字按正文显示，不让探测或回执请求覆盖它。
             const submit = (path: string, data?: object, photo?: Photo) =>
-                request(route, path, data, photo, photo ? target.captureSessionId : undefined, controller.signal);
+                request(route, path, data, photo, photo ? target.captureSessionId : undefined, controller.signal,
+                    photo || (path === "transfers" && !item.photos.length) ? via : undefined);
             const current: CaptureTarget | null = await (await submit("target")).json();
             if (current?.captureSessionId !== target.captureSessionId || current.projectId !== target.projectId) {
                 throw new Error("接收画布已改变，请刷新后重试");
@@ -589,6 +608,9 @@ export function MobileCapture() {
             await save(rest);
             for (const photo of item.photos) await storage.images.removeItem(photo.key).catch(error);
             toast.success(`已送达「${target.title}」`);
+        } catch (error) {
+            setSent(undefined);
+            throw error;
         } finally {
             sending.current = null;
             setBusy(false);
@@ -596,7 +618,7 @@ export function MobileCapture() {
     }
 
     const hasDraftContent = draft.photos.length > 0 || draft.text.trim().length > 0;
-    const hostLabel = device ? ("room" in device ? peerLabels[route] : "局域网 · " + device.address.replace(/^https:\/\//, "")) : "";
+    const recent = sent && sent.host === paired?.fingerprint && sent.session === target?.captureSessionId ? sent.route : undefined;
     const draftSummary = [
         draft.photos.length ? `${draft.photos.length} 张图片` : "",
         draft.text.trim() ? "文字" : "",
@@ -716,7 +738,7 @@ export function MobileCapture() {
                 </Select>}
                 <div className="rounded-xl border border-border/80 bg-muted/35 p-3">
                     {device ? (
-                        <div className="flex items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2.5">
                             <div className="min-w-0 flex-1 space-y-0.5">
                                 <div className="flex items-center gap-2">
                                     <span className={cn(
@@ -727,10 +749,11 @@ export function MobileCapture() {
                                         {target?.title || "暂无接收画布"}
                                     </span>
                                 </div>
-                                <p className="truncate pl-4 font-mono text-xs text-muted-foreground">
-                                    {hostLabel}
-                                    {!target && " · 请在接收端开启接收"}
-                                </p>
+                                {!target ? (
+                                    <p className="pl-4 text-xs text-muted-foreground">请在接收端开启接收</p>
+                                ) : !("room" in device) && (
+                                    <p className="truncate pl-4 font-mono text-xs text-muted-foreground">{device.address.replace(/^https:\/\//, "")}</p>
+                                )}
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
                                 {scanner && (
@@ -749,6 +772,12 @@ export function MobileCapture() {
                                     刷新
                                 </Button>
                             </div>
+                            {target && (
+                                <div role="status" className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 pt-2.5">
+                                    <TransferPath label="当前通道" route={"room" in device ? route : "lan"} />
+                                    {recent && <TransferPath label={busy ? "正在发送" : "上次发送"} route={recent} />}
+                                </div>
+                            )}
                         </div>
                     ) : (
                         <div className="space-y-2.5">

@@ -1,5 +1,8 @@
 /** 只传输协商密文及能力，不公开 SDP、候选地址或工作区密钥。 */
 export type PeerRoute = "negotiating" | "lan" | "direct" | "cloud";
+export type TransferRoute = Exclude<PeerRoute, "negotiating">;
+export type DirectRoute = Exclude<TransferRoute, "cloud">;
+export type AssetDownload = { route: TransferRoute; active: boolean };
 export type PeerOptions = { stun?: string };
 export type PeerCapability = PeerOptions & { id: string; protocol: "canvas-peer-v1" };
 export type PeerDescription = { type: "offer" | "answer"; sdp: string };
@@ -14,6 +17,24 @@ export const peerLabels: Record<PeerRoute, string> = {
     direct: "P2P 直连",
     cloud: "云端传输",
 };
+
+/** 只观察素材正文；命中本地缓存、同步记录和上传备份都不覆盖上次下载。 */
+export async function observeAssetDownload(
+    transfer: (via: (route: TransferRoute) => void) => Promise<void>,
+    publish: (download?: AssetDownload) => void,
+) {
+    let route: TransferRoute | undefined;
+    try {
+        await transfer(next => {
+            route = next;
+            publish({ route: next, active: true });
+        });
+    } catch (error) {
+        if (route) publish();
+        throw error;
+    }
+    if (route) publish({ route, active: false });
+}
 
 // 仅接受单个 stun: 主机（可选端口）。不接受凭据、路径、查询参数或 TURN。
 export function stunAddress(value?: string) {

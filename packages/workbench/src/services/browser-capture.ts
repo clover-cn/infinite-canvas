@@ -1,4 +1,4 @@
-import type { PeerCapability } from "@infinite-canvas/shared/peer";
+import type { PeerCapability, TransferRoute } from "@infinite-canvas/shared/peer";
 import { CaptureDirect, captureQr } from "./capture-direct";
 import { createParser } from "eventsource-parser";
 import type { CaptureDevice, CaptureReceipt, CaptureResult, CaptureSelection, CaptureTarget, CaptureTransfer } from "@infinite-canvas/shared/capture";
@@ -12,11 +12,13 @@ type Peer = CaptureDevice & { token: string; login?: string };
 type Row = { devices: string[]; result: CaptureResult };
 type Upload = { parts: Uint8Array<ArrayBuffer>[]; size: number; key?: string; last?: { offset: number; part: string; saved: Promise<void> } };
 type Transfer = CaptureTransfer & { key: string; type: "transfer" };
+export type CaptureTraffic = { direction: "receive" | "return"; route: TransferRoute };
 type Hooks = {
     receive: (message: Transfer) => Promise<string[]>;
     select: (nodeId: string, image: CaptureResult["images"][number]) => void;
     paired: () => void;
     changed: () => void;
+    traffic: (device: string, activity: CaptureTraffic) => void;
     ready: () => void;
 };
 const invalid = "接收目标已改变，请刷新画布。";
@@ -104,7 +106,7 @@ export class BrowserCapture {
                     if (this.code?.id === id) this.code = undefined;
                     binding.hooks.paired();
                 } else binding.hooks.changed();
-            }, packet => this.handle(packet, id, binding.target, binding.hooks, binding.signal));
+            }, packet => this.handle(packet, id, binding.target, binding.hooks, binding.signal, "lan"));
             try {
                 const link = connect();
                 this.links.set(id, link);
@@ -213,12 +215,12 @@ export class BrowserCapture {
                         const options = this.capability;
                         if (!options || !login || !packet.offer || packet.session !== options.id || !this.online) throw new Error(invalid);
                         this.links.get(device)?.close();
-                        const link = new CaptureDirect(device, open => {
+                        const link: CaptureDirect = new CaptureDirect(device, open => {
                             if (!open && this.links.get(device) === link) this.links.delete(device);
                         }, async request => {
                             this.check();
                             if (!allowed() || !this.online || this.links.get(device) !== link) throw new Error(invalid);
-                            return this.handle(request, device, target, hooks, signal);
+                            return this.handle(request, device, target, hooks, signal, link.route === "lan" ? "lan" : "direct");
                         }, options, () => { if (!signal.aborted) hooks.changed(); });
                         this.links.set(device, link);
                         hooks.changed();
@@ -232,7 +234,7 @@ export class BrowserCapture {
                             throw error;
                         }
                     } else {
-                        answer = await this.handle(packet, device, target, hooks, signal);
+                        answer = await this.handle(packet, device, target, hooks, signal, "cloud");
                         if (packet.path === "results" && login && typeof RTCPeerConnection !== "undefined") {
                             answer = { ...answer, direct: this.capability };
                         }
@@ -246,8 +248,14 @@ export class BrowserCapture {
         await captureCall(this.room, "reply", { id, payload: encrypted }, signal);
     }
 
-    private async handle(packet: CapturePacket, device: string, target: CaptureTarget, hooks: Hooks, signal: AbortSignal) {
+    private async handle(packet: CapturePacket, device: string, target: CaptureTarget, hooks: Hooks, signal: AbortSignal, route: TransferRoute) {
         signal.throwIfAborted();
+        // 只记实际的内容分片，不让配对、轮询、保存回执或随后建好的直连改写路径。
+        const record = (direction: CaptureTraffic["direction"]) => {
+            if (signal.aborted) return;
+            if (!this.peers.some(p => p.id === device) && !this.links.get(device)?.open) return;
+            hooks.traffic(device, { direction, route });
+        };
         const { path, offset = 0 } = packet;
         if (path === "target") return { value: target };
         const valid = (id: string) => /^[a-f0-9-]{36}$/.test(id);
@@ -259,12 +267,14 @@ export class BrowserCapture {
             const last = this.uploads.get(name)?.last;
             if (last && last.offset === offset && last.part === packet.part) {
                 await last.saved;
+                record("receive");
                 return { value: { key: id } };
             }
             if (!offset) this.uploads.set(name, { parts: [], size: 0 });
             const upload = this.uploads.get(name);
             if (!upload || upload.size !== offset) throw new Error(invalid);
             const bytes = fromBase64Url(packet.part);
+            record("receive");
             upload.parts.push(bytes);
             upload.size += bytes.length;
             const save = async () => {
@@ -302,6 +312,7 @@ export class BrowserCapture {
             if (!keys.length && !transfer.text.trim()) throw new Error(invalid);
             signal.throwIfAborted();
             if (!this.peers.some(p => p.id === device) && !this.links.get(device)?.open) throw new Error(invalid);
+            if (!keys.length) record("receive");
             const work = hooks.receive({ ...transfer, type: "transfer", key, keys }).then(async nodeIds => {
                 const receipt = await storage.state.setItem(receiptKey, { transferId, nodeIds });
                 for (const id of transfer.keys) this.uploads.delete(device + ":" + id);
@@ -327,9 +338,14 @@ export class BrowserCapture {
         if (!key || !Number.isSafeInteger(offset) || offset < 0) throw new Error(invalid);
         const collection = slot === "video" ? "media" : "images";
         const slice = await captureMediaSlice(collection, key, offset, partBytes, signal);
-        if (slice) return { part: toBase64Url(slice.block), last: offset + slice.block.length >= slice.size, mime: slice.mime };
+        if (slice) {
+            record("return");
+            return { part: toBase64Url(slice.block), last: offset + slice.block.length >= slice.size, mime: slice.mime };
+        }
         const file = await storage[collection].getItem<Blob>(key);
         if (!file || offset >= file.size) throw new Error(invalid);
-        return { part: toBase64Url(await file.slice(offset, offset + partBytes).arrayBuffer()), last: offset + partBytes >= file.size, mime: file.type };
+        const part = toBase64Url(await file.slice(offset, offset + partBytes).arrayBuffer());
+        record("return");
+        return { part, last: offset + partBytes >= file.size, mime: file.type };
     }
 }

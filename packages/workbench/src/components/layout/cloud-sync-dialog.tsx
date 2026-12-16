@@ -1,4 +1,4 @@
-import { peerLabels } from "@infinite-canvas/shared/peer";
+import { TransferPath } from "../transfer-path";
 import { subscribeSyncPeer, syncPeerRoute } from "@workbench/services/peer-mesh";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
@@ -267,11 +267,6 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
                             {loggedIn
                                 ? `账号 @${account!.username}${personalQuotaBytes ? ` · 单区上限 ${formatQuotaBytes(personalQuotaBytes)}` : ""}`
                                 : showCollaboration ? "登录账号后自动同步个人空间，或通过协同码加入协作工作区。" : "登录账号后自动同步个人空间。"}
-                            {connected && (status.phase === "online" || status.phase === "syncing") && (
-                                <span className="inline-block whitespace-nowrap" title="素材下载优先使用可用直连，完整备份仍上传云端">
-                                    {" · "}{peerLabels[peerRoute]}
-                                </span>
-                            )}
                         </Dialog.Description>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -298,6 +293,17 @@ export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAc
 
                 {/* 主内容区 */}
                 <div className="mt-4 space-y-4">
+                    {loggedIn && connected && (status.phase === "online" || status.phase === "syncing") && (
+                        <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-3">
+                            <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                                <TransferPath label="可用通道" route={status.availableRoute ?? peerRoute} />
+                                {status.assetDownload && (
+                                    <TransferPath label={status.assetDownload.active ? "正在下载" : "上次下载"} route={status.assetDownload.route} />
+                                )}
+                            </div>
+                            <p className="text-xs leading-relaxed text-muted-foreground">素材下载优先直连，记录同步和素材备份始终走云端。</p>
+                        </div>
+                    )}
                     {loggedIn && !hostSharing && (cloudOffline || showPauseFallback) && (
                         <div className="flex flex-wrap items-center justify-end gap-2">
                             {cloudOffline && (

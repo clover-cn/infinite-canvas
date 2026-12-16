@@ -3,6 +3,7 @@ import { createParser } from "eventsource-parser";
 import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
+import { observeAssetDownload, type AssetDownload, type DirectRoute } from "@infinite-canvas/shared/peer";
 import {
     cloudSharedSyncCollections,
     cloudResetGeneration,
@@ -76,6 +77,8 @@ type Connection = LanConnection | CloudWorkspaceConnection;
 export type LocalCloudState = {
     phase: CloudPhase;
     syncStage?: CloudSyncStage;
+    assetDownload?: AssetDownload;
+    availableRoute?: DirectRoute;
     address?: string;
     serviceUrl: string;
     error?: string;
@@ -110,6 +113,8 @@ type Status = {
     address?: string;
     phase: CloudPhase;
     cloudSyncStage?: CloudSyncStage;
+    assetDownload?: AssetDownload;
+    availableRoute?: DirectRoute;
     error?: string;
     hostSharing?: boolean;
     hostAddress?: string;
@@ -313,6 +318,8 @@ export function receiveLocalLanState(state: LocalLanState) {
         address: cloudActive ? state.cloud!.address : lanActive ? state.client.address : undefined,
         phase: cloudActive ? state.cloud!.phase : lanActive ? state.client.phase : "idle",
         cloudSyncStage: cloudActive ? state.cloud!.syncStage : undefined,
+        assetDownload: cloudActive ? state.cloud!.assetDownload : undefined,
+        availableRoute: cloudActive ? state.cloud!.availableRoute : undefined,
         error: cloudActive ? state.cloud!.error : lanActive ? state.client.error : undefined,
         hostSharing: state.sharing,
         hostAddress: state.hostAddress,
@@ -368,6 +375,7 @@ function publish(phase: Status["phase"], error?: string, syncStage?: CloudSyncSt
         phase,
         error,
         cloudSyncStage: phase === "syncing" ? syncStage ?? status.cloudSyncStage : undefined,
+        assetDownload: current?.kind === "cloud" && (phase === "syncing" || phase === "online") ? status.assetDownload : undefined,
         cloudAccount: cloudAccountSession?.account ?? null,
         cloudWorkspaces,
         cloudActiveWorkspaceId: current?.kind === "cloud" ? current.workspaceId : undefined,
@@ -1667,7 +1675,14 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                     const previousFailure = failedFiles.get(id);
                     if (previousFailure) throw previousFailure;
                     try {
-                        await api.asset(base[target.collection], target, direction, collection, signal);
+                        await observeAssetDownload(
+                            via => api.asset(base[target.collection], target, direction, collection, signal, via),
+                            assetDownload => {
+                                if (signal.aborted || current !== connection) return;
+                                status = { ...status, assetDownload };
+                                observers.forEach(listener => listener());
+                            },
+                        );
                     } catch (error) {
                         if (error instanceof Error) failedFiles.set(id, error);
                         throw error;

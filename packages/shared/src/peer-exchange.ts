@@ -1,6 +1,6 @@
 import { cloudCipherBlockBytes } from "./cloud-sync.js";
 import type {
-    PeerAsset, PeerCapability, PeerFeedback, PeerFrame, PeerNotice, PeerPort, PeerRegistration,
+    DirectRoute, PeerAsset, PeerCapability, PeerFeedback, PeerFrame, PeerNotice, PeerPort, PeerRegistration,
 } from "./peer.js";
 
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -20,16 +20,23 @@ export type PeerEffects = {
     key(epoch: number): Bytes | undefined;
     signal(registration: PeerRegistration): Promise<{ peers?: string[] }>;
     read(query: PeerFrame, length: number): Promise<Bytes | undefined>;
+    linksChanged?(): void;
 };
 
 /** 只负责一次 SSE 身份的协议状态，不持有全局状态，不与浏览器或磁盘直接交互。 */
 export class PeerExchange {
-    private readonly online = new Set<string>();
+    private readonly online = new Map<string, DirectRoute>();
     private readonly pending = new Map<string, Pending>();
     private readonly served = new Map<string, { peer: string; slot: string; offset: number; bytes: number; epoch: number }>();
     private readonly gone = new Set<string>();
     private current?: { id: string; send: PeerPort };
     constructor(private self: PeerCapability, private scope: [string, string, number, number], private io: PeerEffects) {}
+
+    /** 桌面可能只有另一个工作台窗口承载直连，所有窗口都应看到可用的连接。 */
+    get availableRoute(): DirectRoute | undefined {
+        if (!this.online.size) return;
+        return [...this.online.values()].includes("lan") ? "lan" : "direct";
+    }
 
     attach(send: PeerPort) {
         this.detach();
@@ -44,7 +51,7 @@ export class PeerExchange {
     }
 
     private drop(peer: string) {
-        this.online.delete(peer);
+        if (this.online.delete(peer)) this.io.linksChanged?.();
         for (const [id, row] of this.served) if (row.peer === peer) this.served.delete(id);
         for (const pending of this.pending.values()) if (pending.peer === peer) pending.done();
     }
@@ -54,7 +61,10 @@ export class PeerExchange {
         if (!active) return;
         this.current = undefined;
         for (const pending of this.pending.values()) pending.done();
-        this.online.clear();
+        if (this.online.size) {
+            this.online.clear();
+            this.io.linksChanged?.();
+        }
         this.served.clear();
         this.gone.clear();
         active.send({ type: "close", scope: active.id });
@@ -92,8 +102,10 @@ export class PeerExchange {
         const { id, send } = active;
         const { peer } = message;
         if (message.type === "route") {
-            if (message.route === "lan" || message.route === "direct") this.online.add(peer);
-            else this.drop(peer);
+            if (message.route === "lan" || message.route === "direct") {
+                this.online.set(peer, message.route);
+                this.io.linksChanged?.();
+            } else this.drop(peer);
             return;
         }
         if (message.type === "description") {
@@ -163,9 +175,9 @@ export class PeerExchange {
 
     /** 以接收方实际写完一块为下一次读取的条件；失败不复用部分写入的文件。 */
     async pull(slot: string, remote: PeerAsset, stop: Cancel,
-        stage: (write: (append: (data: Bytes) => Promise<void>) => Promise<void>) => Promise<void>) {
+        stage: (write: (append: (data: Bytes) => Promise<void>) => Promise<void>, route: DirectRoute) => Promise<void>) {
         if (!remote.bytes) return false;
-        for (const peer of [...this.online]) {
+        for (const peer of [...this.online.keys()]) {
             stop.throwIfAborted();
             try {
                 const id = this.io.uuid();
@@ -173,7 +185,9 @@ export class PeerExchange {
                     type: "get", id, slot, bytes: remote.bytes, epoch: remote.keyEpoch, offset,
                 }, stop);
                 const first = await read(0);
-                if (!first) continue;
+                // 以交付首个有效分块的设备为准，不能用所有在线连接中优先级最高的那条。
+                const route = this.online.get(peer);
+                if (!first || !route) continue;
                 await stage(async append => {
                     for (let offset = 0; offset < remote.bytes; offset += cloudCipherBlockBytes) {
                         stop.throwIfAborted();
@@ -183,7 +197,7 @@ export class PeerExchange {
                         await append(part);
                     }
                     stop.throwIfAborted();
-                });
+                }, route);
                 return true;
             } catch {
                 stop.throwIfAborted();

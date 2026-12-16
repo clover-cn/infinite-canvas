@@ -1,6 +1,6 @@
 import type { LanSyncCollection, LanSyncMedia, LanSyncRow } from "@infinite-canvas/shared/lan-sync";
 import { PeerExchange } from "@infinite-canvas/shared/peer-exchange";
-import type { PeerCapability, PeerNotice } from "@infinite-canvas/shared/peer";
+import type { PeerCapability, PeerNotice, TransferRoute } from "@infinite-canvas/shared/peer";
 import { PeerMesh } from "./peer-mesh";
 import { lanMediaReferences, lanSyncCollectionSchema } from "@infinite-canvas/shared/lan-sync";
 import {
@@ -616,7 +616,8 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
         if (peers) sources = index;
     }
 
-    async function asset(storage: StorageCollection, target: LanSyncMedia, direction: "push" | "pull", sourceCollection: LanSyncCollection, signal: AbortSignal) {
+    async function asset(storage: StorageCollection, target: LanSyncMedia, direction: "push" | "pull",
+        sourceCollection: LanSyncCollection, signal: AbortSignal, via: (route: TransferRoute) => void) {
         const native = isNativeWorkbench();
         const context = await slotFor("asset", target.collection, target.key);
         const path = `/workspaces/${workspaceId}/assets/${context}`;
@@ -629,8 +630,9 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
             const keys = dataKeys.get(remote.keyEpoch);
             if (!keys) throw new CloudSyncError(409, "素材密钥已更新，正在重新获取。", "KEY_EPOCH_CHANGED");
             if (peers && typeof navigator.storage?.getDirectory === "function") {
-                const received = await peers.pull(context, remote, signal, write =>
-                    temporaryFile(out => write(block => out.write(block)), async file => {
+                const received = await peers.pull(context, remote, signal, (write, route) => {
+                    via(route);
+                    return temporaryFile(out => write(block => out.write(block)), async file => {
                         if (file.size !== remote.bytes) throw new Error("素材下载不完整。");
                         signal.throwIfAborted();
                         const media = file.slice(0, file.size, remote.mime);
@@ -641,10 +643,12 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
                             signal.throwIfAborted();
                             await storage.setItem(target.key, detached);
                         }
-                    }));
+                    });
+                });
                 if (received) return;
             }
             signal.throwIfAborted();
+            via("cloud");
             if (native && network.request) {
                 const response = await network.request(remote.url, { signal }, "cloud-asset", {
                     destination: target,

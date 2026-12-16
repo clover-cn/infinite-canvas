@@ -3,7 +3,7 @@ import { cloudServerAddress } from "./cloud-runtime";
 import { captureCall, getLanSyncStatus } from "./storage/lan-sync";
 import { storage } from "./storage/runtime";
 import { CaptureDirect, captureRouteChanges, directLinks } from "./capture-direct";
-import type { PeerCapability } from "@infinite-canvas/shared/peer";
+import type { PeerCapability, TransferRoute } from "@infinite-canvas/shared/peer";
 import type { CaptureResult, CaptureTarget, CaptureTransfer } from "@infinite-canvas/shared/capture";
 
 export type CloudPeer = { room: string; id: string; account: string; address: string; token: string };
@@ -28,10 +28,11 @@ function check(peer: CloudPeer) {
     if (!peer.address || !peer.account || peer.address !== cloudServerAddress() || peer.account !== getLanSyncStatus().cloudAccount?.id) throw new Error("请在两端登录同一云服务的同一账号。");
 }
 
-async function exchange(peer: CloudPeer, packet: CapturePacket, signal?: AbortSignal) {
+async function exchange(peer: CloudPeer, packet: CapturePacket, signal?: AbortSignal, via?: (route: TransferRoute) => void) {
     const link = directLinks.get(peer.id);
     if (peer.token) check(peer);
     if (link?.open && packet.path !== "pair" && packet.path !== "direct") {
+        via?.(link.route === "lan" ? "lan" : "direct");
         try { return await link.exchange(packet, signal); }
         catch (error) {
             signal?.throwIfAborted();
@@ -43,6 +44,7 @@ async function exchange(peer: CloudPeer, packet: CapturePacket, signal?: AbortSi
     const id = crypto.randomUUID();
     const context = peer.room + ":" + peer.id + ":" + id;
     const payload = await seal(peer.token, context, packet);
+    via?.("cloud");
     const response = await captureCall<{ payload: string; version: number }>(peer.room, "send", { id, device: peer.id, payload }, signal);
     check(peer);
     const answer = await unseal<Answer>(peer.token, context + ":reply", response.payload);
@@ -61,25 +63,26 @@ export async function pairCloudCapture(raw: string, answerSdp?: string) {
     return { ...peer, token: answer.value, fingerprint: room };
 }
 
-export async function cloudCaptureRequest(peer: CloudPeer, path: string, data?: object, photo?: { key: string; mime: string }, session?: string, signal?: AbortSignal) {
+export async function cloudCaptureRequest(peer: CloudPeer, path: string, data?: object, photo?: { key: string; mime: string },
+    session?: string, signal?: AbortSignal, via?: (route: TransferRoute) => void) {
     if (photo) {
         const blob = await storage.images.getItem<Blob>(photo.key);
         if (!blob?.size) throw new Error("待发送图片已失效");
         for (let offset = 0; offset < blob.size; offset += partBytes) {
             const part = toBase64Url(await blob.slice(offset, offset + partBytes).arrayBuffer());
             const last = offset + partBytes >= blob.size;
-            const answer = await exchange(peer, { path, session, offset, part, mime: photo.mime, last }, signal);
+            const answer = await exchange(peer, { path, session, offset, part, mime: photo.mime, last }, signal, via);
             if (last) return Response.json(answer.value);
         }
     }
     if (path.startsWith("results/")) {
         let offset = 0;
-        const first = await exchange(peer, { path, offset }, signal);
+        const first = await exchange(peer, { path, offset }, signal, via);
         if (!first.part) throw new Error("原件已失效");
         const mime = first.mime ?? "application/octet-stream";
         return new Response(new ReadableStream<Uint8Array<ArrayBuffer>>({
             async pull(out) {
-                const answer = offset === 0 ? first : await exchange(peer, { path, offset }, signal);
+                const answer = offset === 0 ? first : await exchange(peer, { path, offset }, signal, via);
                 if (!answer.part) throw new Error("原件已失效");
                 const bytes = fromBase64Url(answer.part);
                 offset += bytes.byteLength;
@@ -88,7 +91,7 @@ export async function cloudCaptureRequest(peer: CloudPeer, path: string, data?: 
             },
         }), { headers: { "Content-Type": mime } });
     }
-    const answer = await exchange(peer, { path, data: data as CaptureTransfer }, signal);
+    const answer = await exchange(peer, { path, data: data as CaptureTransfer }, signal, via);
     return Response.json(answer.value ?? null);
 }
 

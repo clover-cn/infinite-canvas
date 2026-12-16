@@ -1,5 +1,8 @@
 import { PeerExchange } from "@infinite-canvas/shared/peer-exchange";
-import type { PeerCapability, PeerFeedback, PeerNotice, PeerPort } from "@infinite-canvas/shared/peer";
+import {
+    observeAssetDownload, type AssetDownload, type DirectRoute, type PeerCapability,
+    type PeerFeedback, type PeerNotice, type PeerPort, type TransferRoute,
+} from "@infinite-canvas/shared/peer";
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open, rm, stat } from "node:fs/promises";
@@ -71,6 +74,8 @@ import {
 export type CloudClientStatus = {
     phase: CloudPhase;
     syncStage?: CloudSyncStage;
+    assetDownload?: AssetDownload;
+    availableRoute?: DirectRoute;
     address?: string;
     serviceUrl: string;
     error?: string;
@@ -365,6 +370,7 @@ export class CloudSyncClient {
     private hasLegacyPairing = false;
     private phase: CloudPhase = "idle";
     private syncStage?: CloudSyncStage;
+    private assetDownload?: AssetDownload;
     private error?: string;
     private controller?: AbortController;
     private generation = 0;
@@ -404,6 +410,8 @@ export class CloudSyncClient {
         return {
             phase: this.phase,
             syncStage: this.syncStage,
+            assetDownload: this.assetDownload,
+            availableRoute: this.peers?.availableRoute,
             address: this.activeWorkspaceId ? this.serviceUrl : undefined,
             serviceUrl: this.serviceUrl,
             error: this.error,
@@ -429,6 +437,7 @@ export class CloudSyncClient {
         this.phase = phase;
         this.error = error;
         this.syncStage = syncStage;
+        if (phase !== "syncing" && phase !== "online") this.assetDownload = undefined;
         this.emit();
     }
 
@@ -1107,6 +1116,7 @@ export class CloudSyncClient {
         const generation = this.generation;
         const exchange = new PeerExchange(capability, [workspaceId, accountId, currentEpoch, generation], {
             uuid: randomUUID,
+            linksChanged: () => this.emit(),
             pack: value => new TextEncoder().encode(JSON.stringify(value)),
             unpack: bytes => JSON.parse(new TextDecoder().decode(bytes)),
             seal: aesGcmEncrypt,
@@ -1411,7 +1421,8 @@ export class CloudSyncClient {
         return entries;
     }
 
-    private async transferAsset(workspaceId: string, ring: WorkspaceKeyRing, target: LanSyncMedia, direction: "push" | "pull", signal: AbortSignal, generation: number) {
+    private async transferAsset(workspaceId: string, ring: WorkspaceKeyRing, target: LanSyncMedia, direction: "push" | "pull",
+        signal: AbortSignal, generation: number, via: (route: TransferRoute) => void) {
         const context = createHmac("sha256", ring.slotKey).update(JSON.stringify(["asset", target.collection, target.key])).digest("hex");
         const route = `/workspaces/${workspaceId}/assets/${context}`;
         if (this.peers && this.keyRing === ring) this.peerAssets.set(context, target);
@@ -1429,7 +1440,8 @@ export class CloudSyncClient {
             const encryptedTemp = path.join(tempDir, `${randomUUID()}.enc`);
             const plainTemp = path.join(tempDir, `${randomUUID()}.bin`);
             try {
-                const received = this.keyRing === ring && await this.peers?.pull(context, remote, signal, async write => {
+                const received = this.keyRing === ring && await this.peers?.pull(context, remote, signal, async (write, source) => {
+                    via(source);
                     const out = await open(plainTemp, "wx", 0o600);
                     try {
                         await write(block => out.writeFile(block));
@@ -1438,6 +1450,7 @@ export class CloudSyncClient {
                 });
                 signal.throwIfAborted();
                 if (!received) {
+                    via("cloud");
                     await downloadEncryptedFile(remote.url, encryptedTemp, remote.bytes, signal);
                     await cryptDiskFile(encryptedTemp, plainTemp, remote.bytes, keys.mediaKey, context, false, signal);
                 }
@@ -1579,7 +1592,14 @@ export class CloudSyncClient {
             for (const target of lanMediaReferences(collection, value)) {
                 const id = JSON.stringify([direction, target.collection, target.key]);
                 if (transferred.has(id)) continue;
-                await this.transferAsset(workspaceId, ring, target, direction, signal, generation);
+                await observeAssetDownload(
+                    via => this.transferAsset(workspaceId, ring, target, direction, signal, generation, via),
+                    download => {
+                        if (signal.aborted || this.controller?.signal !== signal) return;
+                        this.assetDownload = download;
+                        this.emit();
+                    },
+                );
                 transferred.add(id);
             }
         };
