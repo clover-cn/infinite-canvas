@@ -999,6 +999,7 @@ test("对话模型错误保留参数与嵌套诊断，排除密钥、请求头�
 
 test("音频执行入口校验脚本能力、原生占位符大小和日志脱敏", async () => {
     const clone = builtinCallScripts.find((script) => script.id === "mimo-voiceclone")!;
+    const mimoTts = builtinCallScripts.find((script) => script.id === "mimo-tts")!;
     const speech = builtinCallScripts.find((script) => script.id === "openai-audio")!;
     const trace: unknown[] = [];
     const run = (script: CallScript, audios: string[]): ModelRun & { action: "audio" } => ({
@@ -1027,6 +1028,7 @@ test("音频执行入口校验脚本能力、原生占位符大小和日志脱�
         },
     };
     await assert.rejects(executeModel(run(speech, [audioData]), host), { code: "MODEL_AUDIO_REFERENCE_UNSUPPORTED" });
+    await assert.rejects(executeModel(run(mimoTts, [audioData]), host), { code: "MODEL_AUDIO_REFERENCE_UNSUPPORTED" });
     await assert.rejects(executeModel(run(clone, []), host), { code: "MODEL_AUDIO_REFERENCE_REQUIRED" });
     await assert.rejects(executeModel(run(clone, [audioData]), {
         ...host, toDataUrl: async () => "data:audio/wav;base64,__canvas_media_token__", base64Length: () => 10 * 1024 * 1024 + 4,

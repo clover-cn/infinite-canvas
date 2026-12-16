@@ -54,9 +54,9 @@ return "data:audio/wav;base64," + data;`),
 export const mimoTts: CallScript = {
     id: "mimo-tts",
     name: "MiMo TTS",
-    description: "专用于 mimo-tts 系列模型，支持预置音色、声音设计和声音克隆。",
+    description: "专用于 mimo-tts 系列模型，不支持参考音频。",
     capability: "audio",
-    audioReference: "optional",
+    audioReference: "none",
     source: createCallScriptSource("audio", String.raw`const {
     model,
     prompt,
