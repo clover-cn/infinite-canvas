@@ -66,28 +66,11 @@ function TrialCredits({ account }: { account: string }) {
         }
     };
 
-    return <section className="space-y-2.5 rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
-        <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 space-y-1">
-                <div className="flex items-baseline gap-1.5">
-                    <span className="text-xs font-medium text-muted-foreground">生图体验点</span>
-                    <strong className="text-lg font-semibold leading-none tracking-tight text-foreground tabular-nums">{balance?.available ?? "—"}</strong>
-                    <span className="text-xs text-muted-foreground">可用</span>
-                </div>
-                <div className="flex flex-wrap items-baseline gap-1.5">
-                    <span className="font-medium">文本与音频</span>
-                    <strong className="text-lg leading-none text-foreground tabular-nums">{balance?.tokenBalance?.toLocaleString() ?? "—"}</strong>
-                    <span>token 可用</span>
-                </div>
-                {error
-                    ? <p role="alert" className="text-destructive">{error}</p>
-                    : balance && <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
-                        <span>已用 {balance.spent} 点 · {balance.tokenSpent?.toLocaleString() ?? "—"} token</span>
-                        {balance.frozen > 0 && <span className="text-amber-600 dark:text-amber-400">冻结 {balance.frozen} 点</span>}
-                        {!channels.length && <span>暂无可用官方模型</span>}
-                        {channels.some(channel => channel.groups[0]?.models[0]?.capability === "image") && <span>· 官方生图 1 点/张</span>}
-                    </p>}
-            </div>
+    const hasImagePool = channels.some(channel => channel.groups[0]?.models[0]?.capability === "image");
+
+    return <section className="space-y-3 rounded-xl border border-border/60 bg-muted/30 p-3.5 text-xs text-muted-foreground">
+        <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-foreground">官方体验额度</span>
             <div className="flex shrink-0 items-center gap-1">
                 <Button type="button" size="icon-xs" variant="ghost" aria-label="刷新额度" title="刷新额度" disabled={refreshing} onClick={() => void handleRefresh()}>
                     <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -98,10 +81,39 @@ function TrialCredits({ account }: { account: string }) {
                 </Button>
             </div>
         </div>
-        {expanded && <div className="thin-scrollbar max-h-48 space-y-1 overflow-y-auto border-t pt-2" role="status">
-            {entries === undefined ? <p className="py-2 text-center">正在读取…</p>
-                : !entries ? <p className="py-2 text-center text-destructive">流水读取失败</p>
-                : !entries.length ? <p className="py-2 text-center">暂无流水</p>
+        <div className="grid grid-cols-2 gap-2">
+            <div className="min-w-0 space-y-1 rounded-lg border border-border/50 bg-background/60 px-2.5 py-2">
+                <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                    <span>生图体验点</span>
+                    {hasImagePool && <span className="shrink-0">1 点/张</span>}
+                </div>
+                <div className="flex flex-wrap items-baseline gap-x-1">
+                    <strong className="text-base font-semibold leading-tight tracking-tight text-foreground tabular-nums">{balance?.available?.toLocaleString() ?? "—"}</strong>
+                    <span className="text-[11px] text-muted-foreground">点可用</span>
+                </div>
+                {balance && <p className="truncate text-[11px] tabular-nums text-muted-foreground">
+                    已用 {balance.spent.toLocaleString()} 点
+                    {balance.frozen > 0 && <span className="ml-1.5 text-amber-600 dark:text-amber-400">冻结 {balance.frozen}</span>}
+                </p>}
+            </div>
+            <div className="min-w-0 space-y-1 rounded-lg border border-border/50 bg-background/60 px-2.5 py-2">
+                <div className="text-[11px] text-muted-foreground">文本与音频</div>
+                <div className="flex flex-wrap items-baseline gap-x-1">
+                    <strong className="text-base font-semibold leading-tight tracking-tight text-foreground tabular-nums">{balance?.tokenBalance?.toLocaleString() ?? "—"}</strong>
+                    <span className="text-[11px] text-muted-foreground">token</span>
+                </div>
+                {balance && <p className="truncate text-[11px] tabular-nums text-muted-foreground">
+                    已用 {balance.tokenSpent?.toLocaleString() ?? "—"} token
+                </p>}
+            </div>
+        </div>
+        {error
+            ? <p role="alert" className="text-[11px] text-destructive">{error}</p>
+            : !channels.length && <p className="text-[11px] text-muted-foreground">暂无可用官方模型</p>}
+        {expanded && <div className="thin-scrollbar max-h-48 divide-y divide-border/50 overflow-y-auto border-t border-border/60 pt-1.5 pr-1" role="status">
+            {entries === undefined ? <p className="py-3 text-center">正在读取…</p>
+                : !entries ? <p className="py-3 text-center text-destructive">流水读取失败</p>
+                : !entries.length ? <p className="py-3 text-center">暂无流水</p>
                 : entries.map((row, i) => {
                     const pending = row.state === "pending";
                     const released = row.state === "released";
@@ -115,12 +127,12 @@ function TrialCredits({ account }: { account: string }) {
                             : released
                                 ? "text-muted-foreground"
                                 : "text-foreground";
-                    return <div key={i} className="flex items-start justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-background/60">
+                    return <div key={i} className="flex items-start justify-between gap-3 py-2">
                         <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="break-all font-medium text-foreground">{[row.pool, row.model, row.reason, released && (token ? "未扣费" : "已释放")].filter(Boolean).join(" · ") || "额度变动"}</div>
-                            {row.textUsage && <p className="text-muted-foreground">输入 {row.textUsage.input}{row.textUsage.inputEstimated && "（估算）"} · 输出 {row.textUsage.output} token{row.textUsage.estimated && "（估算）"}</p>}
-                            {row.kind === "audio" && <p className="text-muted-foreground">朗读 {row.tokens} token</p>}
-                            <time className="block text-[11px] text-muted-foreground tabular-nums">{new Date(row.time).toLocaleString()}</time>
+                            {row.textUsage && <p className="text-[11px] text-muted-foreground tabular-nums">输入 {row.textUsage.input}{row.textUsage.inputEstimated && "（估算）"} · 输出 {row.textUsage.output} token{row.textUsage.estimated && "（估算）"}</p>}
+                            {row.kind === "audio" && <p className="text-[11px] text-muted-foreground tabular-nums">朗读 {row.tokens} token</p>}
+                            <time className="block text-[11px] text-muted-foreground/80 tabular-nums">{new Date(row.time).toLocaleString()}</time>
                         </div>
                         <span className={`shrink-0 font-medium tabular-nums ${amountTone}`}>{amount}</span>
                     </div>;
@@ -247,8 +259,8 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                 ) : !availability.enabled ? (
                     <p className="text-sm text-muted-foreground" role="status">云服务当前未开放协同登录，本机功能可继续正常使用。</p>
                 ) : loggedIn ? (
-                    <div className="space-y-4">
-                        <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-sm">
+                    <div className="space-y-3">
+                        <div className="space-y-1 rounded-xl border border-border/60 bg-muted/30 p-3.5 text-sm">
                             <p className="font-medium text-foreground">用户名：{account!.username}</p>
                             <p className="text-xs text-muted-foreground">
                                 {status.kind === "cloud" && status.cloudWorkspace
