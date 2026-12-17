@@ -30,18 +30,22 @@ function prepare(data, limits) {
     const chat = protocol === "chat-completions";
     const messages = google ? body.contents : protocol === "responses" ? body.input : body.messages;
     if ((!Array.isArray(messages) && typeof messages !== "string") || !messages.length || body.previous_response_id ||
-        body.conversation || body.background || body.cachedContent || body.cached_content || body.n && body.n !== 1) {
+        body.conversation || body.background || body.cachedContent || body.cached_content || body.prompt || (body.n != null && body.n !== 1)) {
         throw new TrialError(400, "请提交完整的单条文本生成请求。");
     }
     if (body.tools != null && (!Array.isArray(body.tools) || body.tools.some(tool =>
-        !limits.tools || (google ? !Array.isArray(tool.functionDeclarations) || Object.keys(tool).length !== 1
+        !limits.tools || !tool || (google ? !Array.isArray(tool.functionDeclarations) || Object.keys(tool).length !== 1
             : protocol === "anthropic" ? !tool.name || tool.type : tool.type !== "function")))) {
         throw new TrialError(400, "此模型不支持所请求的工具，请选择支持工具调用的文本模型。");
     }
     // 文字预估包含历史消息、指令和工具定义，不把图片编码算成文字。
     const input = tokens(JSON.stringify(body, (key, value) => {
-        if (["image_url", "inlineData", "inline_data", "fileData", "file_data"].includes(key) ||
-            ["image", "input_image", "image_url"].includes(value?.type)) {
+        const media = google && ["inlineData", "inline_data", "fileData", "file_data"].includes(key);
+        if (["input_audio", "input_file", "document"].includes(value?.type) ||
+            media && !String(value?.mimeType ?? value?.mime_type).startsWith("image/")) {
+            throw new TrialError(400, "仅支持文本与图片输入。");
+        }
+        if (media || ["image", "input_image", "image_url"].includes(value?.type)) {
             if (!limits.vision) throw new TrialError(400, "该文本模型未开启图片理解。");
             return undefined;
         }
@@ -51,7 +55,7 @@ function prepare(data, limits) {
     const cap = value => Math.min(valid(value) && value > 0 ? value : limits.maxOutput, limits.maxOutput);
     if (google) {
         const config = body.generationConfig ?? {};
-        if (typeof config !== "object" || Array.isArray(config) || body.generation_config || config.max_output_tokens ||
+        if (typeof config !== "object" || Array.isArray(config) || body.generation_config || config.max_output_tokens != null || config.candidate_count != null ||
             config.responseModalities?.some(mode => mode !== "TEXT") || config.response_modalities) throw new TrialError(400, "仅支持文本输出。");
         body.generationConfig = { ...config, candidateCount: 1, maxOutputTokens: cap(config.maxOutputTokens) };
         delete body.model;
@@ -113,6 +117,7 @@ function meter(protocol, estimate) {
             if (event.type === "message_stop" || event.type === "message" && event.stop_reason) complete = true;
             if (valid(usage?.input_tokens)) input = Math.max(input ?? 0, usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0));
             output = usage?.output_tokens ?? output;
+            add(event.content_block?.text ?? event.content_block?.thinking);
             add(event.delta?.text ?? event.delta?.thinking ?? event.delta?.partial_json);
             for (const block of event.content ?? []) add(block.text ?? block.thinking ?? JSON.stringify(block.input));
         } else if (protocol === "gemini") {
@@ -163,8 +168,9 @@ export async function forwardText({ res, pool, transact, timeout, account, id, p
     try {
         const key = getKey(provider);
         const { url, headers } = upstream(provider.base_url, key, data);
+        const signal = AbortSignal.timeout(timeout);
         const result = await fetch(url, { method: "POST", headers, body: JSON.stringify(data.body),
-            signal: AbortSignal.timeout(timeout), redirect: "error" });
+            signal, redirect: "error" });
         if (!result.ok) {
             const detail = await result.text();
             const message = detail.includes(key) ? "上游文本请求失败" : detail;
@@ -188,10 +194,19 @@ export async function forwardText({ res, pool, transact, timeout, account, id, p
             // 即使下游已经断开，也继续读取上游终态与账单。
             for await (const chunk of result.body) {
                 parser.feed(decoder.decode(chunk, { stream: true }));
-                if (blocked && !res.destroyed && res.writableNeedDrain) await new Promise(resolve => {
-                    const done = () => { res.off("close", done); res.off("drain", done); resolve(); };
-                    res.once("close", done).once("drain", done);
-                });
+                if (blocked && !res.destroyed && res.writableNeedDrain) {
+                    signal.throwIfAborted();
+                    await new Promise(resolve => {
+                        const done = () => {
+                            res.off("close", done).off("drain", done);
+                            signal.removeEventListener("abort", done);
+                            resolve();
+                        };
+                        signal.addEventListener("abort", done);
+                        res.once("close", done).once("drain", done);
+                    });
+                    signal.throwIfAborted();
+                }
                 blocked = false;
             }
             parser.feed(decoder.decode() + "\n\n");
