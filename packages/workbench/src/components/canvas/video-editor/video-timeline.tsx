@@ -3,6 +3,7 @@ import {
     Copy,
     Film,
     Magnet,
+    Maximize,
     Music,
     Plus,
     Scissors,
@@ -51,6 +52,11 @@ type Props = {
 
 const TRACK_HEADER_W = 68;
 const SNAP_PX = 9;
+const MAX_PX_PER_SEC = 200;
+const MAJOR_TICK_STEPS_MS = [
+    500, 1000, 2000, 5000, 10_000, 15_000, 30_000,
+    60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000,
+];
 
 /**
  * 可视区域渲染的多轨时间线：
@@ -89,10 +95,35 @@ export function VideoTimeline({
     // 主视频轨水平拖拽排序状态：仅锁定在 X 轴内平滑滑动，不产生浏览器原生拖拽残影。
     const [clipReorder, setClipReorder] = useState<{ fromIndex: number; targetIndex: number; offsetX: number; insertX: number } | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
+    const userZoomedRef = useRef(false);
 
     const timeline = useMemo(() => layoutVideoTimeline(draft.videoClips, draft.transitions), [draft.videoClips, draft.transitions]);
-    const displayDurationMs = Math.max(totalDurationMs + 4000, 12_000);
-    const contentWidth = Math.max(viewportW, Math.ceil((displayDurationMs / 1000) * pxPerSec) + 120);
+
+    // 根据总时长与可视宽度动态计算“一屏完整展示全长”的缩放下限与适应值（支持长视频全景浏览）。
+    const fitPxPerSec = useMemo(() => {
+        const durSec = Math.max(1, totalDurationMs / 1000);
+        const usableW = Math.max(240, viewportW - 48);
+        return Math.max(0.25, Math.min(80, usableW / durSec));
+    }, [totalDurationMs, viewportW]);
+
+    const minPxPerSec = useMemo(() => Math.min(12, fitPxPerSec * 0.85), [fitPxPerSec]);
+
+    // 打开草稿或时长加载/更新完成且用户未手动缩放过时，自动适配到一屏完整展示，避免超宽溢出。
+    useEffect(() => {
+        userZoomedRef.current = false;
+    }, [draft.id]);
+
+    useEffect(() => {
+        if (userZoomedRef.current || viewportW <= 0 || totalDurationMs <= 0) return;
+        setPxPerSec(fitPxPerSec);
+        if (scrollRef.current) {
+            scrollRef.current.scrollLeft = 0;
+            setScrollLeft(0);
+        }
+    }, [fitPxPerSec, totalDurationMs, viewportW]);
+
+    const displayDurationMs = Math.max(totalDurationMs, 5_000);
+    const contentWidth = Math.max(viewportW, Math.ceil((displayDurationMs / 1000) * pxPerSec) + 48);
 
     useEffect(() => {
         const el = scrollRef.current;
@@ -103,6 +134,37 @@ export function VideoTimeline({
         observer.observe(el);
         return () => observer.disconnect();
     }, []);
+
+    // 播放头超出当前可视滚动区域时自动平滑跟进，避免播放头跑出画面看不到。
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (!el || contentWidth <= viewportW + 2) return;
+        const x = (playheadMs / 1000) * pxPerSec;
+        const margin = Math.min(80, viewportW * 0.15);
+        if (x < el.scrollLeft + margin) {
+            const next = Math.max(0, x - margin);
+            el.scrollLeft = next;
+            setScrollLeft(next);
+        } else if (x > el.scrollLeft + viewportW - margin) {
+            const next = Math.min(contentWidth - viewportW, x - viewportW + margin);
+            el.scrollLeft = next;
+            setScrollLeft(next);
+        }
+    }, [playheadMs, pxPerSec, viewportW, contentWidth]);
+
+    function applyManualZoom(nextPxPerSec: number) {
+        userZoomedRef.current = true;
+        setPxPerSec(Math.max(minPxPerSec, Math.min(MAX_PX_PER_SEC, nextPxPerSec)));
+    }
+
+    function fitTimelineToView() {
+        userZoomedRef.current = false;
+        setPxPerSec(fitPxPerSec);
+        if (scrollRef.current) {
+            scrollRef.current.scrollLeft = 0;
+            setScrollLeft(0);
+        }
+    }
 
     // 可视区域时间范围（两侧各留 240px 缓冲避免快速滚动闪白）。
     const visibleStartMs = Math.max(0, ((scrollLeft - 240) / pxPerSec) * 1000);
@@ -323,9 +385,12 @@ export function VideoTimeline({
         window.addEventListener("pointerup", up);
     }
 
-    // 计算可视区域内的主刻度与次刻度（铺满整个可视区域，避免右侧突然断档）。
-    const tickStepMs = pxPerSec >= 110 ? 1000 : pxPerSec >= 45 ? 2000 : pxPerSec >= 20 ? 5000 : 10_000;
-    const subDivisions = tickStepMs === 1000 ? 5 : tickStepMs === 2000 ? 4 : 5;
+    // 动态选择主刻度与次刻度（主刻度间距至少 84px，兼容短视频到数小时长视频）。
+    const tickStepMs = useMemo(
+        () => MAJOR_TICK_STEPS_MS.find((step) => (step / 1000) * pxPerSec >= 84) ?? MAJOR_TICK_STEPS_MS[MAJOR_TICK_STEPS_MS.length - 1],
+        [pxPerSec],
+    );
+    const subDivisions = tickStepMs === 2000 || tickStepMs === 1000 ? 4 : 5;
     const subStepMs = tickStepMs / subDivisions;
     const rulerEndMs = Math.max(displayDurationMs, Math.ceil((contentWidth / pxPerSec) * 1000));
     const rulerTicks = useMemo(() => {
@@ -371,8 +436,18 @@ export function VideoTimeline({
                     </button>
                     <button
                         type="button"
+                        title="自适应铺满整个时间线"
+                        onClick={fitTimelineToView}
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+                        style={{ color: theme.node.muted }}
+                    >
+                        <Maximize className="size-3.5" />
+                        <span className="hidden sm:inline">适应全长</span>
+                    </button>
+                    <button
+                        type="button"
                         aria-label="缩小时间线"
-                        onClick={() => setPxPerSec((v) => Math.max(12, Math.round(v * 0.78)))}
+                        onClick={() => applyManualZoom(pxPerSec * 0.78)}
                         className="grid size-7 place-items-center rounded-md transition-colors hover:bg-black/5 dark:hover:bg-white/10"
                     >
                         <ZoomOut className="size-3.5" />
@@ -380,16 +455,23 @@ export function VideoTimeline({
                     <input
                         type="range"
                         aria-label="时间线缩放"
-                        min={12}
-                        max={180}
-                        value={pxPerSec}
-                        onChange={(e) => setPxPerSec(Number(e.target.value))}
+                        min={0}
+                        max={100}
+                        value={Math.round(
+                            (Math.log(Math.max(minPxPerSec, pxPerSec) / minPxPerSec) /
+                                Math.max(0.001, Math.log(MAX_PX_PER_SEC / minPxPerSec))) *
+                                100,
+                        )}
+                        onChange={(e) => {
+                            const ratio = Number(e.target.value) / 100;
+                            applyManualZoom(minPxPerSec * Math.pow(MAX_PX_PER_SEC / minPxPerSec, ratio));
+                        }}
                         className="w-20 accent-current sm:w-24"
                     />
                     <button
                         type="button"
                         aria-label="放大时间线"
-                        onClick={() => setPxPerSec((v) => Math.min(180, Math.round(v * 1.28)))}
+                        onClick={() => applyManualZoom(pxPerSec * 1.28)}
                         className="grid size-7 place-items-center rounded-md transition-colors hover:bg-black/5 dark:hover:bg-white/10"
                     >
                         <ZoomIn className="size-3.5" />
@@ -418,7 +500,11 @@ export function VideoTimeline({
                     onWheel={(e) => {
                         if (e.ctrlKey || e.metaKey) {
                             e.preventDefault();
-                            setPxPerSec((v) => Math.min(180, Math.max(12, Math.round(v * (e.deltaY > 0 ? 0.88 : 1.14)))));
+                            applyManualZoom(pxPerSec * (e.deltaY > 0 ? 0.86 : 1.16));
+                        } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && scrollRef.current) {
+                            // 鼠标滚轮直接横向滚动时间线，无需手动拉底部滚动条。
+                            scrollRef.current.scrollLeft += e.deltaY;
+                            setScrollLeft(scrollRef.current.scrollLeft);
                         }
                     }}
                     className="thin-scrollbar relative flex-1 overflow-x-auto overflow-y-hidden"
