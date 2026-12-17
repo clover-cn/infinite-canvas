@@ -1395,7 +1395,7 @@ export async function listAdminUsers(pool, settings, query = "") {
     const [usersResult, invitesResult] = await Promise.all([
         pool.query(
             `SELECT a.id, a.display_name, a.disabled, a.workspace_bytes_override, a.created_at,
-                    c.available,c.spent,c.frozen,
+                    c.available,c.spent,c.frozen,c.audio_rest,
                     COALESCE((SELECT count(*)::int FROM cloud_workspaces w WHERE w.owner_id = a.id AND w.kind = 'personal'), 0) AS personal_workspaces,
                     COALESCE((SELECT count(*)::int FROM cloud_workspaces w WHERE w.owner_id = a.id AND w.kind = 'shared'), 0) AS owned_shared_workspaces,
                     COALESCE((SELECT count(*)::int FROM cloud_workspace_members m JOIN cloud_workspaces w ON w.id = m.workspace_id WHERE m.account_id = a.id AND w.kind = 'shared' AND m.role = 'editor'), 0) AS joined_shared_workspaces,
@@ -1424,7 +1424,7 @@ export async function listAdminUsers(pool, settings, query = "") {
             username: row.display_name,
             disabled: Boolean(row.disabled),
             workspaceBytesOverride: override,
-            credits: { available: Number(row.available), spent: Number(row.spent), frozen: Number(row.frozen) },
+            credits: { available: Number(row.available), spent: Number(row.spent), audioRest: Number(row.audio_rest), frozen: Number(row.frozen) },
             effectiveWorkspaceBytes: override ?? limits.workspaceBytes,
             personalWorkspaces: Number(row.personal_workspaces),
             ownedSharedWorkspaces: Number(row.owned_shared_workspaces),

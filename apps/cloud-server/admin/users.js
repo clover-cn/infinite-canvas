@@ -185,7 +185,7 @@ export function setupUsersAdmin(request, getSession) {
                 statusCell,
                 element("td", wsText),
                 quotaCell,
-                element("td", [user.credits.available, user.credits.frozen, user.credits.spent].join(" / ")),
+                element("td", [user.credits.available, user.credits.frozen, user.credits.spent].join(" / ") + ` · 音频余量 ${user.credits.audioRest} token`),
                 element("td", String(user.activeSessions)),
                 element("td", formatTime(user.lastActiveAt)),
                 actions,
@@ -336,7 +336,7 @@ export function setupUsersAdmin(request, getSession) {
             for (const row of rows) {
                 const tr = element("tr");
                 const state = row.state === "pending" ? "冻结 " + row.reserved : row.state === "released" ? "已释放" : "已结算";
-                for (const label of [formatTime(row.time), [row.pool,row.model].filter(Boolean).join(" / "), state, row.delta, row.reason]) {
+                for (const label of [formatTime(row.time), [row.pool,row.model].filter(Boolean).join(" / "), state, row.delta, [row.reason, row.kind === "audio" && `${row.tokens} token · 每点 ${row.audioRate}${row.audioRest == null ? "" : ` · 余 ${row.audioRest}`}`].filter(Boolean).join(" · ")]) {
                     tr.append(element("td", label));
                 }
                 $("credit-history").append(tr);
@@ -365,14 +365,15 @@ export function setupUsersAdmin(request, getSession) {
         const active = getSession();
         const button = settings.querySelector("button");
         button.disabled = true;
-        const { enabled, gifting, gift } = settings.elements;
+        const { enabled, gifting, gift, audioRate } = settings.elements;
         try {
-            if (save) await request("trial/settings", json("PUT", { enabled: enabled.checked, gifting: gifting.checked, gift: gift.valueAsNumber }));
+            if (save) await request("trial/settings", json("PUT", { enabled: enabled.checked, gifting: gifting.checked, gift: gift.valueAsNumber, audioRate: audioRate.valueAsNumber }));
             const values = await request("trial/settings");
             if (getSession() !== active) return;
             enabled.checked = values.enabled;
             gifting.checked = values.gifting;
             gift.value = values.gift;
+            audioRate.value = values.audioRate;
             setMessage("trial-message", save ? "已保存" : "");
             button.disabled = false;
         } catch (error) {

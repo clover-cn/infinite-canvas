@@ -36,6 +36,13 @@ export async function initializeCredits(pool) {
             created_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz,
             PRIMARY KEY(account_id, id)
         );
+        ALTER TABLE trial_settings ADD COLUMN IF NOT EXISTS audio_rate bigint NOT NULL DEFAULT 1000 CHECK(audio_rate>0);
+        ALTER TABLE trial_accounts ADD COLUMN IF NOT EXISTS audio_rate bigint NOT NULL DEFAULT 1000;
+        ALTER TABLE trial_accounts ADD COLUMN IF NOT EXISTS audio_rest bigint NOT NULL DEFAULT 0;
+        ALTER TABLE trial_accounts ADD COLUMN IF NOT EXISTS audio_pending bigint NOT NULL DEFAULT 0;
+        ALTER TABLE trial_entries ADD COLUMN IF NOT EXISTS tokens integer;
+        ALTER TABLE trial_entries ADD COLUMN IF NOT EXISTS audio_rate bigint;
+        ALTER TABLE trial_entries ADD COLUMN IF NOT EXISTS audio_rest bigint;
         CREATE INDEX IF NOT EXISTS trial_history ON trial_entries(account_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS trial_pending ON trial_entries(expires_at) WHERE state='pending';
     `);
@@ -58,6 +65,7 @@ async function adjust(db, account, delta, reason, kind = "admin") {
 
 export async function history(db, account) {
     const { rows } = await db.query(`SELECT e.kind,e.state,e.model,e.reserved,e.delta::float8 AS delta,
+        e.tokens,e.audio_rate::float8 AS "audioRate",e.audio_rest::float8 AS "audioRest",
         e.reason,e.created_at AS time,p.name AS pool FROM trial_entries e
         LEFT JOIN trial_pools p ON p.id=e.pool_id WHERE e.account_id=$1 ORDER BY e.created_at DESC`, [account]);
     return rows;
@@ -65,14 +73,20 @@ export async function history(db, account) {
 
 export function mountCreditsAdmin(admin, pool, transact) {
     admin.get("/trial/settings", async (_req, res) => {
-        res.json((await pool.query("SELECT enabled,gifting,gift FROM trial_settings")).rows[0]);
+        res.json((await pool.query("SELECT enabled,gifting,gift,audio_rate::float8 AS \"audioRate\" FROM trial_settings")).rows[0]);
     });
     admin.put("/trial/settings", async (req, res) => {
-        const { enabled, gifting, gift } = req.body ?? {};
+        const { enabled, gifting, gift, audioRate } = req.body ?? {};
+        if (!Number.isSafeInteger(audioRate) || audioRate < 1) return res.status(400).json({ error: "每点音频 token 数须为正整数。" });
         if (typeof enabled !== "boolean" || typeof gifting !== "boolean" || !Number.isSafeInteger(gift) || gift < 0) {
             return res.status(400).json({ error: "请检查服务开关和赠送点数。" });
         }
-        await pool.query("UPDATE trial_settings SET enabled=$1,gifting=$2,gift=$3", [enabled, gifting, gift]);
+        await transact(pool, async db => {
+            await db.query("UPDATE trial_settings SET enabled=$1,gifting=$2,gift=$3,audio_rate=$4", [enabled, gifting, gift, audioRate]);
+            // 有在途音频的账号待最后一笔结算时折算。
+            await db.query(`UPDATE trial_accounts SET audio_rest=div(audio_rest::numeric*$1::bigint,audio_rate),audio_rate=$1
+                WHERE audio_pending=0 AND audio_rate<>$1 AND audio_rest>0`, [audioRate]);
+        });
         res.json({ ok: true });
     });
     admin.get("/users/:id/credits", async (req, res) => res.json(await history(pool, req.params.id)));
@@ -106,7 +120,7 @@ export async function settle(db, account, id, used, reason) {
     const { rowCount } = await db.query(`WITH paid AS (
         UPDATE trial_entries SET state=CASE WHEN $3::integer>0 THEN 'done' ELSE 'released' END,
             delta=-$3::integer,reason=$4,expires_at=NULL
-        WHERE account_id=$1 AND id=$2 AND state='pending' AND reserved >= $3::integer
+        WHERE account_id=$1 AND id=$2 AND kind='image' AND state='pending' AND reserved >= $3::integer
         RETURNING account_id,reserved
     ) UPDATE trial_accounts a SET available=available+paid.reserved-$3::integer,
         frozen=frozen-paid.reserved,spent=spent+$3::integer FROM paid WHERE a.account_id=paid.account_id`,
@@ -114,7 +128,54 @@ export async function settle(db, account, id, used, reason) {
     return rowCount > 0;
 }
 
-export async function recoverCredits(pool) {
-    const { rows } = await pool.query("SELECT account_id,id FROM trial_entries WHERE state='pending' AND expires_at < clock_timestamp()");
-    for (const row of rows) await settle(pool, row.account_id, row.id, 0, "超时或服务中断，结果未确认");
+// 同账号所有在途音频合计冻结，按成功顺序结算，余额和余数在同一事务内更新。
+async function audioAccount(db, account) {
+    const { rows: [settings] } = await db.query("SELECT audio_rate FROM trial_settings FOR SHARE");
+    const { rows: [row] } = await db.query("SELECT audio_rest,audio_pending,audio_rate FROM trial_accounts WHERE account_id=$1 FOR UPDATE", [account]);
+    if (!row) throw new TrialError(402, "至少需要 1 个可用体验点。");
+    const pending = BigInt(row.audio_pending);
+    const next = BigInt(settings.audio_rate);
+    return { rest: BigInt(row.audio_rest), pending, rate: pending ? BigInt(row.audio_rate) : next, next };
+}
+
+export async function reserveAudio(db, account, id, poolId, model, tokens, timeout) {
+    const { rest, pending, rate } = await audioAccount(db, account);
+    const extra = (rest + pending + BigInt(tokens)) / rate - (rest + pending) / rate;
+    const entry = await db.query(`INSERT INTO trial_entries(account_id,id,kind,state,pool_id,model,tokens,audio_rate,reserved,expires_at)
+        VALUES($1,$2,'audio','pending',$3,$4,$5,$6,$7,clock_timestamp()+$8 * interval '1 millisecond') ON CONFLICT DO NOTHING`,
+        [account, id, poolId, model, tokens, String(rate), String(extra), timeout]);
+    if (!entry.rowCount) throw new TrialError(409, "请求已受理，请勿重复提交。");
+    const result = await db.query(`UPDATE trial_accounts SET available=available-$2,frozen=frozen+$2,
+        audio_pending=audio_pending+$3,audio_rate=$4 WHERE account_id=$1 AND available>0 AND available>=$2`,
+        [account, String(extra), tokens, String(rate)]);
+    if (!result.rowCount) throw new TrialError(402, `体验点不足，至少需要 ${extra || 1} 个可用体验点。`);
+}
+
+export async function settleAudio(db, account, id, reason = "") {
+    const { rest, pending, rate, next } = await audioAccount(db, account);
+    const { rows: [row] } = await db.query(`SELECT tokens FROM trial_entries
+        WHERE account_id=$1 AND id=$2 AND kind='audio' AND state='pending'`, [account, id]);
+    if (!row) return;
+    const tokens = BigInt(row.tokens);
+    const remaining = pending - tokens;
+    const total = reason ? rest : rest + tokens;
+    const paid = total / rate;
+    const remainder = total % rate;
+    const released = (rest + pending) / rate - (remainder + remaining) / rate;
+    const newRate = remaining ? rate : next;
+    await db.query(`UPDATE trial_accounts SET available=available+$2::bigint-$3::bigint,
+        frozen=frozen-$2,spent=spent+$3,audio_rest=$4,audio_pending=$5,audio_rate=$6 WHERE account_id=$1`,
+        [account, ...[released, paid, remainder * newRate / rate, remaining, newRate].map(String)]);
+    await db.query(`UPDATE trial_entries SET state=$3,delta=$4,reason=$5,audio_rest=$6,expires_at=NULL
+        WHERE account_id=$1 AND id=$2`, [account, id, reason ? "released" : "done", String(-paid), reason, String(remainder)]);
+    return { tokens: row.tokens, paid: Number(paid) };
+}
+
+export async function recoverCredits(pool, transact) {
+    const { rows } = await pool.query("SELECT account_id,id,kind FROM trial_entries WHERE state='pending' AND expires_at < clock_timestamp()");
+    for (const row of rows) {
+        const reason = "超时或服务中断，结果未确认";
+        if (row.kind === "audio") await transact(pool, db => settleAudio(db, row.account_id, row.id, reason));
+        else await settle(pool, row.account_id, row.id, 0, reason);
+    }
 }

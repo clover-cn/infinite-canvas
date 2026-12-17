@@ -11,7 +11,7 @@ import { createCloudPluginRegistry } from "./plugin-registry.mjs";
 import { cloudErrorFields, cloudLog, logCloudSyncRequest } from "./logger.mjs";
 import { createPromptLibrary } from "./prompt-library.mjs";
 import { initializeReleases, readRelease } from "./releases.mjs";
-import { initializeSync, serveSync, sweepSync, SyncEventHub } from "./sync.mjs";
+import { initializeSync, serveSync, sweepSync, SyncEventHub, transact } from "./sync.mjs";
 import { seedSyncSettings, SyncSettingsStore } from "./sync-config.mjs";
 import { createSyncStorage } from "./sync-storage.mjs";
 import { archiveUsage, initializeUsage, recordUsage } from "./usage.mjs";
@@ -37,7 +37,7 @@ const [, , syncAuth] = await Promise.all([
 ]);
 await syncSettings.initialize();
 await initializeCredits(pool);
-await recoverCredits(pool);
+await recoverCredits(pool, transact);
 await syncHub.start();
 await archiveUsage(pool);
 
@@ -167,7 +167,7 @@ async function runSweep() {
     if (sweeping || stopping) return;
     sweeping = true;
     try {
-        await recoverCredits(pool);
+        await recoverCredits(pool, transact);
         await sweepSync(pool, syncSettings, syncStorage);
     }
     catch (error) { cloudLog("error", "云端协同过期清理失败，将在后续重试", cloudErrorFields(error)); }
