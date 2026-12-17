@@ -1,5 +1,6 @@
 import { StorageError } from "@infinite-canvas/shared/storage-data";
-import { trialPoolId } from "@infinite-canvas/shared/trial";
+import { audioVoiceLabel } from "@workbench/lib/audio-generation";
+import { resolveTrialVoice, trialPoolId } from "@infinite-canvas/shared/trial";
 import { useTrialStore } from "./use-trial-store";
 import { appPreferencesKey, appPreferencesSchema, sameLanValue } from "@infinite-canvas/shared/lan-sync";
 import { useMemo } from "react";
@@ -162,6 +163,20 @@ export function selectableModelsByCapability(config: AiConfig, capability?: Mode
 
 export function isTrialModel(value: string) {
     return Boolean(trialPoolId(decodeGroupModel(value)?.groupId));
+}
+
+export function officialVoices(value: string) {
+    const decoded = decodeGroupModel(value);
+    if (!decoded || !trialPoolId(decoded.groupId)) return;
+    const catalog = useTrialStore.getState().channels.find(channel => channel.id === decoded.groupId)?.voices;
+    return catalog && Object.hasOwn(catalog, decoded.model) ? catalog[decoded.model] : undefined;
+}
+
+export function selectedAudioVoice(config: AiConfig, model = config.audioModel) {
+    const catalog = officialVoices(model);
+    const options = catalog?.options;
+    const value = resolveTrialVoice(catalog, config.audioVoice);
+    return { value, options, label: audioVoiceLabel(value, options ?? config.generationOptions.audioVoice) };
 }
 
 function defaultMedia(config: AiConfig, capability: "image" | "audio") {

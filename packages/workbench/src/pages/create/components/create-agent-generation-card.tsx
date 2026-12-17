@@ -9,9 +9,9 @@ import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { ImageSettingsPanel, imageQualityLabel, imageSizeLabel } from "@workbench/components/image-settings-panel";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@workbench/components/video-settings-panel";
-import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
+import { audioFormatLabel, audioSpeedLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
-import { selectableModelsByCapability, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import { officialVoices, selectedAudioVoice, selectableModelsByCapability, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { clampVideoSeconds, computeMediaSize, computeVideoSize, inferMediaRatio, inferMediaScale, inferVideoRatio, parseVideoResolution } from "@workbench/lib/media-size";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { CreateAgentItem } from "@workbench/services/create/agent-logs";
@@ -94,7 +94,7 @@ function readPrompt(input: unknown) {
 function summary(kind: GenerationKind, config: AiConfig) {
     if (kind === "image") return `${imageQualityLabel(config.quality || "auto")} · ${imageSizeLabel(config.size || "auto")} · ${Math.max(1, Number(config.count) || 1)} 张`;
     if (kind === "video") return `${videoResolutionLabel(config.vquality)} · ${videoSizeLabel(config.videoSize)} · ${videoSecondsLabel(config.videoSeconds)}`;
-    return [audioVoiceLabel(config.audioVoice, config.generationOptions.audioVoice), audioFormatLabel(config.audioFormat), audioSpeedLabel(config.audioSpeed)].filter(Boolean).join(" · ");
+    return [selectedAudioVoice(config).label, audioFormatLabel(config.audioFormat), audioSpeedLabel(config.audioSpeed)].filter(Boolean).join(" · ");
 }
 
 export function CreateAgentGenerationCard({ item, config, log, actions, onConfirm, onReject }: {
@@ -115,6 +115,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
     if (!kind) return null;
     const meta = kindMeta[kind];
     const panelConfig = { ...config, ...values };
+    if (kind === "audio" && values.audioVoice === undefined && panelConfig.audioModel !== config.audioModel) panelConfig.audioVoice = "";
     const prompt = readPrompt(item.input);
     // 有生成记录时以记录状态为准，避免旧会话快照把已生成的卡片显示成「失败」或一直「生成中」。
     const displayStatus = log
@@ -129,7 +130,10 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
     const StatusIcon = status.icon;
     const Icon = meta.icon;
     const disabled = busy || item.status === "running" || item.status === "generating";
-    const update = (key: keyof AiConfig, value: string) => setValues((current) => ({ ...current, [key]: value }));
+    const update = (key: keyof AiConfig, value: string) => {
+        const reset = key === "audioModel" && value !== panelConfig.audioModel && (officialVoices(value) || officialVoices(panelConfig.audioModel));
+        setValues(current => ({ ...current, [key]: value, ...(reset ? { audioVoice: "" } : {}) }));
+    };
 
     return (
         <div className="space-y-4">
@@ -188,7 +192,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                         <Button type="button" size="sm" disabled={disabled || !prompt} aria-busy={disabled} onClick={async () => {
                             if (busy) return;
                             setBusy(true);
-                            try { await onConfirm(values, cardReferences); } finally { setBusy(false); }
+                            try { await onConfirm(kind === "audio" ? { ...values, audioVoice: selectedAudioVoice(panelConfig).value } : values, cardReferences); } finally { setBusy(false); }
                         }}>
                             {disabled ? <LoaderCircle className="size-4 animate-spin" /> : null}
                             {item.status === "generating" ? "生成中…" : "确认生成"}

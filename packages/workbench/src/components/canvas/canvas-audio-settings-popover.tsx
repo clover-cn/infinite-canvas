@@ -4,10 +4,10 @@ import { Settings2 } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 
 import { AudioSettingsPanel } from "@workbench/components/audio-settings-panel";
-import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
+import { audioFormatLabel, audioSpeedLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import { selectedAudioVoice, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 
 export type CanvasAudioSettingKey = "audioVoice" | "audioFormat" | "audioSpeed" | "audioInstructions";
 
@@ -63,7 +63,7 @@ export function CanvasAudioSettingsPopover({ config, cloneMode, onConfigChange, 
                         {cloneMode === "mimo"
                             ? "声音克隆 · WAV"
                             : [
-                                cloneMode ? "声音克隆" : audioVoiceLabel(config.audioVoice, config.generationOptions.audioVoice),
+                                cloneMode ? "声音克隆" : selectedAudioVoice(config, config.model).label,
                                 audioFormatLabel(config.audioFormat),
                                 audioSpeedLabel(config.audioSpeed),
                             ].filter(Boolean).join(" · ")}
@@ -125,7 +125,7 @@ function AudioSettingsPortal({
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
         >
-            <AudioSettingsPanel config={config} cloneMode={cloneMode} onConfigChange={onConfigChange} onCustomizeVoice={onCustomizeVoice} theme={theme} className="space-y-4" />
+            <AudioSettingsPanel config={{ ...config, audioModel: config.model }} cloneMode={cloneMode} onConfigChange={onConfigChange} onCustomizeVoice={onCustomizeVoice} theme={theme} className="space-y-4" />
         </div>,
         document.body,
     );

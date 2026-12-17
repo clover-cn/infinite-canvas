@@ -26,7 +26,7 @@ import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
 import { clearWorkOutcome, enterWorkTarget, removeWork } from "@workbench/stores/use-work-status-store";
-import { findGroupModel, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { findGroupModel, officialVoices, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
 import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -105,11 +105,17 @@ export default function CreatePage() {
     const update = useCallback((id: string, updater: (log: CreateLog) => CreateLog) => setLogs((items) => items.map((item) => item.id === id ? updater(item) : item)), []);
     const remove = useCallback((ids: string[]) => setLogs((items) => items.filter((item) => !ids.includes(item.id))), []);
     const [runtimeOptions, setRuntimeOptions] = useState<RuntimeOptions>({});
-    const generationConfig = useMemo(() => ({ ...effectiveConfig, ...runtimeOptions }), [effectiveConfig, runtimeOptions]);
+    const [modelVoices, setModelVoices] = useState<Record<string, string>>({});
+    const audioModel = effectiveConfig.audioModel;
+    const generationConfig = useMemo(() => ({
+        ...effectiveConfig, ...runtimeOptions,
+        ...(officialVoices(audioModel) ? { audioVoice: modelVoices[audioModel] ?? "" } : {}),
+    }), [effectiveConfig, runtimeOptions, audioModel, modelVoices]);
     const updateCreateConfig = useCallback(<K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => {
-        if (isRuntimeOptionKey(key)) setRuntimeOptions((current) => ({ ...current, [key]: value }));
+        if (key === "audioVoice" && officialVoices(audioModel)) setModelVoices(current => ({ ...current, [audioModel]: String(value) }));
+        else if (isRuntimeOptionKey(key)) setRuntimeOptions((current) => ({ ...current, [key]: value }));
         else updateConfig(key, value);
-    }, [updateConfig]);
+    }, [audioModel, updateConfig]);
     const generation = useCreateGeneration({ upsert, update, remove }, pageSignal, generationConfig);
     const agent = useCreateAgent({ config: generationConfig, openConfigDialog });
     const agentThread = canUseAgent ? agent.threads.find((thread) => thread.id === activeSessionId) : undefined;

@@ -1,9 +1,9 @@
 import { type ReactNode } from "react";
 
-import { defaultAudioCloneInstructions, normalizeAudioFormatValue, normalizeAudioSpeedValue, normalizeAudioVoiceValue } from "@workbench/lib/audio-generation";
+import { defaultAudioCloneInstructions, normalizeAudioFormatValue, normalizeAudioSpeedValue } from "@workbench/lib/audio-generation";
 import { normalizeGenerationOptions, visibleOptions } from "@workbench/lib/generation-options";
 import { type CanvasTheme } from "@workbench/lib/canvas-theme";
-import type { AiConfig } from "@workbench/stores/use-config-store";
+import { selectedAudioVoice, type AiConfig } from "@workbench/stores/use-config-store";
 
 type AudioSettingKey = "audioVoice" | "audioFormat" | "audioSpeed" | "audioInstructions";
 
@@ -18,11 +18,11 @@ type AudioSettingsPanelProps = {
 };
 
 export function AudioSettingsPanel({ config, onConfigChange, theme, onCustomizeVoice, cloneMode, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: AudioSettingsPanelProps) {
-    const voice = normalizeAudioVoiceValue(config.audioVoice);
+    const { value: voice, options: official } = selectedAudioVoice(config);
     const format = normalizeAudioFormatValue(config.audioFormat);
     const speed = normalizeAudioSpeedValue(config.audioSpeed);
     const options = normalizeGenerationOptions(config.generationOptions);
-    const voiceList = visibleOptions(options.audioVoice.filter((option) => option.enabled), voice);
+    const voiceList = official ?? visibleOptions(options.audioVoice.filter((option) => option.enabled), voice);
     const formatList = visibleOptions(options.audioFormat.filter((option) => option.enabled), format);
     const speedList = visibleOptions(options.audioSpeed.filter((option) => option.enabled), speed);
 
@@ -35,13 +35,13 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, onCustomizeV
                     <p className="mt-1 text-xs leading-5" style={{ color: theme.node.muted }}>
                         {cloneMode === "mimo" ? "使用一段 MP3 或 WAV，Base64 编码后不超过 10 MB。" : "使用参考内容中的音频作为音色。"}
                     </p>
-                </div> : <div className="grid grid-cols-3 gap-2.5">
+                </div> : <div className={official ? "thin-scrollbar grid max-h-56 grid-cols-2 gap-2 overflow-y-auto overscroll-contain" : "grid grid-cols-3 gap-2.5"}>
                     {voiceList.map((item) => (
-                        <OptionPill key={item.value} selected={voice === item.value} theme={theme} onClick={() => onConfigChange("audioVoice", voice === item.value ? "" : item.value)}>
+                        <OptionPill key={item.value} selected={voice === item.value} theme={theme} onClick={() => onConfigChange("audioVoice", !official && voice === item.value ? "" : item.value)}>
                             <span className="block truncate" title={item.label}>{item.label}</span>
                         </OptionPill>
                     ))}
-                    <OptionPill theme={theme} onClick={onCustomizeVoice}>自定义</OptionPill>
+                    {!official && <OptionPill theme={theme} onClick={onCustomizeVoice}>自定义</OptionPill>}
                 </div>}
             </SettingGroup>
             <SettingGroup title="格式" color={theme.node.muted}>

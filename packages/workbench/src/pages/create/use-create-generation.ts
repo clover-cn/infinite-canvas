@@ -14,7 +14,7 @@ import { announceLanGeneration } from "@workbench/services/lan-workspace";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
 import { registerMediaAsset } from "@workbench/stores/use-asset-store";
 import { bindRecordSession, finishWork, startWork, type WorkOutcome } from "@workbench/stores/use-work-status-store";
-import { boolConfig, channelWrites, getModelConfigIssue, isTrialModel, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import { boolConfig, channelWrites, getModelConfigIssue, isTrialModel, selectedAudioVoice, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { clampVideoSeconds } from "@workbench/lib/media-size";
 import { normalizeVideoResolutionValue, normalizeVideoSizeValue } from "@workbench/components/video-settings-panel";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -401,6 +401,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
     async function generateAudio(options: LogOptions) {
         const activeConfig = { ...config, ...options.overrides };
         const model = activeConfig.audioModel || activeConfig.model;
+        activeConfig.audioVoice = selectedAudioVoice(activeConfig, model).value;
         if (getModelConfigIssue(activeConfig, model)) {
             openConfigDialog(true, "builtin:channels", model);
             return;

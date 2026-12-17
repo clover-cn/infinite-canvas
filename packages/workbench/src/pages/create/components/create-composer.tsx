@@ -13,11 +13,11 @@ import { ImageSettingsPanel, imageSizeLabel } from "@workbench/components/image-
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@workbench/components/video-settings-panel";
-import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
+import { audioFormatLabel, audioSpeedLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
-import type { AiConfig } from "@workbench/stores/use-config-store";
+import { selectedAudioVoice, type AiConfig } from "@workbench/stores/use-config-store";
 import type { ReferenceImage } from "@workbench/types/image";
 import type { CreateMode } from "@workbench/services/create/logs";
 import { CreationPromptEditor } from "./create-prompt-editor";
@@ -59,7 +59,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
             ? `${videoResolutionLabel(config.vquality)} · ${videoSizeLabel(config.videoSize)} · ${videoSecondsLabel(config.videoSeconds)}`
-            : [audioVoiceLabel(config.audioVoice, config.generationOptions.audioVoice), audioFormatLabel(config.audioFormat), audioSpeedLabel(config.audioSpeed)].filter(Boolean).join(" · ");
+            : [selectedAudioVoice(config).label, audioFormatLabel(config.audioFormat), audioSpeedLabel(config.audioSpeed)].filter(Boolean).join(" · ");
     const modelKey = type === "agent" ? "textModel" : type === "image" ? "imageModel" : type === "video" ? "videoModel" : "audioModel";
     const showReferenceStrip = !compact || references.length > 0;
     return (

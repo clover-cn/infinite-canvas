@@ -1,5 +1,5 @@
 import { audioMimeType } from "@infinite-canvas/model-runtime/media";
-import { channelWrites, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { channelWrites, resolveModelRequestConfig, selectedAudioVoice, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady, listCallScripts } from "@workbench/stores/use-call-script-store";
 import { audioReferenceError, ModelExecutionError, type ModelMediaInput } from "@infinite-canvas/shared/model-http";
 import { models } from "./models/runtime";
@@ -21,7 +21,7 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, o
         call: requestConfig, prompt,
         audios: audios.map(({ url, storageKey }) => ({ url, storageKey })),
         options: {
-            voice: audios.length ? "" : config.audioVoice,
+            voice: audios.length ? "" : selectedAudioVoice(config, config.model || config.audioModel).value,
             format,
             speed: config.audioSpeed,
             instructions: config.audioInstructions,

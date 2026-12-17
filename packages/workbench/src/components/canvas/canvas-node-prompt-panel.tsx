@@ -9,7 +9,7 @@ import { CanvasDialog } from "./canvas-dialog";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { getGenerationCount } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { defaultAudioCloneInstructions } from "@workbench/lib/audio-generation";
-import { defaultConfig, findGroupModel, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { defaultConfig, findGroupModel, officialVoices, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
 import { audioReferenceError, modelErrorMessages, ModelExecutionError } from "@infinite-canvas/shared/model-http";
@@ -166,7 +166,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                         </>
                     ) : mode === "audio" ? (
                         <>
-                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="audio" onMissingConfig={() => openConfigDialog(true)} className="max-w-[190px]" />
+                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model, ...(model !== config.model && (officialVoices(model) || officialVoices(config.model)) ? { audioVoice: "" } : {}) })} capability="audio" onMissingConfig={() => openConfigDialog(true)} className="max-w-[190px]" />
                             <CanvasAudioSettingsPopover
                                 config={cloneMode ? { ...config, audioInstructions: node.metadata?.audioCloneInstructions ?? defaultAudioCloneInstructions } : config}
                                 cloneMode={cloneMode}

@@ -6,7 +6,7 @@ import { executeModel, toModelError, type ModelRun } from "@infinite-canvas/mode
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import type { ScriptHost } from "@infinite-canvas/model-runtime/script";
 import { trialHost } from "@infinite-canvas/model-runtime/trial";
-import { trialOrigin } from "@infinite-canvas/shared/trial";
+import { resolveTrialVoice, trialChannel, trialOrigin } from "@infinite-canvas/shared/trial";
 import type { CallScript } from "@infinite-canvas/shared/models";
 
 // 只运行真实脚本 main；网络、流事件与素材转换使用固定样例，不需要账号。
@@ -953,6 +953,35 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
         result: { status: "failed" },
     });
 }
+
+test("官方 Speech 按模型选择 voice，移除过期值后回到默认，未配置时保留自选值", async () => {
+    const pool = crypto.randomUUID();
+    const channel = trialChannel({
+        id: pool, name: "语音", capability: "audio", models: ["tts", "other"], defaultModel: "tts",
+        voices: { tts: { defaultVoice: "zh-CN-XiaoxiaoNeural", options: [
+            { label: "云希", value: "zh-CN-YunxiNeural" }, { label: "晓晓", value: "zh-CN-XiaoxiaoNeural" },
+        ] } },
+    });
+    const script = builtinCallScripts.find(item => item.id === channel.groups[0].models[0].scriptId)!;
+    for (const [model, voice, expected] of [
+        ["tts", "", "zh-CN-XiaoxiaoNeural"], ["tts", "old", "zh-CN-XiaoxiaoNeural"],
+        ["tts", "zh-CN-YunxiNeural", "zh-CN-YunxiNeural"], ["other", "custom", "custom"],
+    ]) {
+        const call = { groupId: channel.id, scriptId: script.id, script: script.source };
+        const host = trialHost({
+            mapUrl: () => assert.fail(), toBlob: async () => assert.fail(),
+            toPublicUrl: async () => assert.fail(), toDataUrl: async () => assert.fail(),
+        }, call, async (_, init) => {
+            assert.equal(JSON.parse(String(init.body)).voice, expected);
+            return new Response(audioBlob);
+        });
+        await executeModel({
+            action: "audio", call, scripts: { scripts: [], removedBuiltinIds: [], pluginScripts: [] },
+            config: { model, baseUrl: trialOrigin, apiKey: "", systemPrompt: "", reasoningEffort: "auto" },
+            prompt: "测试", options: { voice: resolveTrialVoice(channel.voices?.[model], voice), format: "mp3" },
+        }, host);
+    }
+});
 
 test("官方 Speech 复用内置参数、请求标识和二进制响应，拒绝转发到其他路径", async () => {
     const script = builtinCallScripts.find(item => item.id === "openai-audio")!;

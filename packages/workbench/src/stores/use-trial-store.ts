@@ -1,8 +1,7 @@
 import { create } from "zustand";
-import type { ModelChannel } from "@infinite-canvas/shared/channels";
-import { trialChannel, type TrialBalance, type TrialPool } from "@infinite-canvas/shared/trial";
+import { trialChannel, type TrialBalance, type TrialChannel, type TrialPool } from "@infinite-canvas/shared/trial";
 
-type TrialState = { account?: string; balance?: TrialBalance; channels: ModelChannel[]; error?: string };
+type TrialState = { account?: string; balance?: TrialBalance; channels: TrialChannel[]; error?: string };
 export const useTrialStore = create<TrialState>(() => ({ channels: [] }));
 let catalogRevision = 0;
 let balanceRevision = 0;
