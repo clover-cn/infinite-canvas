@@ -178,13 +178,14 @@
             </section>
             <section id="pools" aria-labelledby="pools-title" hidden>
                 <header class="section-head">
-                    <div><h1 id="pools-title" tabindex="-1">官方渠道</h1><p>管理 OpenAI Images 生图池。每张 1 点，服务总开关和赠送额度在用户管理中设置。</p></div>
+                    <div><h1 id="pools-title" tabindex="-1">官方渠道</h1><p>支持 Images 生图和 Speech 音频。各类型独立设置默认模型，计费比例和总开关在用户管理中设置。</p></div>
                     <button type="button" id="pool-add">新增渠道</button>
                 </header>
                 <div class="panel" id="pool-editor" hidden>
                     <h2 id="pool-title"></h2>
                     <form id="pool-form">
                         <div class="date-form">
+                            <label>类型<select name="capability"><option value="image">生图 · Images</option><option value="audio">音频 · Speech</option></select></label>
                             <label>渠道名称<input name="title" required></label>
                             <label>Base URL<input name="base" type="url" placeholder="https://example.com/v1" required></label>
                             <label>API Key<input name="key" type="password" autocomplete="new-password"></label>
@@ -200,8 +201,8 @@
                     </form>
                 </div>
                 <p class="message" role="status" id="pool-message"></p>
-                <div class="panel table-wrap" tabindex="0" aria-label="生图池列表">
-                    <table><thead><tr><th>渠道</th><th>接口地址</th><th>模型</th><th>默认模型</th><th>状态</th><th>操作</th></tr></thead>
+                <div class="panel table-wrap" tabindex="0" aria-label="官方渠道列表">
+                    <table><thead><tr><th>渠道</th><th>类型 / 计费</th><th>接口地址</th><th>模型</th><th>默认模型</th><th>状态</th><th>操作</th></tr></thead>
                     <tbody id="pool-list"></tbody></table>
                 </div>
             </section>

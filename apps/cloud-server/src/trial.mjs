@@ -1,7 +1,8 @@
 import express from "express";
+import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { authenticateSession, AuthError } from "./auth.mjs";
-import { history, reserve, settle, TrialError } from "./credits.mjs";
+import { history, reserve, reserveAudio, settle, settleAudio, TrialError } from "./credits.mjs";
 
 const timeout = 600000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -26,12 +27,12 @@ function unseal(value, key) {
 
 export function mountPoolAdmin(admin, pool, transact, secret) {
     admin.get("/trial/pools", async (_req, res) => {
-        res.json((await pool.query(`SELECT id,name,base_url AS "baseUrl",models,enabled,default_model AS "defaultModel"
+        res.json((await pool.query(`SELECT id,name,capability,(SELECT audio_rate::float8 FROM trial_settings) AS "audioRate",base_url AS "baseUrl",models,enabled,default_model AS "defaultModel"
             FROM trial_pools ORDER BY name,id`)).rows);
     });
     admin.put("/trial/pools", async (req, res) => {
-        const { id = randomUUID(), name, baseUrl, apiKey = "", models, enabled, defaultModel } = req.body ?? {};
-        if (!uuid.test(id) || typeof name !== "string" || !name.trim() || typeof apiKey !== "string" ||
+        const { id = randomUUID(), capability = "image", name, baseUrl, apiKey = "", models, enabled, defaultModel } = req.body ?? {};
+        if (!["image", "audio"].includes(capability) || !uuid.test(id) || typeof name !== "string" || !name.trim() || typeof apiKey !== "string" ||
             typeof enabled !== "boolean" || !Array.isArray(models) || !models.length ||
             models.some(m => typeof m !== "string" || !m.trim() || m !== m.trim()) ||
             (defaultModel && (!enabled || !models.includes(defaultModel)))) {
@@ -44,14 +45,15 @@ export function mountPoolAdmin(admin, pool, transact, secret) {
         const base = url.href.replace(/\/+$/, "");
         await transact(pool, async db => {
             const { rows: [old] } = await db.query("SELECT * FROM trial_pools WHERE id=$1 FOR UPDATE", [id]);
+            if (old && old.capability !== capability) throw new TrialError(400, "请新建对应类型的渠道。");
             if (!apiKey.trim() && old?.base_url !== base) throw new TrialError(400, "新增渠道或修改地址时必须填写密钥。");
             const encrypted = apiKey.trim() ? seal(apiKey.trim(), keyFor(secret, id, base)) : old.encrypted_key;
-            if (defaultModel) await db.query("UPDATE trial_pools SET default_model=NULL WHERE default_model IS NOT NULL AND id<>$1", [id]);
-            await db.query(`INSERT INTO trial_pools(id,name,base_url,encrypted_key,models,enabled,default_model)
-                VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
+            if (defaultModel) await db.query("UPDATE trial_pools SET default_model=NULL WHERE default_model IS NOT NULL AND id<>$1 AND capability=$2", [id, capability]);
+            await db.query(`INSERT INTO trial_pools(id,name,base_url,encrypted_key,models,enabled,default_model,capability)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
                 base_url=excluded.base_url,encrypted_key=excluded.encrypted_key,models=excluded.models,
                 enabled=excluded.enabled,default_model=excluded.default_model`,
-            [id, name.trim(), base, encrypted, [...new Set(models)], enabled, defaultModel || null]);
+            [id, name.trim(), base, encrypted, [...new Set(models)], enabled, defaultModel || null, capability]);
         });
         res.json({ id });
     });
@@ -64,7 +66,18 @@ export function mountPoolAdmin(admin, pool, transact, secret) {
     });
 }
 
-async function readRequest(req, limit) {
+async function audioBytes(response, limit) {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+        size += chunk.length;
+        if (size > limit) throw new TrialError(413, "音频超出大小限制，已释放体验点。");
+        chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+}
+
+async function readRequest(req, limit, audio) {
     const edit = req.path.endsWith("/edits");
     if (!req.is(edit ? "multipart/form-data" : "application/json")) throw new TrialError(415, "图片请求格式不正确。");
     const chunks = [];
@@ -85,12 +98,18 @@ async function readRequest(req, limit) {
             body = form;
         } else {
             const data = JSON.parse(bytes.toString());
+            if (audio) {
+                if (typeof data.input !== "string" || !data.input.trim() || typeof data.model !== "string" ||
+                    Object.keys(data).some(key => !["model", "input", "voice", "response_format", "speed", "instructions"].includes(key))) throw new Error();
+                const count = countTokens(data.input, { disallowedSpecial: new Set() });
+                return { body: JSON.stringify(data), model: data.model, count };
+            }
             if (data.stream && data.stream !== "false") throw new Error();
             model = data.model;
             n = data.n === undefined ? 1 : data.n;
             body = JSON.stringify(data);
         }
-    } catch { throw new TrialError(400, "请使用同步 Images 生图或编辑请求。"); }
+    } catch { throw new TrialError(400, audio ? "请检查 Speech 朗读文案和参数。" : "请使用同步 Images 生图或编辑请求。"); }
     if (typeof model !== "string" || !["string","number"].includes(typeof n) || !/^(?:[1-9]|1[0-5])$/.test(String(n))) {
         throw new TrialError(400, "请检查模型及生图张数（1–15 张）。");
     }
@@ -121,42 +140,57 @@ export function trialRouter(pool, settings, secret, transact) {
         next();
     });
     router.get("/models", async (_req, res) => {
-        const { rows } = await pool.query(`SELECT id,name,models,default_model AS "defaultModel" FROM trial_pools
+        const { rows } = await pool.query(`SELECT id,name,capability,models,default_model AS "defaultModel" FROM trial_pools
             WHERE enabled AND (SELECT enabled FROM trial_settings) ORDER BY default_model IS NULL,name,id`);
         res.json(rows);
     });
-    router.get("/balance", async (_req, res) => {
-        const { rows: [row] } = await pool.query("SELECT available,frozen,spent FROM trial_accounts WHERE account_id=$1", [res.locals.account]);
-        res.json({ available: Number(row?.available ?? 0), frozen: Number(row?.frozen ?? 0), spent: Number(row?.spent ?? 0) });
+    router.get("/balance", async (req, res) => {
+        const id = req.query.request;
+        if (id !== undefined && (typeof id !== "string" || !uuid.test(id))) throw new TrialError(400, "请求标识无效。");
+        const { rows: [row] } = await pool.query(`SELECT a.available,a.frozen,a.spent,a.audio_rest,
+            CASE WHEN a.audio_pending>0 THEN a.audio_rate ELSE s.audio_rate END AS rate,e.tokens,e.delta
+            FROM trial_settings s LEFT JOIN trial_accounts a ON a.account_id=$1
+            LEFT JOIN trial_entries e ON e.account_id=a.account_id AND e.id=$2 AND e.kind='audio' AND e.state='done'`, [res.locals.account, id]);
+        res.json({ available: Number(row.available), frozen: Number(row.frozen), spent: Number(row.spent),
+            audioRate: Number(row.rate), audioRest: Number(row.audio_rest),
+            ...(row.tokens && { receipt: { tokens: row.tokens, paid: -Number(row.delta) } }) });
     });
     router.get("/transactions", async (_req, res) => res.json(await history(pool, res.locals.account)));
-    router.post(["/pools/:poolId/v1/images/generations", "/pools/:poolId/v1/images/edits"], async (req, res) => {
+    router.post(["/pools/:poolId/v1/images/generations", "/pools/:poolId/v1/images/edits", "/pools/:poolId/v1/audio/speech"], async (req, res) => {
         const account = res.locals.account;
         const { poolId } = req.params;
         const id = req.get("X-Canvas-Request-Id");
         if (!uuid.test(poolId) || !uuid.test(id)) throw new TrialError(400, "生成请求标识无效。");
         const { assetBytes, recordBytes } = settings.get();
-        const { body, model, count } = await readRequest(req, req.path.endsWith("/edits") ? assetBytes : recordBytes);
+        const audio = /\/audio\/speech\/?$/i.test(req.path);
+        const { body, model, count } = await readRequest(req, req.path.endsWith("/edits") ? assetBytes : recordBytes, audio);
         const provider = await transact(pool, async db => {
             const { rows: [row] } = await db.query(`SELECT p.* FROM trial_pools p,trial_settings s
-                WHERE p.id=$1 AND p.enabled AND s.enabled AND $2=ANY(p.models) FOR SHARE`, [poolId, model]);
+                WHERE p.id=$1 AND p.enabled AND s.enabled AND $2=ANY(p.models) AND p.capability=$3 FOR SHARE`, [poolId, model, audio ? "audio" : "image"]);
             if (!row) throw new TrialError(403, "官方生成已暂停或模型不可用。");
-            await reserve(db, account, id, poolId, model, count, timeout);
+            await (audio ? reserveAudio : reserve)(db, account, id, poolId, model, count, timeout);
             return row;
         });
         // 客户端断线后仍读取上游结果并结算，绝不重发已受理的请求。
+        const finish = (used, reason) => audio
+            ? transact(pool, db => settleAudio(db, account, id, reason))
+            : settle(pool, account, id, used, reason);
         let response, bytes, used = 0, reason = "";
         try {
             const key = unseal(provider.encrypted_key, keyFor(secret, poolId, provider.base_url));
             const headers = { Authorization: "Bearer " + key };
             if (typeof body === "string") headers["Content-Type"] = "application/json";
             const action = req.path.endsWith("/edits") ? "edits" : "generations";
-            response = await fetch(provider.base_url + "/images/" + action, {
+            response = await fetch(provider.base_url + (audio ? "/audio/speech" : "/images/" + action), {
                 method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(timeout),
             });
-            bytes = Buffer.from(await response.arrayBuffer());
+            bytes = audio ? await audioBytes(response, assetBytes) : Buffer.from(await response.arrayBuffer());
             if (bytes.includes(key)) throw new TrialError(502, "上游响应包含渠道凭据，已拦截。");
-            if (response.ok) {
+            if (response.ok && audio) {
+                if (!bytes.length || !/^(audio\/|application\/octet-stream\b)/i.test(response.headers.get("content-type") ?? "")) {
+                    throw new TrialError(502, "上游未返回有效音频。");
+                }
+            } else if (response.ok) {
                 const actual = imageCount(JSON.parse(bytes.toString()), assetBytes);
                 used = Math.min(count, actual);
                 if (used !== count) reason = used ? "部分出图" : "无有效图片";
@@ -164,12 +198,19 @@ export function trialRouter(pool, settings, secret, transact) {
         } catch (error) {
             const expired = error.name === "TimeoutError";
             reason = expired ? "上游超时" : "上游异常或结果无效";
-            await settle(pool, account, id, 0, reason);
+            await finish(0, reason);
             if (error instanceof TrialError) throw error;
             throw new TrialError(expired ? 504 : 502, reason + "，已释放预留点数。");
         }
-        if (!await settle(pool, account, id, used, reason)) throw new TrialError(409, "本次请求已结束，请查看体验点流水。");
-        if (!res.destroyed) res.status(response.status).type("application/json").end(bytes);
+        const receipt = await finish(used, reason);
+        if (!receipt) throw new TrialError(409, "本次请求已结束，请查看体验点流水。");
+        if (res.destroyed) return;
+        if (audio && response.ok) {
+            res.set("X-Canvas-Audio-Tokens", String(receipt.tokens));
+            res.set("X-Canvas-Points", String(receipt.paid));
+            return res.status(response.status).set("Content-Type", response.headers.get("content-type")).end(bytes);
+        }
+        res.status(response.status).type("application/json").end(bytes);
     });
     router.use((error, _req, res, next) => {
         if (error instanceof TrialError || error instanceof AuthError) return res.status(error.status).json({ error: error.message });

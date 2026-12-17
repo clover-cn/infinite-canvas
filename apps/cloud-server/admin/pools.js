@@ -1,7 +1,7 @@
 export function setupPools(request, session) {
     const $ = id => document.getElementById(id);
     const form = $("pool-form");
-    const { title, base, key, models, preferred, enabled } = form.elements;
+    const { capability, title, base, key, models, preferred, enabled } = form.elements;
     const message = $("pool-message");
     const list = $("pool-list");
     const names = () => [...new Set(models.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean))];
@@ -24,6 +24,8 @@ export function setupPools(request, session) {
     function edit(pool = {}) {
         current = pool;
         $("pool-title").textContent = pool.id ? "编辑渠道" : "新增渠道";
+        capability.value = pool.capability ?? "image";
+        capability.disabled = Boolean(pool.id);
         title.value = pool.name ?? "";
         base.value = pool.baseUrl ?? "";
         key.value = "";
@@ -50,7 +52,7 @@ export function setupPools(request, session) {
             notify(pools.length ? "" : "尚未配置官方渠道。");
             for (const pool of pools) {
                 const row = list.insertRow();
-                for (const text of [pool.name, pool.baseUrl, pool.models.join("、"), pool.defaultModel || "—", pool.enabled ? "已启用" : "已停用"]) {
+                for (const text of [pool.name, pool.capability === "audio" ? `音频 · ${pool.audioRate} token/点` : "生图 · 1 点/张", pool.baseUrl, pool.models.join("、"), pool.defaultModel || "—", pool.enabled ? "已启用" : "已停用"]) {
                     row.insertCell().textContent = text;
                 }
                 const actions = document.createElement("div");
@@ -95,7 +97,7 @@ export function setupPools(request, session) {
             await request("trial/pools", {
                 method: "PUT", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    id: editing.id, name: title.value, baseUrl: base.value, apiKey: key.value,
+                    id: editing.id, capability: capability.value, name: title.value, baseUrl: base.value, apiKey: key.value,
                     models: names(), defaultModel: preferred.value, enabled: enabled.checked,
                 }),
             });

@@ -21,7 +21,9 @@ export async function initializeCredits(pool) {
             encrypted_key text NOT NULL, models text[] NOT NULL,
             enabled boolean NOT NULL, default_model text
         );
-        CREATE UNIQUE INDEX IF NOT EXISTS trial_default_pool ON trial_pools ((true)) WHERE default_model IS NOT NULL;
+        ALTER TABLE trial_pools ADD COLUMN IF NOT EXISTS capability text NOT NULL DEFAULT 'image';
+        CREATE UNIQUE INDEX IF NOT EXISTS trial_default_capability ON trial_pools (capability) WHERE default_model IS NOT NULL;
+        DROP INDEX IF EXISTS trial_default_pool;
         CREATE TABLE IF NOT EXISTS trial_accounts (
             account_id uuid PRIMARY KEY REFERENCES cloud_accounts(id) ON DELETE CASCADE,
             available bigint NOT NULL DEFAULT 0 CHECK(available >= 0),
