@@ -1,0 +1,674 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+    Copy,
+    Film,
+    Magnet,
+    Music,
+    Plus,
+    Scissors,
+    Sparkles,
+    Trash2,
+    Type,
+    ZoomIn,
+    ZoomOut,
+} from "lucide-react";
+import {
+    VIDEO_EDIT_LIMITS,
+    layoutVideoTimeline,
+    type VideoEditAudioClip,
+    type VideoEditClip,
+    type VideoEditDraft,
+    type VideoEditSubtitle,
+    type VideoThumbnailFrame,
+} from "@infinite-canvas/shared/video-editor";
+import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { useThemeStore } from "@workbench/stores/use-theme-store";
+import type { EditorSelection } from "./use-video-draft-session";
+import { formatRulerLabel } from "./format";
+
+type Props = {
+    draft: VideoEditDraft;
+    playheadMs: number;
+    totalDurationMs: number;
+    selection: EditorSelection;
+    thumbnails: Record<string, VideoThumbnailFrame[]>;
+    waveforms: Record<string, number[]>;
+    onPlayheadChange: (ms: number) => void;
+    onPausePlayback: () => void;
+    onSelect: (next: EditorSelection) => void;
+    onAddVideo: () => void;
+    onAddAudio: () => void;
+    onAddSubtitle: () => void;
+    onSplit: () => void;
+    onDuplicate: () => void;
+    onDelete: () => void;
+    onReorderClip: (fromIndex: number, toIndex: number) => void;
+    onUpdateVideoClip: (id: string, patch: Partial<VideoEditClip>, transient?: boolean) => void;
+    onUpdateSubtitle: (id: string, patch: Partial<VideoEditSubtitle>, transient?: boolean) => void;
+    onUpdateAudioClip: (id: string, patch: Partial<VideoEditAudioClip>, transient?: boolean) => void;
+    onFinishTransient: () => void;
+};
+
+const TRACK_HEADER_W = 68;
+const SNAP_PX = 9;
+
+/**
+ * 可视区域渲染的多轨时间线：
+ * - 只渲染当前滚动窗口及两侧缓冲区的刻度、片段和缩略图瓦片；
+ * - 拖动期间仅更新局部状态，松手才提交历史和保存；
+ * - 支持磁铁吸附、左右裁剪手柄、主视频轨拖拽排序与相邻转场配置入口。
+ */
+export function VideoTimeline({
+    draft,
+    playheadMs,
+    totalDurationMs,
+    selection,
+    thumbnails,
+    waveforms,
+    onPlayheadChange,
+    onPausePlayback,
+    onSelect,
+    onAddVideo,
+    onAddAudio,
+    onAddSubtitle,
+    onSplit,
+    onDuplicate,
+    onDelete,
+    onReorderClip,
+    onUpdateVideoClip,
+    onUpdateSubtitle,
+    onUpdateAudioClip,
+    onFinishTransient,
+}: Props) {
+    const theme = canvasThemes[useThemeStore((s) => s.theme)];
+    const [pxPerSec, setPxPerSec] = useState(56);
+    const [snapping, setSnapping] = useState(true);
+    const [snapGuideMs, setSnapGuideMs] = useState<number | null>(null);
+    const [scrollLeft, setScrollLeft] = useState(0);
+    const [viewportW, setViewportW] = useState(800);
+    const [draggingClipIndex, setDraggingClipIndex] = useState<number | null>(null);
+    const scrollRef = useRef<HTMLDivElement>(null);
+
+    const timeline = useMemo(() => layoutVideoTimeline(draft.videoClips, draft.transitions), [draft.videoClips, draft.transitions]);
+    const displayDurationMs = Math.max(totalDurationMs + 4000, 12_000);
+    const contentWidth = Math.max(viewportW, Math.ceil((displayDurationMs / 1000) * pxPerSec) + 120);
+
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (!el) return;
+        const update = () => setViewportW(el.clientWidth || 800);
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
+    // 可视区域时间范围（两侧各留 240px 缓冲避免快速滚动闪白）。
+    const visibleStartMs = Math.max(0, ((scrollLeft - 240) / pxPerSec) * 1000);
+    const visibleEndMs = ((scrollLeft + viewportW + 240) / pxPerSec) * 1000;
+
+    // 收集所有吸附锚点（播放头、片段边界、字幕边界、配乐边界）。
+    const snapPointsMs = useMemo(() => {
+        const points = new Set<number>([0, playheadMs]);
+        for (const p of timeline.placements) {
+            points.add(p.startMs);
+            points.add(p.endMs);
+        }
+        for (const s of draft.subtitles) {
+            points.add(s.startMs);
+            points.add(s.endMs);
+        }
+        for (const a of draft.audioClips) {
+            points.add(a.startMs);
+            points.add(a.startMs + Math.max(0, a.trimEndMs - a.trimStartMs));
+        }
+        return [...points];
+    }, [timeline.placements, draft.subtitles, draft.audioClips, playheadMs]);
+
+    function applySnap(rawMs: number, ignoreMs?: number): number {
+        const clamped = Math.max(0, Math.round(rawMs));
+        if (!snapping) {
+            setSnapGuideMs(null);
+            return clamped;
+        }
+        const thresholdMs = (SNAP_PX / pxPerSec) * 1000;
+        let best = clamped;
+        let bestDist = thresholdMs + 1;
+        let snappedTo: number | null = null;
+        for (const pt of snapPointsMs) {
+            if (ignoreMs !== undefined && Math.abs(pt - ignoreMs) < 2) continue;
+            const dist = Math.abs(pt - clamped);
+            if (dist <= thresholdMs && dist < bestDist) {
+                best = pt;
+                bestDist = dist;
+                snappedTo = pt;
+            }
+        }
+        setSnapGuideMs(snappedTo);
+        return best;
+    }
+
+    function clientXToTimeMs(clientX: number): number {
+        const el = scrollRef.current;
+        if (!el) return 0;
+        const rect = el.getBoundingClientRect();
+        const x = clientX - rect.left + el.scrollLeft;
+        return Math.max(0, Math.min(totalDurationMs, Math.round((x / pxPerSec) * 1000)));
+    }
+
+    function handleRulerPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+        onPausePlayback();
+        onPlayheadChange(clientXToTimeMs(event.clientX));
+        const move = (ev: PointerEvent) => onPlayheadChange(clientXToTimeMs(ev.clientX));
+        const up = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+    }
+
+    function startTrimVideoClip(clip: VideoEditClip, edge: "left" | "right", event: React.PointerEvent) {
+        event.stopPropagation();
+        onPausePlayback();
+        onSelect({ kind: "video", id: clip.id });
+        const asset = draft.assets.find((a) => a.id === clip.assetId);
+        const maxSourceMs = Math.max(clip.trimEndMs, asset?.durationMs ?? clip.trimEndMs);
+        const startX = event.clientX;
+        const origStart = clip.trimStartMs;
+        const origEnd = clip.trimEndMs;
+        const move = (ev: PointerEvent) => {
+            const deltaMs = Math.round(((ev.clientX - startX) / pxPerSec) * 1000);
+            if (edge === "left") {
+                const nextStart = Math.max(0, Math.min(origEnd - VIDEO_EDIT_LIMITS.minClipDurationMs, origStart + deltaMs));
+                onUpdateVideoClip(clip.id, { trimStartMs: nextStart }, true);
+            } else {
+                const nextEnd = Math.max(origStart + VIDEO_EDIT_LIMITS.minClipDurationMs, Math.min(maxSourceMs, origEnd + deltaMs));
+                onUpdateVideoClip(clip.id, { trimEndMs: nextEnd }, true);
+            }
+        };
+        const up = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+            setSnapGuideMs(null);
+            onFinishTransient();
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+    }
+
+    function startDragSubtitle(sub: VideoEditSubtitle, mode: "move" | "left" | "right", event: React.PointerEvent) {
+        event.stopPropagation();
+        onSelect({ kind: "subtitle", id: sub.id });
+        const startX = event.clientX;
+        const origStart = sub.startMs;
+        const origEnd = sub.endMs;
+        const dur = origEnd - origStart;
+        const move = (ev: PointerEvent) => {
+            const deltaMs = Math.round(((ev.clientX - startX) / pxPerSec) * 1000);
+            if (mode === "move") {
+                const nextStart = applySnap(Math.max(0, origStart + deltaMs), origStart);
+                onUpdateSubtitle(sub.id, { startMs: nextStart, endMs: nextStart + dur }, true);
+            } else if (mode === "left") {
+                const nextStart = Math.min(origEnd - 300, applySnap(Math.max(0, origStart + deltaMs), origStart));
+                onUpdateSubtitle(sub.id, { startMs: nextStart }, true);
+            } else {
+                const nextEnd = Math.max(origStart + 300, applySnap(origEnd + deltaMs, origEnd));
+                onUpdateSubtitle(sub.id, { endMs: nextEnd }, true);
+            }
+        };
+        const up = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+            setSnapGuideMs(null);
+            onFinishTransient();
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+    }
+
+    function startDragAudio(clip: VideoEditAudioClip, mode: "move" | "left" | "right", event: React.PointerEvent) {
+        event.stopPropagation();
+        onSelect({ kind: "audio", id: clip.id });
+        const asset = draft.assets.find((a) => a.id === clip.assetId);
+        const maxSourceMs = Math.max(clip.trimEndMs, asset?.durationMs ?? clip.trimEndMs);
+        const startX = event.clientX;
+        const origStartMs = clip.startMs;
+        const origTrimStart = clip.trimStartMs;
+        const origTrimEnd = clip.trimEndMs;
+        const move = (ev: PointerEvent) => {
+            const deltaMs = Math.round(((ev.clientX - startX) / pxPerSec) * 1000);
+            if (mode === "move") {
+                const nextStart = applySnap(Math.max(0, origStartMs + deltaMs), origStartMs);
+                onUpdateAudioClip(clip.id, { startMs: nextStart }, true);
+            } else if (mode === "left") {
+                const maxShift = origTrimEnd - origTrimStart - VIDEO_EDIT_LIMITS.minClipDurationMs;
+                const shift = Math.max(-origTrimStart, Math.min(maxShift, deltaMs));
+                onUpdateAudioClip(clip.id, { startMs: Math.max(0, origStartMs + shift), trimStartMs: origTrimStart + shift }, true);
+            } else {
+                const nextEnd = Math.max(origTrimStart + VIDEO_EDIT_LIMITS.minClipDurationMs, Math.min(maxSourceMs, origTrimEnd + deltaMs));
+                onUpdateAudioClip(clip.id, { trimEndMs: nextEnd }, true);
+            }
+        };
+        const up = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+            setSnapGuideMs(null);
+            onFinishTransient();
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+    }
+
+    // 计算可视区域内的刻度步长与刻度点。
+    const tickStepMs = pxPerSec >= 110 ? 1000 : pxPerSec >= 45 ? 2000 : pxPerSec >= 20 ? 5000 : 10_000;
+    const rulerTicks = useMemo(() => {
+        const first = Math.floor(visibleStartMs / tickStepMs) * tickStepMs;
+        const list: number[] = [];
+        for (let t = Math.max(0, first); t <= Math.min(displayDurationMs, visibleEndMs); t += tickStepMs) {
+            list.push(t);
+        }
+        return list;
+    }, [visibleStartMs, visibleEndMs, tickStepMs, displayDurationMs]);
+
+    const canDelete = Boolean(selection) && !(selection?.kind === "video" && draft.videoClips.length <= 1);
+    const playheadLeft = (playheadMs / 1000) * pxPerSec;
+
+    return (
+        <div
+            className="flex shrink-0 flex-col border-t select-none"
+            style={{ background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text }}
+        >
+            {/* 时间线操作栏（极简扁平无底色按钮） */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5" style={{ borderColor: theme.node.stroke }}>
+                <div className="flex flex-wrap items-center gap-0.5">
+                    <TimelineAction icon={<Plus className="size-3.5" />} label="加视频" onClick={onAddVideo} />
+                    <TimelineAction icon={<Type className="size-3.5" />} label="加字幕" onClick={onAddSubtitle} />
+                    <TimelineAction icon={<Music className="size-3.5" />} label="加配乐" onClick={onAddAudio} />
+                    <span className="mx-1 h-4 w-px opacity-20" style={{ background: theme.node.text }} />
+                    <TimelineAction icon={<Scissors className="size-3.5" />} label="分割" title="在播放头位置分割（S）" onClick={onSplit} />
+                    <TimelineAction icon={<Copy className="size-3.5" />} label="复制" disabled={!selection || selection.kind === "transition"} onClick={onDuplicate} />
+                    <TimelineAction icon={<Trash2 className="size-3.5" />} label="删除" danger disabled={!canDelete} onClick={onDelete} />
+                </div>
+
+                <div className="flex items-center gap-1">
+                    <button
+                        type="button"
+                        title={snapping ? "已开启吸附" : "已关闭吸附"}
+                        onClick={() => setSnapping((s) => !s)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+                        style={snapping ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.node.muted }}
+                    >
+                        <Magnet className="size-3.5" />
+                        <span className="hidden sm:inline">吸附</span>
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="缩小时间线"
+                        onClick={() => setPxPerSec((v) => Math.max(12, Math.round(v * 0.78)))}
+                        className="grid size-7 place-items-center rounded-md transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+                    >
+                        <ZoomOut className="size-3.5" />
+                    </button>
+                    <input
+                        type="range"
+                        aria-label="时间线缩放"
+                        min={12}
+                        max={180}
+                        value={pxPerSec}
+                        onChange={(e) => setPxPerSec(Number(e.target.value))}
+                        className="w-20 accent-current sm:w-24"
+                    />
+                    <button
+                        type="button"
+                        aria-label="放大时间线"
+                        onClick={() => setPxPerSec((v) => Math.min(180, Math.round(v * 1.28)))}
+                        className="grid size-7 place-items-center rounded-md transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+                    >
+                        <ZoomIn className="size-3.5" />
+                    </button>
+                </div>
+            </div>
+
+            {/* 左侧固定轨道头 + 右侧横向滚动可视区域 */}
+            <div className="relative flex h-56 sm:h-60">
+                <div className="flex shrink-0 flex-col border-r text-[11px]" style={{ width: TRACK_HEADER_W, borderColor: theme.node.stroke, color: theme.node.muted }}>
+                    <div className="h-7 border-b px-2 leading-7" style={{ borderColor: theme.node.stroke }}>时间</div>
+                    <div className="flex h-12 items-center gap-1.5 border-b px-2" style={{ borderColor: theme.node.stroke }}>
+                        <Type className="size-3.5 shrink-0" /><span>字幕</span>
+                    </div>
+                    <div className="flex h-20 items-center gap-1.5 border-b px-2" style={{ borderColor: theme.node.stroke }}>
+                        <Film className="size-3.5 shrink-0" /><span>主轨</span>
+                    </div>
+                    <div className="flex flex-1 items-center gap-1.5 px-2">
+                        <Music className="size-3.5 shrink-0" /><span>配乐</span>
+                    </div>
+                </div>
+
+                <div
+                    ref={scrollRef}
+                    onScroll={(e) => setScrollLeft(e.currentTarget.scrollLeft)}
+                    onWheel={(e) => {
+                        if (e.ctrlKey || e.metaKey) {
+                            e.preventDefault();
+                            setPxPerSec((v) => Math.min(180, Math.max(12, Math.round(v * (e.deltaY > 0 ? 0.88 : 1.14)))));
+                        }
+                    }}
+                    className="thin-scrollbar relative flex-1 overflow-x-auto overflow-y-hidden"
+                >
+                    <div className="relative h-full" style={{ width: contentWidth }}>
+                        {/* 时间刻度尺 */}
+                        <div
+                            onPointerDown={handleRulerPointerDown}
+                            className="relative h-7 cursor-ew-resize border-b"
+                            style={{ borderColor: theme.node.stroke }}
+                        >
+                            {rulerTicks.map((ms) => (
+                                <div key={ms} className="pointer-events-none absolute top-0 bottom-0" style={{ left: (ms / 1000) * pxPerSec }}>
+                                    <div className="h-2.5 w-px opacity-35" style={{ background: theme.node.text }} />
+                                    <span className="absolute left-1 top-2.5 text-[10px] tabular-nums opacity-60">{formatRulerLabel(ms)}</span>
+                                </div>
+                            ))}
+                        </div>
+
+                        {/* 字幕轨（可视区域过滤） */}
+                        <div className="relative h-12 border-b" style={{ borderColor: theme.node.stroke }}>
+                            {draft.subtitles
+                                .filter((s) => s.endMs >= visibleStartMs && s.startMs <= visibleEndMs)
+                                .map((sub) => {
+                                    const left = (sub.startMs / 1000) * pxPerSec;
+                                    const width = Math.max(24, ((sub.endMs - sub.startMs) / 1000) * pxPerSec);
+                                    const selected = selection?.kind === "subtitle" && selection.id === sub.id;
+                                    return (
+                                        <div
+                                            key={sub.id}
+                                            onPointerDown={(ev) => startDragSubtitle(sub, "move", ev)}
+                                            className="absolute top-2 bottom-2 flex cursor-grab items-center overflow-hidden rounded-md border px-2 text-xs"
+                                            style={{
+                                                left,
+                                                width,
+                                                background: selected ? theme.toolbar.activeBg : theme.canvas.background,
+                                                borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
+                                            }}
+                                        >
+                                            <div
+                                                onPointerDown={(ev) => startDragSubtitle(sub, "left", ev)}
+                                                className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize"
+                                            />
+                                            <span className="truncate">{sub.text || "空字幕"}</span>
+                                            <div
+                                                onPointerDown={(ev) => startDragSubtitle(sub, "right", ev)}
+                                                className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize"
+                                            />
+                                        </div>
+                                    );
+                                })}
+                        </div>
+
+                        {/* 主视频轨（支持拖拽排序、缩略图瓦片池复用、左右裁剪手柄、转场徽章） */}
+                        <div className="relative h-20 border-b" style={{ borderColor: theme.node.stroke }}>
+                            {timeline.placements
+                                .filter((p) => p.endMs >= visibleStartMs && p.startMs <= visibleEndMs)
+                                .map((placement) => {
+                                    const { clip, index, startMs, endMs, durationMs } = placement;
+                                    const asset = draft.assets.find((a) => a.id === clip.assetId);
+                                    const left = (startMs / 1000) * pxPerSec;
+                                    const width = Math.max(28, (durationMs / 1000) * pxPerSec);
+                                    const selected = selection?.kind === "video" && selection.id === clip.id;
+                                    const frames = asset?.storageKey ? thumbnails[asset.storageKey] ?? [] : [];
+                                    const tileW = 64;
+                                    const tileCount = Math.max(1, Math.ceil(width / tileW));
+                                    return (
+                                        <div
+                                            key={clip.id}
+                                            draggable
+                                            onDragStart={() => setDraggingClipIndex(index)}
+                                            onDragOver={(e) => e.preventDefault()}
+                                            onDrop={(e) => {
+                                                e.preventDefault();
+                                                if (draggingClipIndex !== null && draggingClipIndex !== index) {
+                                                    onReorderClip(draggingClipIndex, index);
+                                                }
+                                                setDraggingClipIndex(null);
+                                            }}
+                                            onDragEnd={() => setDraggingClipIndex(null)}
+                                            onClick={() => onSelect({ kind: "video", id: clip.id })}
+                                            className="absolute top-2 bottom-2 overflow-hidden rounded-lg border-2 transition-shadow"
+                                            style={{
+                                                left,
+                                                width,
+                                                background: theme.canvas.background,
+                                                borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
+                                            }}
+                                        >
+                                            {/* 可视区域缩略图帧池复用 */}
+                                            {frames.length > 0 ? (
+                                                <div className="pointer-events-none flex h-full w-full overflow-hidden opacity-85">
+                                                    {Array.from({ length: tileCount }).map((_, idx) => {
+                                                        const tileLeftPx = left + idx * tileW;
+                                                        if (tileLeftPx + tileW < scrollLeft - 120 || tileLeftPx > scrollLeft + viewportW + 120) {
+                                                            return <div key={idx} style={{ width: tileW, flexShrink: 0 }} />;
+                                                        }
+                                                        const ratio = (idx + 0.5) / tileCount;
+                                                        const sourceTime = clip.trimStartMs + ratio * durationMs;
+                                                        const nearest = pickNearestFrame(frames, sourceTime);
+                                                        return nearest ? (
+                                                            <img
+                                                                key={idx}
+                                                                src={nearest.url}
+                                                                alt=""
+                                                                loading="lazy"
+                                                                draggable={false}
+                                                                className="h-full shrink-0 object-cover"
+                                                                style={{ width: tileW }}
+                                                            />
+                                                        ) : <div key={idx} style={{ width: tileW, flexShrink: 0 }} />;
+                                                    })}
+                                                </div>
+                                            ) : null}
+
+                                            {/* 片段标签 */}
+                                            <div className="pointer-events-none absolute inset-x-2 top-1 flex items-center justify-between gap-1 text-[11px]">
+                                                <span className="truncate rounded bg-black/55 px-1.5 py-0.5 text-white">
+                                                    {asset?.name || `片段 ${index + 1}`}
+                                                </span>
+                                                <span className="shrink-0 rounded bg-black/55 px-1 py-0.5 text-[10px] tabular-nums text-white/90">
+                                                    {(durationMs / 1000).toFixed(1)}s
+                                                </span>
+                                            </div>
+
+                                            {/* 左右高触控命中区裁剪手柄 */}
+                                            <div
+                                                title="拖动裁剪入点"
+                                                onPointerDown={(ev) => startTrimVideoClip(clip, "left", ev)}
+                                                className="absolute left-0 top-0 bottom-0 flex w-3 cursor-ew-resize items-center justify-center bg-black/35 hover:bg-black/55"
+                                            >
+                                                <span className="h-5 w-0.5 rounded-full bg-white/90" />
+                                            </div>
+                                            <div
+                                                title="拖动裁剪出点"
+                                                onPointerDown={(ev) => startTrimVideoClip(clip, "right", ev)}
+                                                className="absolute right-0 top-0 bottom-0 flex w-3 cursor-ew-resize items-center justify-center bg-black/35 hover:bg-black/55"
+                                            >
+                                                <span className="h-5 w-0.5 rounded-full bg-white/90" />
+                                            </div>
+
+                                            {/* 与下一片段衔接处的转场节点 */}
+                                            {index < timeline.placements.length - 1 ? (() => {
+                                                const nextClip = timeline.placements[index + 1].clip;
+                                                const hasTransition = Boolean(placement.transitionOut);
+                                                const transSelected = selection?.kind === "transition" &&
+                                                    selection.fromClipId === clip.id &&
+                                                    selection.toClipId === nextClip.id;
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        title={hasTransition ? "编辑转场" : "添加转场"}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            onSelect({ kind: "transition", fromClipId: clip.id, toClipId: nextClip.id });
+                                                        }}
+                                                        className="absolute right-1 bottom-1 z-10 inline-flex h-5 items-center gap-0.5 rounded px-1.5 text-[10px] shadow-sm transition-colors"
+                                                        style={{
+                                                            background: transSelected || hasTransition ? theme.node.activeStroke : "rgba(0,0,0,0.62)",
+                                                            color: transSelected || hasTransition ? theme.canvas.background : "#ffffff",
+                                                        }}
+                                                    >
+                                                        <Sparkles className="size-2.5" />
+                                                        <span>{hasTransition ? `${(placement.transitionOut!.durationMs / 1000).toFixed(1)}s` : "转场"}</span>
+                                                    </button>
+                                                );
+                                            })() : null}
+
+                                            {/* 确保 endMs 引用完整 */}
+                                            <span className="sr-only">{endMs}</span>
+                                        </div>
+                                    );
+                                })}
+                        </div>
+
+                        {/* 配乐轨（含轻量波形可视化） */}
+                        <div className="relative h-[calc(100%-9.75rem)]">
+                            {draft.audioClips
+                                .filter((a) => a.startMs + (a.trimEndMs - a.trimStartMs) >= visibleStartMs && a.startMs <= visibleEndMs)
+                                .map((clip) => {
+                                    const asset = draft.assets.find((a) => a.id === clip.assetId);
+                                    const dur = Math.max(VIDEO_EDIT_LIMITS.minClipDurationMs, clip.trimEndMs - clip.trimStartMs);
+                                    const left = (clip.startMs / 1000) * pxPerSec;
+                                    const width = Math.max(28, (dur / 1000) * pxPerSec);
+                                    const selected = selection?.kind === "audio" && selection.id === clip.id;
+                                    const peaks = asset?.storageKey ? waveforms[asset.storageKey] ?? [] : [];
+                                    return (
+                                        <div
+                                            key={clip.id}
+                                            onPointerDown={(ev) => startDragAudio(clip, "move", ev)}
+                                            className="absolute top-2 bottom-2 flex cursor-grab flex-col justify-between overflow-hidden rounded-md border px-2 py-1 text-[11px]"
+                                            style={{
+                                                left,
+                                                width,
+                                                background: selected ? theme.toolbar.activeBg : theme.canvas.background,
+                                                borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
+                                            }}
+                                        >
+                                            <div className="truncate font-medium">{asset?.name || "背景配乐"}</div>
+                                            <AudioWaveformBars
+                                                peaks={peaks}
+                                                trimStartMs={clip.trimStartMs}
+                                                trimEndMs={clip.trimEndMs}
+                                                color={theme.node.muted}
+                                            />
+                                            <div
+                                                onPointerDown={(ev) => startDragAudio(clip, "left", ev)}
+                                                className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize"
+                                            />
+                                            <div
+                                                onPointerDown={(ev) => startDragAudio(clip, "right", ev)}
+                                                className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize"
+                                            />
+                                        </div>
+                                    );
+                                })}
+                        </div>
+
+                        {/* 吸附竖向参考线 */}
+                        {snapGuideMs !== null ? (
+                            <div
+                                className="pointer-events-none absolute top-0 bottom-0 z-20 w-px opacity-75"
+                                style={{ left: (snapGuideMs / 1000) * pxPerSec, background: theme.node.activeStroke }}
+                            />
+                        ) : null}
+
+                        {/* 播放头竖线 */}
+                        <div
+                            className="pointer-events-none absolute top-0 bottom-0 z-30 w-0.5"
+                            style={{ left: playheadLeft, background: theme.node.activeStroke }}
+                        >
+                            <div
+                                className="absolute -left-[5px] top-0 h-3 w-3 rounded-b-sm"
+                                style={{ background: theme.node.activeStroke }}
+                            />
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function TimelineAction({
+    icon,
+    label,
+    title,
+    disabled,
+    danger,
+    onClick,
+}: {
+    icon: React.ReactNode;
+    label: string;
+    title?: string;
+    disabled?: boolean;
+    danger?: boolean;
+    onClick: () => void;
+}) {
+    return (
+        <button
+            type="button"
+            title={title ?? label}
+            disabled={disabled}
+            onClick={onClick}
+            className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-black/5 dark:hover:bg-white/10 disabled:pointer-events-none disabled:opacity-35 ${danger ? "text-red-500" : ""}`}
+        >
+            {icon}
+            <span className="hidden sm:inline">{label}</span>
+        </button>
+    );
+}
+
+function pickNearestFrame(frames: VideoThumbnailFrame[], timeMs: number): VideoThumbnailFrame | undefined {
+    if (!frames.length) return undefined;
+    let lo = 0;
+    let hi = frames.length - 1;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (frames[mid].timeMs < timeMs) lo = mid + 1;
+        else hi = mid;
+    }
+    return frames[lo] ?? frames[frames.length - 1];
+}
+
+/** 轻量波形条，基于代理阶段提取的 100ms 峰值数组渲染。 */
+function AudioWaveformBars({
+    peaks,
+    trimStartMs,
+    trimEndMs,
+    color,
+}: {
+    peaks: number[];
+    trimStartMs: number;
+    trimEndMs: number;
+    color: string;
+}) {
+    if (!peaks.length) {
+        return <div className="h-3 w-full rounded-sm opacity-20" style={{ background: color }} />;
+    }
+    const startIdx = Math.floor(trimStartMs / VIDEO_EDIT_LIMITS.waveformBucketMs);
+    const endIdx = Math.max(startIdx + 1, Math.ceil(trimEndMs / VIDEO_EDIT_LIMITS.waveformBucketMs));
+    const slice = peaks.slice(startIdx, endIdx);
+    const barCount = Math.min(48, Math.max(8, slice.length));
+    const step = Math.max(1, Math.floor(slice.length / barCount));
+    const bars: number[] = [];
+    for (let i = 0; i < slice.length && bars.length < barCount; i += step) {
+        bars.push(slice[i]);
+    }
+    return (
+        <div className="pointer-events-none flex h-4 items-end gap-[2px] opacity-65">
+            {bars.map((v, i) => (
+                <div
+                    key={i}
+                    className="flex-1 rounded-full"
+                    style={{ height: `${Math.max(18, Math.min(100, Math.round(v * 100)))}%`, background: color }}
+                />
+            ))}
+        </div>
+    );
+}
