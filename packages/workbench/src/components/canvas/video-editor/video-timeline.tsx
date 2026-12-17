@@ -86,7 +86,8 @@ export function VideoTimeline({
     const [snapGuideMs, setSnapGuideMs] = useState<number | null>(null);
     const [scrollLeft, setScrollLeft] = useState(0);
     const [viewportW, setViewportW] = useState(800);
-    const [draggingClipIndex, setDraggingClipIndex] = useState<number | null>(null);
+    // 主视频轨水平拖拽排序状态：仅锁定在 X 轴内平滑滑动，不产生浏览器原生拖拽残影。
+    const [clipReorder, setClipReorder] = useState<{ fromIndex: number; targetIndex: number; offsetX: number; insertX: number } | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
 
     const timeline = useMemo(() => layoutVideoTimeline(draft.videoClips, draft.transitions), [draft.videoClips, draft.transitions]);
@@ -166,6 +167,68 @@ export function VideoTimeline({
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
+    }
+
+    function startVideoClipPointerDown(clip: VideoEditClip, index: number, event: React.PointerEvent<HTMLDivElement>) {
+        if (event.button !== 0 && event.pointerType === "mouse") return;
+        event.stopPropagation();
+        onSelect({ kind: "video", id: clip.id });
+        const startX = event.clientX;
+        const multiClip = timeline.placements.length > 1;
+        let mode: "idle" | "reorder" | "scrub" = "idle";
+        let latestTarget = index;
+
+        const computeInsertTarget = (clientX: number) => {
+            const el = scrollRef.current;
+            if (!el) return { targetIndex: index, insertX: 0 };
+            const rect = el.getBoundingClientRect();
+            const pointerTrackX = clientX - rect.left + el.scrollLeft;
+            let slot = timeline.placements.length;
+            for (let i = 0; i < timeline.placements.length; i++) {
+                const p = timeline.placements[i];
+                const midX = ((p.startMs + p.durationMs / 2) / 1000) * pxPerSec;
+                if (pointerTrackX < midX) {
+                    slot = i;
+                    break;
+                }
+            }
+            const insertX = slot >= timeline.placements.length
+                ? (totalDurationMs / 1000) * pxPerSec
+                : (timeline.placements[slot].startMs / 1000) * pxPerSec;
+            const targetIndex = slot > index ? slot - 1 : slot;
+            return { targetIndex: Math.max(0, Math.min(timeline.placements.length - 1, targetIndex)), insertX };
+        };
+
+        const move = (ev: PointerEvent) => {
+            const dx = ev.clientX - startX;
+            if (mode === "idle") {
+                if (Math.abs(dx) < 6) return;
+                onPausePlayback();
+                // 仅一个片段时左右滑动直接扫查播放头；多个片段时锁定水平轨道滑动重排。
+                mode = multiClip ? "reorder" : "scrub";
+            }
+            if (mode === "scrub") {
+                onPlayheadChange(clientXToTimeMs(ev.clientX));
+                return;
+            }
+            const { targetIndex, insertX } = computeInsertTarget(ev.clientX);
+            latestTarget = targetIndex;
+            setClipReorder({ fromIndex: index, targetIndex, offsetX: dx, insertX });
+        };
+
+        const up = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+            window.removeEventListener("pointercancel", up);
+            if (mode === "reorder") {
+                setClipReorder(null);
+                if (latestTarget !== index) onReorderClip(index, latestTarget);
+            }
+        };
+
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", up);
     }
 
     function startTrimVideoClip(clip: VideoEditClip, edge: "left" | "right", event: React.PointerEvent) {
@@ -356,11 +419,15 @@ export function VideoTimeline({
                     }}
                     className="thin-scrollbar relative flex-1 overflow-x-auto overflow-y-hidden"
                 >
-                    <div className="relative h-full" style={{ width: contentWidth }}>
+                    <div
+                        className="relative h-full"
+                        style={{ width: contentWidth }}
+                        onDragStart={(e) => e.preventDefault()}
+                    >
                         {/* 时间刻度尺 */}
                         <div
                             onPointerDown={handleRulerPointerDown}
-                            className="relative h-7 cursor-ew-resize border-b"
+                            className="relative h-7 cursor-ew-resize border-b touch-none"
                             style={{ borderColor: theme.node.stroke }}
                         >
                             {rulerTicks.map((ms) => (
@@ -372,7 +439,11 @@ export function VideoTimeline({
                         </div>
 
                         {/* 字幕轨（可视区域过滤） */}
-                        <div className="relative h-12 border-b" style={{ borderColor: theme.node.stroke }}>
+                        <div
+                            onPointerDown={handleRulerPointerDown}
+                            className="relative h-12 border-b"
+                            style={{ borderColor: theme.node.stroke }}
+                        >
                             {draft.subtitles
                                 .filter((s) => s.endMs >= visibleStartMs && s.startMs <= visibleEndMs)
                                 .map((sub) => {
@@ -383,7 +454,7 @@ export function VideoTimeline({
                                         <div
                                             key={sub.id}
                                             onPointerDown={(ev) => startDragSubtitle(sub, "move", ev)}
-                                            className="absolute top-2 bottom-2 flex cursor-grab items-center overflow-hidden rounded-md border px-2 text-xs"
+                                            className="absolute top-2 bottom-2 flex cursor-ew-resize items-center overflow-hidden rounded-md border px-2 text-xs touch-none"
                                             style={{
                                                 left,
                                                 width,
@@ -405,8 +476,12 @@ export function VideoTimeline({
                                 })}
                         </div>
 
-                        {/* 主视频轨（支持拖拽排序、缩略图瓦片池复用、左右裁剪手柄、转场徽章） */}
-                        <div className="relative h-20 border-b" style={{ borderColor: theme.node.stroke }}>
+                        {/* 主视频轨（水平锁轴滑动排序、缩略图瓦片池复用、左右裁剪手柄、转场徽章） */}
+                        <div
+                            onPointerDown={handleRulerPointerDown}
+                            className="relative h-20 border-b"
+                            style={{ borderColor: theme.node.stroke }}
+                        >
                             {timeline.placements
                                 .filter((p) => p.endMs >= visibleStartMs && p.startMs <= visibleEndMs)
                                 .map((placement) => {
@@ -415,30 +490,21 @@ export function VideoTimeline({
                                     const left = (startMs / 1000) * pxPerSec;
                                     const width = Math.max(28, (durationMs / 1000) * pxPerSec);
                                     const selected = selection?.kind === "video" && selection.id === clip.id;
+                                    const isReordering = clipReorder?.fromIndex === index;
                                     const frames = asset?.storageKey ? thumbnails[asset.storageKey] ?? [] : [];
                                     const tileW = 64;
                                     const tileCount = Math.max(1, Math.ceil(width / tileW));
                                     return (
                                         <div
                                             key={clip.id}
-                                            draggable
-                                            onDragStart={() => setDraggingClipIndex(index)}
-                                            onDragOver={(e) => e.preventDefault()}
-                                            onDrop={(e) => {
-                                                e.preventDefault();
-                                                if (draggingClipIndex !== null && draggingClipIndex !== index) {
-                                                    onReorderClip(draggingClipIndex, index);
-                                                }
-                                                setDraggingClipIndex(null);
-                                            }}
-                                            onDragEnd={() => setDraggingClipIndex(null)}
-                                            onClick={() => onSelect({ kind: "video", id: clip.id })}
-                                            className="absolute top-2 bottom-2 overflow-hidden rounded-lg border-2 transition-shadow"
+                                            onPointerDown={(ev) => startVideoClipPointerDown(clip, index, ev)}
+                                            className={`absolute top-2 bottom-2 overflow-hidden rounded-lg border-2 touch-none ${timeline.placements.length > 1 ? "cursor-ew-resize" : "cursor-pointer"} ${isReordering ? "z-20 opacity-90 shadow-md" : ""}`}
                                             style={{
                                                 left,
                                                 width,
+                                                transform: isReordering ? `translateX(${clipReorder.offsetX}px)` : undefined,
                                                 background: theme.canvas.background,
-                                                borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
+                                                borderColor: selected || isReordering ? theme.node.activeStroke : theme.node.stroke,
                                             }}
                                         >
                                             {/* 可视区域缩略图帧池复用 */}
@@ -525,10 +591,21 @@ export function VideoTimeline({
                                         </div>
                                     );
                                 })}
+
+                            {/* 多片段水平重排落点指示线 */}
+                            {clipReorder ? (
+                                <div
+                                    className="pointer-events-none absolute top-1 bottom-1 z-30 w-1 -translate-x-1/2 rounded-full"
+                                    style={{ left: clipReorder.insertX, background: theme.node.activeStroke }}
+                                />
+                            ) : null}
                         </div>
 
                         {/* 配乐轨（含轻量波形可视化） */}
-                        <div className="relative h-[calc(100%-9.75rem)]">
+                        <div
+                            onPointerDown={handleRulerPointerDown}
+                            className="relative h-[calc(100%-9.75rem)]"
+                        >
                             {draft.audioClips
                                 .filter((a) => a.startMs + (a.trimEndMs - a.trimStartMs) >= visibleStartMs && a.startMs <= visibleEndMs)
                                 .map((clip) => {
@@ -542,7 +619,7 @@ export function VideoTimeline({
                                         <div
                                             key={clip.id}
                                             onPointerDown={(ev) => startDragAudio(clip, "move", ev)}
-                                            className="absolute top-2 bottom-2 flex cursor-grab flex-col justify-between overflow-hidden rounded-md border px-2 py-1 text-[11px]"
+                                            className="absolute top-2 bottom-2 flex cursor-ew-resize flex-col justify-between overflow-hidden rounded-md border px-2 py-1 text-[11px] touch-none"
                                             style={{
                                                 left,
                                                 width,
