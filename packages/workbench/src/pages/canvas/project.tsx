@@ -55,6 +55,7 @@ import { useImageNodeActions } from "@workbench/pages/canvas/hooks/use-image-nod
 import { useMediaPicker } from "@workbench/pages/canvas/hooks/use-media-picker";
 import { useCanvasView } from "@workbench/pages/canvas/hooks/use-canvas-view";
 import { useVideoFrameCapture } from "@workbench/pages/canvas/hooks/use-video-frame-capture";
+import { useVideoEditor } from "@workbench/pages/canvas/hooks/use-video-editor";
 import { useNodeInfo } from "@workbench/pages/canvas/hooks/use-node-info";
 import { useCanvasClearConfirmation } from "@workbench/pages/canvas/hooks/use-canvas-clear-confirmation";
 import { useCanvasProjectExport } from "@workbench/pages/canvas/hooks/use-canvas-project-export";
@@ -279,6 +280,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
     const { stopConfirmation, setRunningNodeId, isGenerating, generationRequestsRef } = useNodeGeneration(session, { setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds });
     const imageEditors = useImageNodeEdits(session, setDialogNodeId);
+    const videoEditorOverlay = useVideoEditor(session);
     useImageNodeActions(session);
     useLayoutEffect(() => registerCanvasMediaImport(session, generationRequestsRef.current), [session, generationRequestsRef]);
     useLayoutEffect(() => registerCanvasAssetInsert(session), [session]);
@@ -1418,6 +1420,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 {nodeInfo ? <CanvasNodeInfoModal node={infoNode} open={Boolean(infoNode)} onClose={nodeInfo.close} /> : null}
 
                 {imageEditors}
+                {videoEditorOverlay}
 
                 {comparison && <Suspense fallback={null}><ImageCompare items={comparison} close={() => setComparison(undefined)} apply={async item => {
                     const node = session.getSnapshot().nodes.find(n => n.id === item.nodeId);
