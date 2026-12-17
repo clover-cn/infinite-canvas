@@ -1,4 +1,5 @@
 import express from "express";
+import { forwardText, textSettings } from "./trial-text.mjs";
 import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { authenticateSession, AuthError } from "./auth.mjs";
@@ -42,17 +43,18 @@ function validateVoices(voices, models, capability) {
 
 export function mountPoolAdmin(admin, pool, transact, secret) {
     admin.get("/trial/pools", async (_req, res) => {
-        res.json((await pool.query(`SELECT id,name,capability,voices,(SELECT audio_rate::float8 FROM trial_settings) AS "audioRate",base_url AS "baseUrl",models,enabled,default_model AS "defaultModel"
+        res.json((await pool.query(`SELECT id,name,capability,voices,text_models AS "textModels",(SELECT audio_rate::float8 FROM trial_settings) AS "audioRate",base_url AS "baseUrl",models,enabled,default_model AS "defaultModel"
             FROM trial_pools ORDER BY name,id`)).rows);
     });
     admin.put("/trial/pools", async (req, res) => {
         const { id = randomUUID(), capability = "image", name, baseUrl, apiKey = "", models, enabled, defaultModel } = req.body ?? {};
-        if (!["image", "audio"].includes(capability) || !uuid.test(id) || typeof name !== "string" || !name.trim() || typeof apiKey !== "string" ||
+        if (!["image", "audio", "text"].includes(capability) || !uuid.test(id) || typeof name !== "string" || !name.trim() || typeof apiKey !== "string" ||
             typeof enabled !== "boolean" || !Array.isArray(models) || !models.length ||
             models.some(m => typeof m !== "string" || !m.trim() || m !== m.trim()) ||
             (defaultModel && (!enabled || !models.includes(defaultModel)))) {
             throw new TrialError(400, "请检查渠道名称、模型列表和默认模型。");
         }
+        const textModels = textSettings(capability, models, req.body.textModels);
         const voices = validateVoices(req.body.voices ?? {}, models, capability);
         const url = typeof baseUrl === "string" && URL.canParse(baseUrl) ? new URL(baseUrl) : null;
         if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
@@ -65,11 +67,11 @@ export function mountPoolAdmin(admin, pool, transact, secret) {
             if (!apiKey.trim() && old?.base_url !== base) throw new TrialError(400, "新增渠道或修改地址时必须填写密钥。");
             const encrypted = apiKey.trim() ? seal(apiKey.trim(), keyFor(secret, id, base)) : old.encrypted_key;
             if (defaultModel) await db.query("UPDATE trial_pools SET default_model=NULL WHERE default_model IS NOT NULL AND id<>$1 AND capability=$2", [id, capability]);
-            await db.query(`INSERT INTO trial_pools(id,name,base_url,encrypted_key,models,enabled,default_model,capability,voices)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
+            await db.query(`INSERT INTO trial_pools(id,name,base_url,encrypted_key,models,enabled,default_model,capability,voices,text_models)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
                 base_url=excluded.base_url,encrypted_key=excluded.encrypted_key,models=excluded.models,
-                enabled=excluded.enabled,default_model=excluded.default_model,voices=excluded.voices`,
-            [id, name.trim(), base, encrypted, [...new Set(models)], enabled, defaultModel || null, capability, voices]);
+                enabled=excluded.enabled,default_model=excluded.default_model,voices=excluded.voices,text_models=excluded.text_models`,
+            [id, name.trim(), base, encrypted, [...new Set(models)], enabled, defaultModel || null, capability, voices, textModels]);
         });
         res.json({ id });
     });
@@ -156,7 +158,7 @@ export function trialRouter(pool, settings, secret, transact) {
         next();
     });
     router.get("/models", async (_req, res) => {
-        const { rows } = await pool.query(`SELECT id,name,capability,voices,models,default_model AS "defaultModel" FROM trial_pools
+        const { rows } = await pool.query(`SELECT id,name,capability,voices,text_models AS "textModels",models,default_model AS "defaultModel" FROM trial_pools
             WHERE enabled AND (SELECT enabled FROM trial_settings) ORDER BY default_model IS NULL,name,id`);
         res.json(rows);
     });
@@ -164,14 +166,24 @@ export function trialRouter(pool, settings, secret, transact) {
         const id = req.query.request;
         if (id !== undefined && (typeof id !== "string" || !uuid.test(id))) throw new TrialError(400, "请求标识无效。");
         const { rows: [row] } = await pool.query(`SELECT a.available,a.frozen,a.spent,a.audio_rest,
+            s.input_rate,s.output_rate,a.text_rest/a.text_unit AS progress,
             CASE WHEN a.audio_pending>0 THEN a.audio_rate ELSE s.audio_rate END AS rate,e.tokens,e.delta
             FROM trial_settings s LEFT JOIN trial_accounts a ON a.account_id=$1
             LEFT JOIN trial_entries e ON e.account_id=a.account_id AND e.id=$2 AND e.kind='audio' AND e.state='done'`, [res.locals.account, id]);
         res.json({ available: Number(row.available), frozen: Number(row.frozen), spent: Number(row.spent),
+            inputRate: Number(row.input_rate), outputRate: Number(row.output_rate), textProgress: Number(row.progress),
             audioRate: Number(row.rate), audioRest: Number(row.audio_rest),
             ...(row.tokens && { receipt: { tokens: row.tokens, paid: -Number(row.delta) } }) });
     });
     router.get("/transactions", async (_req, res) => res.json(await history(pool, res.locals.account)));
+    router.post("/pools/:poolId/text", (req, res, next) =>
+        express.json({ limit: settings.get().recordBytes })(req, res, next), async (req, res) => {
+        const { poolId } = req.params;
+        const id = req.get("X-Canvas-Request-Id");
+        if (!uuid.test(poolId) || !uuid.test(id) || typeof req.body?.model !== "string") throw new TrialError(400, "文本请求无效。");
+        await forwardText({ res, pool, transact, timeout, account: res.locals.account, id, poolId, data: req.body,
+            getKey: row => unseal(row.encrypted_key, keyFor(secret, poolId, row.base_url)) });
+    });
     router.post(["/pools/:poolId/v1/images/generations", "/pools/:poolId/v1/images/edits", "/pools/:poolId/v1/audio/speech"], async (req, res) => {
         const account = res.locals.account;
         const { poolId } = req.params;
@@ -236,6 +248,8 @@ export function trialRouter(pool, settings, secret, transact) {
         res.status(response.status).type("application/json").end(bytes);
     });
     router.use((error, _req, res, next) => {
+        if (res.headersSent) return next(error);
+        if (error.type === "entity.too.large") return res.status(413).json({ error: "文本请求过大，请压缩上下文或减少图片。" });
         if (error instanceof TrialError || error instanceof AuthError) return res.status(error.status).json({ error: error.message });
         next(error);
     });

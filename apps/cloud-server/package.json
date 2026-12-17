@@ -13,6 +13,7 @@
     "@infinite-canvas/shared": "workspace:*",
     "@serenity-kit/opaque": "^1.1.0",
     "aws4fetch": "1.0.20",
+    "eventsource-parser": "^3.1.1",
     "express": "^5.1.0",
     "gpt-tokenizer": "^4.1.2",
     "ipaddr.js": "^2.5.0",

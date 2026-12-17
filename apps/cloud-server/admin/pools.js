@@ -1,3 +1,4 @@
+import { setupTextModels } from "./text-models.js";
 import { setupVoices } from "./voices.js";
 
 export function setupPools(request, session) {
@@ -12,9 +13,11 @@ export function setupPools(request, session) {
         message.textContent = text;
         message.toggleAttribute("data-error", error);
     }
+    const text = setupTextModels(names, capability, request);
     const voices = setupVoices(names, capability, notify);
     function options() {
         voices.sync();
+        text.sync();
         const selected = preferred.value;
         preferred.replaceChildren(new Option("不指定", ""), ...names().map(name => new Option(name, name)));
         preferred.disabled = !enabled.checked;
@@ -23,6 +26,7 @@ export function setupPools(request, session) {
     function close() {
         form.reset();
         voices.reset();
+        text.reset();
         current = undefined;
         $("pool-editor").hidden = true;
     }
@@ -39,6 +43,8 @@ export function setupPools(request, session) {
         models.value = pool.models?.join("\n") ?? "";
         enabled.checked = pool.enabled ?? true;
         voices.reset(pool.voices);
+        text.reset(pool.textModels);
+        void text.loadRates();
         options();
         preferred.value = pool.defaultModel ?? "";
         base.oninput();
@@ -58,7 +64,7 @@ export function setupPools(request, session) {
             notify(pools.length ? "" : "尚未配置官方渠道。");
             for (const pool of pools) {
                 const row = list.insertRow();
-                for (const text of [pool.name, pool.capability === "audio" ? `音频 · ${pool.audioRate} token/点` : "生图 · 1 点/张", pool.baseUrl, pool.models.join("、"), pool.defaultModel || "—", pool.enabled ? "已启用" : "已停用"]) {
+                for (const text of [pool.name, pool.capability === "text" ? "文本 · 按 token" : pool.capability === "audio" ? `音频 · ${pool.audioRate} token/点` : "生图 · 1 点/张", pool.baseUrl, pool.models.join("、"), pool.defaultModel || "—", pool.enabled ? "已启用" : "已停用"]) {
                     row.insertCell().textContent = text;
                 }
                 const actions = document.createElement("div");
@@ -105,7 +111,7 @@ export function setupPools(request, session) {
             await request("trial/pools", {
                 method: "PUT", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    id: editing.id, voices: catalog, capability: capability.value, name: title.value, baseUrl: base.value, apiKey: key.value,
+                    id: editing.id, textModels: text.collect(), voices: catalog, capability: capability.value, name: title.value, baseUrl: base.value, apiKey: key.value,
                     models: names(), defaultModel: preferred.value, enabled: enabled.checked,
                 }),
             });

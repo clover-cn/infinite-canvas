@@ -112,7 +112,10 @@ th:last-child, td:last-child { text-align: right; }
 .feedback-device-item dd { margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; }
 .feedback-raw-device summary { cursor: pointer; }
 .feedback-raw-device pre { margin: 8px 0 0; padding: 10px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r); background: var(--subtle); font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
-#pool-voices { margin: 16px 0; padding-block: 12px; border-block: 1px solid var(--line); }
+#pool-text .date-form { margin-block: 12px; }
+#pool-text .date-form label { flex: 1 1 110px; }
+#pool-text .date-form input[type=checkbox] { width: auto; }
+#pool-text, #pool-voices { margin: 16px 0; padding-block: 12px; border-block: 1px solid var(--line); }
 #pool-voices h3 { margin: 0; font-size: 15px; }
 #pool-voices summary { cursor: pointer; font-size: 13px; }
 #pool-voices details { margin-top: 12px; }

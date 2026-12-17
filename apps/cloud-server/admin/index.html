@@ -178,14 +178,14 @@
             </section>
             <section id="pools" aria-labelledby="pools-title" hidden>
                 <header class="section-head">
-                    <div><h1 id="pools-title" tabindex="-1">官方渠道</h1><p>支持 Images 生图和 Speech 音频。各类型独立设置默认模型，计费比例和总开关在用户管理中设置。</p></div>
+                    <div><h1 id="pools-title" tabindex="-1">官方渠道</h1><p>支持文本、Images 生图和 Speech 音频。各类型独立设置默认模型，计费比例和总开关在用户管理中设置。</p></div>
                     <button type="button" id="pool-add">新增渠道</button>
                 </header>
                 <div class="panel" id="pool-editor" hidden>
                     <h2 id="pool-title"></h2>
                     <form id="pool-form">
                         <div class="date-form">
-                            <label>类型<select name="capability"><option value="image">生图 · Images</option><option value="audio">音频 · Speech</option></select></label>
+                            <label>类型<select name="capability"><option value="image">生图 · Images</option><option value="audio">音频 · Speech</option><option value="text">文本 · Agent</option></select></label>
                             <label>渠道名称<input name="title" required></label>
                             <label>Base URL<input name="base" type="url" placeholder="https://example.com/v1" required></label>
                             <label>API Key<input name="key" type="password" autocomplete="new-password"></label>
@@ -196,6 +196,11 @@
                             <label>默认体验模型<select name="preferred"></select></label>
                             <label><input type="checkbox" name="enabled"> 启用渠道</label>
                         </div>
+                        <section id="pool-text" hidden>
+                            <h3>文本模型参数</h3>
+                            <p class="hint">每个模型独立选择协议和上限。Agent 需要工具调用权限，每轮推理和上下文压缩分别预留。图片编码不计入输入估算，实际用量以服务商为准。</p>
+                            <div id="pool-text-models"></div>
+                        </section>
                         <section id="pool-voices" hidden>
                             <h3>模型音色</h3>
                             <p class="hint">每个模型单独设置。显示名称供用户选择，voice 值原样发送给服务商。留空时沿用客户端音色。</p>
