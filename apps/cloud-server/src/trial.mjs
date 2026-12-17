@@ -3,7 +3,7 @@ import { forwardText, textSettings } from "./trial-text.mjs";
 import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { authenticateSession, AuthError } from "./auth.mjs";
-import { history, reserve, reserveAudio, settle, settleAudio, TrialError } from "./credits.mjs";
+import { history, reserve, startTokens, settle, settleTokens, TrialError } from "./credits.mjs";
 
 const timeout = 600000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -43,7 +43,7 @@ function validateVoices(voices, models, capability) {
 
 export function mountPoolAdmin(admin, pool, transact, secret) {
     admin.get("/trial/pools", async (_req, res) => {
-        res.json((await pool.query(`SELECT id,name,capability,voices,text_models AS "textModels",(SELECT audio_rate::float8 FROM trial_settings) AS "audioRate",base_url AS "baseUrl",models,enabled,default_model AS "defaultModel"
+        res.json((await pool.query(`SELECT id,name,capability,voices,text_models AS "textModels",base_url AS "baseUrl",models,enabled,default_model AS "defaultModel"
             FROM trial_pools ORDER BY name,id`)).rows);
     });
     admin.put("/trial/pools", async (req, res) => {
@@ -89,7 +89,7 @@ async function audioBytes(response, limit) {
     let size = 0;
     for await (const chunk of response.body ?? []) {
         size += chunk.length;
-        if (size > limit) throw new TrialError(413, "音频超出大小限制，已释放体验点。");
+        if (size > limit) throw new TrialError(413, "音频超出大小限制，未扣 token。");
         chunks.push(chunk);
     }
     return Buffer.concat(chunks);
@@ -165,14 +165,12 @@ export function trialRouter(pool, settings, secret, transact) {
     router.get("/balance", async (req, res) => {
         const id = req.query.request;
         if (id !== undefined && (typeof id !== "string" || !uuid.test(id))) throw new TrialError(400, "请求标识无效。");
-        const { rows: [row] } = await pool.query(`SELECT a.available,a.frozen,a.spent,a.audio_rest,
-            s.input_rate,s.output_rate,a.text_rest/a.text_unit AS progress,
-            CASE WHEN a.audio_pending>0 THEN a.audio_rate ELSE s.audio_rate END AS rate,e.tokens,e.delta
-            FROM trial_settings s LEFT JOIN trial_accounts a ON a.account_id=$1
-            LEFT JOIN trial_entries e ON e.account_id=a.account_id AND e.id=$2 AND e.kind='audio' AND e.state='done'`, [res.locals.account, id]);
+        const { rows: [row] } = await pool.query(`SELECT a.available,a.frozen,a.spent,a.token_balance,a.token_spent,e.tokens,e.delta
+            FROM trial_accounts a LEFT JOIN trial_entries e ON e.account_id=a.account_id AND e.id=$2 AND e.kind='audio' AND e.unit='token' AND e.state='done'
+            WHERE a.account_id=$1`, [res.locals.account, id]);
+        if (!row) return res.json({ available: 0, frozen: 0, spent: 0, tokenBalance: 0, tokenSpent: 0 });
         res.json({ available: Number(row.available), frozen: Number(row.frozen), spent: Number(row.spent),
-            inputRate: Number(row.input_rate), outputRate: Number(row.output_rate), textProgress: Number(row.progress),
-            audioRate: Number(row.rate), audioRest: Number(row.audio_rest),
+            tokenBalance: Number(row.token_balance), tokenSpent: Number(row.token_spent),
             ...(row.tokens && { receipt: { tokens: row.tokens, paid: -Number(row.delta) } }) });
     });
     router.get("/transactions", async (_req, res) => res.json(await history(pool, res.locals.account)));
@@ -203,12 +201,13 @@ export function trialRouter(pool, settings, secret, transact) {
                     throw new TrialError(400, "该音色不可用，请刷新官方渠道后重新选择。");
                 }
             }
-            await (audio ? reserveAudio : reserve)(db, account, id, poolId, model, count, timeout);
+            if (audio) await startTokens(db, account, id, poolId, model, "audio", timeout, count);
+            else await reserve(db, account, id, poolId, model, count, timeout);
             return row;
         });
         // 客户端断线后仍读取上游结果并结算，绝不重发已受理的请求。
         const finish = (used, reason) => audio
-            ? transact(pool, db => settleAudio(db, account, id, reason))
+            ? transact(pool, db => settleTokens(db, account, id, !reason, reason))
             : settle(pool, account, id, used, reason);
         let response, bytes, used = 0, reason = "";
         try {
@@ -235,14 +234,14 @@ export function trialRouter(pool, settings, secret, transact) {
             reason = expired ? "上游超时" : "上游异常或结果无效";
             await finish(0, reason);
             if (error instanceof TrialError) throw error;
-            throw new TrialError(expired ? 504 : 502, reason + "，已释放预留点数。");
+            throw new TrialError(expired ? 504 : 502, reason + (audio ? "，未扣 token。" : "，已释放预留点数。"));
         }
         const receipt = await finish(used, reason);
-        if (!receipt) throw new TrialError(409, "本次请求已结束，请查看体验点流水。");
+        if (!receipt) throw new TrialError(409, "本次请求已结束，请查看额度流水。");
         if (res.destroyed) return;
         if (audio && response.ok) {
             res.set("X-Canvas-Audio-Tokens", String(receipt.tokens));
-            res.set("X-Canvas-Points", String(receipt.paid));
+            res.set("X-Canvas-Tokens-Paid", String(receipt.paid));
             return res.status(response.status).set("Content-Type", response.headers.get("content-type")).end(bytes);
         }
         res.status(response.status).type("application/json").end(bytes);

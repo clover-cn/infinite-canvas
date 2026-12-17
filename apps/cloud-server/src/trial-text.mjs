@@ -1,6 +1,6 @@
 import { createParser } from "eventsource-parser";
 import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
-import { reserveText, settleText, TrialError } from "./credits.mjs";
+import { startTokens, settleTokens, TrialError } from "./credits.mjs";
 
 const protocols = new Map([
     ["openai-text", "responses"], ["openai-chat-text", "chat-completions"],
@@ -147,7 +147,7 @@ function meter(protocol, estimate) {
         finish() {
             if (!complete || failed) throw new TrialError(502, "上游文本响应未正常结束。");
             return { input: valid(input) ? input : estimate, output: valid(output) ? output : tokens(parts.join("")),
-                estimated: !valid(input) || !valid(output) };
+                estimated: !valid(output), inputEstimated: !valid(input) };
         },
     };
 }
@@ -155,15 +155,15 @@ function meter(protocol, estimate) {
 export async function forwardText({ res, pool, transact, timeout, account, id, poolId, data, getKey }) {
     const { model, protocol } = data;
     const { provider, estimate } = await transact(pool, async db => {
-        const { rows: [row] } = await db.query(`SELECT p.*,s.input_rate,s.output_rate FROM trial_pools p,trial_settings s
+        const { rows: [row] } = await db.query(`SELECT p.* FROM trial_pools p,trial_settings s
             WHERE p.id=$1 AND p.enabled AND s.enabled AND p.capability='text' AND $2=ANY(p.models) FOR SHARE`, [poolId,model]);
         if (!row) throw new TrialError(403, "官方生成已暂停或模型不可用。");
         const limits = row.text_models[model];
-        const estimate = prepare(data, limits);
-        await reserveText(db, account, id, poolId, model, limits, { inputRate: Number(row.input_rate), outputRate: Number(row.output_rate) }, timeout);
+        const balance = await startTokens(db, account, id, poolId, model, "text", timeout);
+        const estimate = prepare(data, { ...limits, maxOutput: Math.min(balance, limits.maxOutput) });
         return { provider: row, estimate };
     });
-    const settle = (usage, reason) => transact(pool, db => settleText(db, account, id, usage, reason));
+    const settle = (usage, reason) => transact(pool, db => settleTokens(db, account, id, !!usage, reason, usage));
     let bytes, usage, tail = "";
     try {
         const key = getKey(provider);
@@ -185,7 +185,7 @@ export async function forwardText({ res, pool, transact, timeout, account, id, p
                 if (event.data.includes(key)) throw new TrialError(502, "上游响应包含渠道凭据，已拦截。");
                 if (event.data && event.data !== "[DONE]") bill.read(JSON.parse(event.data));
                 const frame = (event.event ? "event: " + event.event + "\n" : "") + "data: " + event.data.replaceAll("\n", "\ndata: ") + "\n\n";
-                // 结算完成再交付结束事件，避免下一步工具调用读到旧冻结额。
+                // 结算完成再交付结束事件，避免下一步工具调用读到旧余额。
                 if (bill.complete) tail += frame;
                 else if (!res.destroyed && !res.write(frame)) blocked = true;
             } });
@@ -223,7 +223,7 @@ export async function forwardText({ res, pool, transact, timeout, account, id, p
         if (res.headersSent) return res.destroy();
         throw error instanceof TrialError ? error : new TrialError(error.name === "TimeoutError" ? 504 : 502, reason);
     }
-    if (!await settle(usage, usage.estimated ? "用量含估算" : "")) throw new TrialError(409, "本次请求已结束，请查看流水。");
+    if (!await settle(usage, usage.estimated ? "输出用量含估算" : "")) throw new TrialError(409, "本次请求已结束，请查看流水。");
     if (!res.destroyed) {
         if (bytes) res.type("application/json");
         res.end(bytes ?? tail);

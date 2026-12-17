@@ -175,7 +175,7 @@ export function setupUsersAdmin(request, getSession) {
                 );
             });
 
-            const credits = element("button", "体验点", "secondary");
+            const credits = element("button", "额度", "secondary");
             credits.onclick = () => openCredits(user);
             group.append(credits, quotaBtn, logoutBtn, toggleBtn, clearBtn, deleteBtn);
             actions.append(group);
@@ -185,7 +185,7 @@ export function setupUsersAdmin(request, getSession) {
                 statusCell,
                 element("td", wsText),
                 quotaCell,
-                element("td", [user.credits.available, user.credits.frozen, user.credits.spent].join(" / ") + ` · 音频余量 ${user.credits.audioRest} token`),
+                element("td", [user.credits.available, user.credits.frozen, user.credits.spent].join(" / ") + ` · token 剩余 ${user.credits.tokenBalance} / 已用 ${user.credits.tokenSpent}`),
                 element("td", String(user.activeSessions)),
                 element("td", formatTime(user.lastActiveAt)),
                 actions,
@@ -323,7 +323,7 @@ export function setupUsersAdmin(request, getSession) {
     let target;
     async function openCredits(user) {
         target = user;
-        $("credit-name").textContent = user.username + " · 体验点流水";
+        $("credit-name").textContent = user.username + " · 额度流水";
         $("credit-panel").hidden = false;
         $("credit-history").replaceChildren();
         change.reset();
@@ -335,8 +335,11 @@ export function setupUsersAdmin(request, getSession) {
             setMessage("credit-message", rows.length ? "" : "暂无流水");
             for (const row of rows) {
                 const tr = element("tr");
-                const state = row.state === "pending" ? "冻结 " + row.reserved : row.state === "released" ? "已释放" : "已结算";
-                for (const label of [formatTime(row.time), [row.pool,row.model].filter(Boolean).join(" / "), state, row.delta, [row.reason, row.textUsage?.input != null && `输入 ${row.textUsage.input} / 输出 ${row.textUsage.output} token${row.textUsage.estimated ? "（含估算）" : ""} · 每点 ${row.textUsage.inputRate} / ${row.textUsage.outputRate}`, row.kind === "audio" && `${row.tokens} token · 每点 ${row.audioRate}${row.audioRest == null ? "" : ` · 余 ${row.audioRest}`}`].filter(Boolean).join(" · ")]) {
+                const token = row.unit === "token";
+                const state = row.state === "pending" ? (token ? "生成中" : "冻结 " + row.reserved) : row.state === "released" ? (token ? "未扣费" : "已释放") : "已结算";
+                const usage = row.textUsage;
+                const detail = [row.reason, usage && `输入 ${usage.input} / 输出 ${usage.output} token`, row.kind === "audio" && `朗读 ${row.tokens} token`].filter(Boolean).join(" · ");
+                for (const label of [formatTime(row.time), [row.pool,row.model].filter(Boolean).join(" / "), state, row.delta + (token ? " token" : " 点"), detail]) {
                     tr.append(element("td", label));
                 }
                 $("credit-history").append(tr);
@@ -350,11 +353,12 @@ export function setupUsersAdmin(request, getSession) {
         event.preventDefault();
         const user = target;
         const delta = change.elements.delta.valueAsNumber;
-        if (!user || !window.confirm(`确认调整「${user.username}」的体验点 ${delta} 点？`)) return;
+        const unit = change.elements.unit.value;
+        if (!user || !window.confirm(`确认调整「${user.username}」的额度 ${delta} ${unit === "token" ? "token" : "生图体验点"}？`)) return;
         const button = change.querySelector("button");
         button.disabled = true;
         try {
-            await request("users/" + user.id + "/credits", json("POST", { delta, reason: change.elements.reason.value }));
+            await request("users/" + user.id + "/credits", json("POST", { unit, delta, reason: change.elements.reason.value }));
             if (target === user) await openCredits(user);
             await load();
         } catch (error) {
@@ -365,17 +369,16 @@ export function setupUsersAdmin(request, getSession) {
         const active = getSession();
         const button = settings.querySelector("button");
         button.disabled = true;
-        const { enabled, gifting, gift, audioRate, inputRate, outputRate } = settings.elements;
+        const { enabled, gifting, gift, tokenGifting, tokenGift } = settings.elements;
         try {
-            if (save) await request("trial/settings", json("PUT", { enabled: enabled.checked, gifting: gifting.checked, gift: gift.valueAsNumber, audioRate: audioRate.valueAsNumber, inputRate: inputRate.valueAsNumber, outputRate: outputRate.valueAsNumber }));
+            if (save) await request("trial/settings", json("PUT", { enabled: enabled.checked, gifting: gifting.checked, gift: gift.valueAsNumber, tokenGifting: tokenGifting.checked, tokenGift: tokenGift.valueAsNumber }));
             const values = await request("trial/settings");
             if (getSession() !== active) return;
             enabled.checked = values.enabled;
             gifting.checked = values.gifting;
             gift.value = values.gift;
-            audioRate.value = values.audioRate;
-            inputRate.value = values.inputRate;
-            outputRate.value = values.outputRate;
+            tokenGifting.checked = values.tokenGifting;
+            tokenGift.value = values.tokenGift;
             setMessage("trial-message", save ? "已保存" : "");
             button.disabled = false;
         } catch (error) {

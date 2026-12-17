@@ -3,11 +3,10 @@ const scripts = [
     ["anthropic-text", "Messages · Claude"], ["gemini-text", "Gemini"], ["agnes-text", "Agnes"],
 ];
 
-export function setupTextModels(names, capability, request) {
+export function setupTextModels(names, capability) {
     const panel = document.getElementById("pool-text");
     const list = document.getElementById("pool-text-models");
     const drafts = new Map();
-    let rates;
 
     function sync() {
         const models = capability.value === "text" ? names() : [];
@@ -20,18 +19,6 @@ export function setupTextModels(names, capability, request) {
             title.textContent = name;
             const row = document.createElement("div");
             row.className = "date-form";
-            const hint = document.createElement("p");
-            hint.className = "hint";
-            const estimate = () => {
-                if (!rates || !draft.maxInput || !draft.maxOutput) {
-                    hint.textContent = "";
-                    return;
-                }
-                const input = BigInt(rates.inputRate), output = BigInt(rates.outputRate);
-                const unit = input * output;
-                const points = (BigInt(draft.maxInput) * output + BigInt(draft.maxOutput) * input + unit - 1n) / unit;
-                hint.textContent = `每次预留 ${points} 点 · 输入 ${input} token/点 · 输出 ${output} token/点`;
-            };
             function field(key, label, type) {
                 const wrapper = document.createElement("label");
                 const control = document.createElement(type === "select" ? "select" : "input");
@@ -48,7 +35,6 @@ export function setupTextModels(names, capability, request) {
                 control.oninput = () => {
                     draft[key] = type === "number" ? (Number.isSafeInteger(control.valueAsNumber) ? control.valueAsNumber : null)
                         : type === "checkbox" ? control.checked : control.value;
-                    estimate();
                 };
                 wrapper.append(label, control);
                 row.append(wrapper);
@@ -59,8 +45,7 @@ export function setupTextModels(names, capability, request) {
             field("maxOutput", "最大输出 token", "number");
             field("vision", "图片理解", "checkbox");
             field("tools", "工具调用", "checkbox");
-            list.append(title, row, hint);
-            estimate();
+            list.append(title, row);
         }
     }
     return {
@@ -68,15 +53,8 @@ export function setupTextModels(names, capability, request) {
         reset(settings) {
             drafts.clear();
             list.replaceChildren();
-            rates = undefined;
             if (!settings) return;
             for (const [name, draft] of Object.entries(settings)) drafts.set(name, { ...draft });
-        },
-        async loadRates() {
-            try {
-                rates = await request("trial/settings");
-                sync();
-            } catch { /* 价格提示不可用时仍可编辑模型。 */ }
         },
         collect: () => Object.fromEntries(names().map(name => [name, drafts.get(name)])),
     };

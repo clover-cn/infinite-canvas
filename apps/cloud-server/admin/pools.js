@@ -13,7 +13,7 @@ export function setupPools(request, session) {
         message.textContent = text;
         message.toggleAttribute("data-error", error);
     }
-    const text = setupTextModels(names, capability, request);
+    const text = setupTextModels(names, capability);
     const voices = setupVoices(names, capability, notify);
     function options() {
         voices.sync();
@@ -44,7 +44,6 @@ export function setupPools(request, session) {
         enabled.checked = pool.enabled ?? true;
         voices.reset(pool.voices);
         text.reset(pool.textModels);
-        void text.loadRates();
         options();
         preferred.value = pool.defaultModel ?? "";
         base.oninput();
@@ -64,7 +63,7 @@ export function setupPools(request, session) {
             notify(pools.length ? "" : "尚未配置官方渠道。");
             for (const pool of pools) {
                 const row = list.insertRow();
-                for (const text of [pool.name, pool.capability === "text" ? "文本 · 按 token" : pool.capability === "audio" ? `音频 · ${pool.audioRate} token/点` : "生图 · 1 点/张", pool.baseUrl, pool.models.join("、"), pool.defaultModel || "—", pool.enabled ? "已启用" : "已停用"]) {
+                for (const text of [pool.name, pool.capability === "text" ? "文本 · 输出 token" : pool.capability === "audio" ? "音频 · 朗读 token" : "生图 · 1 点/张", pool.baseUrl, pool.models.join("、"), pool.defaultModel || "—", pool.enabled ? "已启用" : "已停用"]) {
                     row.insertCell().textContent = text;
                 }
                 const actions = document.createElement("div");

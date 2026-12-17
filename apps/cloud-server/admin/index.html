@@ -178,7 +178,7 @@
             </section>
             <section id="pools" aria-labelledby="pools-title" hidden>
                 <header class="section-head">
-                    <div><h1 id="pools-title" tabindex="-1">官方渠道</h1><p>支持文本、Images 生图和 Speech 音频。各类型独立设置默认模型，计费比例和总开关在用户管理中设置。</p></div>
+                    <div><h1 id="pools-title" tabindex="-1">官方渠道</h1><p>支持文本、Images 生图和 Speech 音频。各类型独立设置默认模型，注册赠送和总开关在用户管理中设置。</p></div>
                     <button type="button" id="pool-add">新增渠道</button>
                 </header>
                 <div class="panel" id="pool-editor" hidden>
@@ -198,7 +198,7 @@
                         </div>
                         <section id="pool-text" hidden>
                             <h3>文本模型参数</h3>
-                            <p class="hint">每个模型独立选择协议和上限。Agent 需要工具调用权限，每轮推理和上下文压缩分别预留。图片编码不计入输入估算，实际用量以服务商为准。</p>
+                            <p class="hint">每个模型独立选择协议和上限。Agent 需要工具调用权限，每轮推理和上下文压缩只扣输出 token，输入免费。</p>
                             <div id="pool-text-models"></div>
                         </section>
                         <section id="pool-voices" hidden>
@@ -236,29 +236,29 @@
                 </header>
                 <div id="users-summary" class="platforms" aria-live="polite"></div>
                 <div class="panel">
-                    <h2>体验点管理</h2>
+                    <h2>官方额度管理</h2>
                     <form id="trial-settings" class="date-form">
                         <label><input type="checkbox" name="enabled"> 开放官方生成</label>
-                        <label><input type="checkbox" name="gifting"> 新账号注册赠送</label>
+                        <label><input type="checkbox" name="gifting"> 注册赠送生图体验点</label>
                         <label>每人赠送点数<input type="number" name="gift" min="0" required></label>
-                        <label>文本输入 token / 点<input name="inputRate" type="number" min="1" step="1" required></label>
-                        <label>文本输出 token / 点<input name="outputRate" type="number" min="1" step="1" required></label>
-                        <label>音频每点 token 数<input type="number" name="audioRate" min="1" step="1" required></label>
+                        <label><input type="checkbox" name="tokenGifting"> 注册赠送文本与音频共用 token</label>
+                        <label>每人赠送 token 数<input name="tokenGift" type="number" min="0" step="1" required></label>
                         <button type="submit" disabled>保存设置</button>
                     </form>
-                    <p class="hint">文本按每次请求的输入与输出上限预留整点，按实际用量跨模型累计，满 1 点扣除。每张图片 1 点。音频按朗读文案跨渠道累计，至少需要 1 点可用余额。调价按进度折算余量，在途音频结算完再折算。修改赠送量仅影响后续注册，暂停服务不影响已受理请求。</p>
+                    <p class="hint">每张图片扣 1 点。文本只扣输出 token（含推理和工具参数），音频只扣朗读文案 token。并发请求按发起时的余额限制，结算时扣到零，超出部分由平台承担。修改赠送量仅影响后续注册，暂停服务不影响已受理请求。</p>
                     <p id="trial-message" class="message" role="status"></p>
                 </div>
                 <div class="panel" id="credit-panel" hidden>
                     <div class="prompt-heading"><h2 id="credit-name"></h2><button id="credit-close" type="button" class="secondary">关闭</button></div>
                     <form class="date-form" id="credit-change">
-                        <label>增减点数<input type="number" name="delta" required placeholder="正数增加，负数扣减"></label>
+                        <label>调整额度<select name="unit"><option value="point">生图体验点</option><option value="token">文本与音频 token</option></select></label>
+                        <label>增减数量<input type="number" name="delta" required placeholder="正数增加，负数扣减"></label>
                         <label>调整原因<input name="reason" required></label>
                         <button type="submit">确认调整</button>
                     </form>
                     <p id="credit-message" class="message" role="status"></p>
-                    <div class="table-wrap" tabindex="0" aria-label="体验点流水">
-                        <table><thead><tr><th>时间</th><th>渠道 / 模型</th><th>状态</th><th>点数变化</th><th>说明</th></tr></thead>
+                    <div class="table-wrap" tabindex="0" aria-label="额度流水">
+                        <table><thead><tr><th>时间</th><th>渠道 / 模型</th><th>状态</th><th>额度变化</th><th>说明</th></tr></thead>
                         <tbody id="credit-history"></tbody></table>
                     </div>
                 </div>
@@ -304,7 +304,7 @@
                                     <th scope="col">状态</th>
                                     <th scope="col">工作区</th>
                                     <th scope="col">云空间（已用 / 上限）</th>
-                                    <th scope="col">体验点（可用 / 冻结 / 已用）</th>
+                                    <th scope="col">生图点（可用 / 冻结 / 已用）及 token</th>
                                     <th scope="col">活跃会话</th>
                                     <th scope="col">最近活跃</th>
                                     <th scope="col">操作</th>

@@ -89,7 +89,7 @@ app.use("/v1", (req, res, next) => {
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
             "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Canvas-Epoch, X-Canvas-Reset-Generation, X-Canvas-Request-Id, If-None-Match",
-            "Access-Control-Expose-Headers": "Retry-After, X-Canvas-Audio-Tokens, X-Canvas-Points",
+            "Access-Control-Expose-Headers": "Retry-After, X-Canvas-Audio-Tokens, X-Canvas-Tokens-Paid",
         });
     }
     if (req.method === "OPTIONS") return void res.sendStatus(204);
