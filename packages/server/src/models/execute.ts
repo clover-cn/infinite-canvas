@@ -10,7 +10,7 @@ import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { findChannelGroup } from "./channels.js";
 import { trialChannel, trialPoolId } from "@infinite-canvas/shared/trial";
-import { trialHost } from "@infinite-canvas/model-runtime/trial";
+import { trialHost, trialTextProtocols } from "@infinite-canvas/model-runtime/trial";
 
 export type RemoteVideo = { upstreamId: string; channelFingerprint: string; call: LocalModelRequest["call"] };
 export type TrialRequest = (account: string, path: string, init: RequestInit) => Promise<Response>;
@@ -20,8 +20,12 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
     if (remote && (!taskId || !remote.channelFingerprint)) throw new ModelExecutionError("MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
     const pool = trialPoolId(request.call.groupId);
     const account = request.call.trialAccount;
-    if (pool && (!trial || !account || (request.action !== "image" && request.action !== "audio"))) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
-    const official = pool && trialChannel({ capability: request.action === "audio" ? "audio" : "image", id: pool, name: "", models: [request.call.model], defaultModel: null });
+    if (pool && (!trial || !account || (request.action !== "image" && request.action !== "audio" && request.action !== "text"))) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+    const official = pool && trialChannel({ capability: request.action === "text" ? "text" : request.action === "audio" ? "audio" : "image", id: pool, name: "", models: [request.call.model], defaultModel: null });
+    if (official && request.action === "text") {
+        if (!trialTextProtocols.has(request.call.scriptId)) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+        official.groups[0].models[0].scriptId = request.call.scriptId;
+    }
     const { channel, group } = official ? { channel: official, group: official.groups[0] } : await findChannelGroup(storage, request.call.groupId);
     if (remote && remote.channelFingerprint !== await modelConnectionFingerprint(taskId!, channel, group)) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
     const model = group.models.find((item) => item.name === request.call.model);
@@ -110,7 +114,7 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
     if (request.action === "image") {
         return saveMedia(await runModel({ ...generation, action: "image" }, adapter), "images", "image");
     }
-    if (request.action === "text") return runModel({ ...generation, action: "text" }, host);
+    if (request.action === "text") return runModel({ ...generation, action: "text" }, adapter);
     if (request.action === "audio") {
         const [file] = await saveMedia([await runModel({ ...generation, action: "audio" }, adapter)], "media", "audio");
         return file;

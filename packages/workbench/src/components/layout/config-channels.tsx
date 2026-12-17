@@ -163,7 +163,7 @@ function OfficialTrialPanel({ channels, hideInPicker, onToggleHide, signal }: {
                 </Button>
             </div>
             <p className="m-0 text-xs leading-5 text-(--channel-secondary)">
-                云服务统一转发。图片按张扣点，音频按朗读文案累计，声音指令不计费。
+                云服务统一转发。图片按张扣点，音频按朗读文案累计，声音指令不计费。文本输入与输出折算后合并累计。
             </p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                 <span>剩余 <strong className="font-semibold">{balance?.available ?? "—"}</strong> 点</span>
@@ -173,7 +173,7 @@ function OfficialTrialPanel({ channels, hideInPicker, onToggleHide, signal }: {
             <div className="flex items-center justify-between gap-3 rounded-lg border border-(--channel-line) px-3 py-2.5">
                 <div className="min-w-0">
                     <label htmlFor={hideSwitchId} className="block cursor-pointer text-xs font-medium">在模型选择器中隐藏官方模型</label>
-                    <p id={`${hideSwitchId}-hint`} className="m-0 mt-0.5 text-xs text-(--channel-secondary)">开启后生图和音频模型列表只显示自己的渠道。</p>
+                    <p id={`${hideSwitchId}-hint`} className="m-0 mt-0.5 text-xs text-(--channel-secondary)">开启后图片、音频和文本模型列表只显示自己的渠道。</p>
                 </div>
                 <SettingsNetworkSwitch id={hideSwitchId} aria-describedby={`${hideSwitchId}-hint`} checked={hideInPicker} onCheckedChange={onToggleHide} />
             </div>
@@ -195,7 +195,7 @@ function OfficialTrialPanel({ channels, hideInPicker, onToggleHide, signal }: {
                             </span>
                             <span className="flex shrink-0 items-center gap-2 text-xs text-(--channel-secondary)">
                                 <span className="rounded border border-(--channel-line) px-1.5 py-0.5 text-[11px] leading-none">{modelCapabilityLabels[model.capability]}</span>
-                                <span>{model.capability === "audio" ? `${balance?.audioRate ?? "—"} token/点` : "1 点/张"}</span>
+                                <span>{model.capability === "text" ? `输入 ${balance?.inputRate ?? "—"} / 输出 ${balance?.outputRate ?? "—"} token/点` : model.capability === "audio" ? `${balance?.audioRate ?? "—"} token/点` : "1 点/张"}</span>
                             </span>
                         </article>)}
                     </div>

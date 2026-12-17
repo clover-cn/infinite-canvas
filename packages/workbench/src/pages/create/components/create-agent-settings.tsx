@@ -9,17 +9,18 @@ import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import type { AgentModelSettings, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { reasoningEffortLabel } from "@workbench/components/text-settings-panel";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { findGroupModel, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { findGroupModel, isTrialModel, useEffectiveConfig, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
 
 /** Agent 模式的上下文上限与自动压缩设置，保存在所选文本模型上。 */
 export function CreateAgentSettings() {
-    const config = useConfigStore((state) => state.config);
+    const config = useEffectiveConfig(true);
+    const official = isTrialModel(config.textModel);
     const target = findGroupModel(config, config.textModel);
     const settings = target?.model?.agentSettings;
     const [draft, setDraft] = useState<string | null>(null);
     const update = (patch: Partial<AgentModelSettings>) => {
         const current = useConfigStore.getState().config;
-        if (!target?.model || current.textModel !== config.textModel) return;
+        if (official || !target?.model || current.textModel !== config.textModel) return;
         const name = target.model.name;
         void updateChannels(current.channels.map((channel) => channel.id !== target.channel.id ? channel : {
             ...channel, groups: channel.groups.map((group) => group.id !== target.group.id ? group : {
@@ -38,7 +39,7 @@ export function CreateAgentSettings() {
     return (
         <Popover>
             <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" aria-label="Agent 设置" title="上下文、思考层级与自动压缩" disabled={!target?.model}><Settings2 className="size-4" /></Button>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label="Agent 设置" title="上下文、思考层级与自动压缩" disabled={!target?.model || official}><Settings2 className="size-4" /></Button>
             </PopoverTrigger>
             <PopoverContent side="top" align="start" sideOffset={6} className="w-72 space-y-3 p-3">
                 <div className="space-y-2">

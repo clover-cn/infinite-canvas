@@ -246,7 +246,7 @@ export function createHttpModels(): ModelAdapter {
             try {
                 return await fetch("/api/models/agent", {
                     method: "POST", headers: { "content-type": "application/json", ...turnHeaders }, signal: init?.signal,
-                    body: JSON.stringify({ groupId: config.groupId, model: config.model, protocol, protocolHeaders, stream: protocol === "gemini" ? new URL(url).searchParams.get("alt") === "sse" : Boolean(JSON.parse(init!.body as string).stream), body: JSON.parse(init!.body as string) }),
+                    body: JSON.stringify({ trialAccount: config.trialAccount, groupId: config.groupId, model: config.model, protocol, protocolHeaders, stream: protocol === "gemini" ? new URL(url).searchParams.get("alt") === "sse" : Boolean(JSON.parse(init!.body as string).stream), body: JSON.parse(init!.body as string) }),
                 });
             } catch {
                 init?.signal?.throwIfAborted();

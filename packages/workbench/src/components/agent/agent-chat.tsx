@@ -14,7 +14,7 @@ import { ModelPicker } from "@workbench/components/model-picker";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { getAgentUsage } from "@workbench/lib/agent/agent-chat-usage";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { findGroupModel, useConfigStore } from "@workbench/stores/use-config-store";
+import { findGroupModel, useEffectiveConfig, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, useAgentChatStore, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
 import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
@@ -37,7 +37,7 @@ const toolLabels: Record<string, string> = {
 export function AgentChat() {
     const projectId = useMatch("/canvas/:id")!.params.id!;
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const config = useConfigStore((state) => state.config);
+    const config = useEffectiveConfig(true);
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const threadId = useAgentChatStore((state) => state.activeThreadIds[projectId]);
     const thread = useAgentChatStore((state) => state.threads.find((item) => item.id === threadId));
@@ -174,7 +174,7 @@ export function AgentChat() {
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
                         <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><ImagePlus className="size-4" /></Button>
                         <AgentChatSettings />
-                        <div className="min-w-0 flex-1"><ModelPicker config={config} capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className="!min-w-0 !border-0 !px-1 !shadow-none" /></div>
+                        <div className="min-w-0 flex-1"><ModelPicker config={config} agent capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className="!min-w-0 !border-0 !px-1 !shadow-none" /></div>
                         <Button key={actionKey} type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={saving ? "取消发送" : localRun ? "停止回复" : saveError && pending.current ? "重试发送" : "发送消息"} disabled={!localRun && (busy || (!prompt && !images.length) || adding || !ready || threadLocked)} onClick={localRun ? () => {
                             const history = useAgentChatStore.getState();
                             if (history.run === localRun && history.activeThreadIds[projectId] === threadId && useAgentStore.getState().canvasContext?.snapshot.projectId === projectId) localRun.controller.abort();

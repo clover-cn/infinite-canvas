@@ -954,6 +954,40 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
     });
 }
 
+for (const [scriptId, protocol] of [
+    ["openai-text", "responses"], ["openai-chat-text", "chat-completions"], ["agnes-text", "chat-completions"],
+    ["anthropic-text", "anthropic"], ["gemini-text", "gemini"],
+]) {
+    test("官方文本转发内置流式协议 " + scriptId, async () => {
+        const script = builtinCallScripts.find(item => item.id === scriptId)!;
+        const events = fixtures.find(item => item.id === scriptId)!.cases[0].steps[0].response;
+        const pool = crypto.randomUUID();
+        const call = { groupId: "trial-" + pool, model: "test-model", scriptId, script: script.source };
+        const host = trialHost({
+            mapUrl: () => assert.fail(), toBlob: async () => assert.fail(),
+            toPublicUrl: async () => assert.fail(), toDataUrl: async () => assert.fail(),
+        }, call, async (path, init) => {
+            assert.equal(path, "/v1/trial/pools/" + pool + "/text");
+            const headers = new Headers(init.headers);
+            assert.ok(headers.get("x-canvas-request-id"));
+            assert.equal(headers.get("authorization"), null);
+            const data = JSON.parse(String(init.body));
+            assert.equal(data.protocol, protocol);
+            assert.equal(data.stream, true);
+            assert.equal(data.model, call.model);
+            assert.ok(Array.isArray(events));
+            return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""), {
+                headers: { "Content-Type": "text/event-stream" },
+            });
+        });
+        assert.equal(await executeModel({
+            action: "text", call, scripts: { scripts: [], removedBuiltinIds: [], pluginScripts: [] },
+            config: { ...call, baseUrl: trialOrigin, apiKey: "", systemPrompt: "", reasoningEffort: "auto" },
+            inputs: async () => ({ messages }), onDelta: () => {},
+        }, host), "你好");
+    });
+}
+
 test("官方 Speech 按模型选择 voice，移除过期值后回到默认，未配置时保留自选值", async () => {
     const pool = crypto.randomUUID();
     const channel = trialChannel({

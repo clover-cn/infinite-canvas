@@ -7,7 +7,7 @@ import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { agentHistoryReady, confirmChatSubmission, useAgentChatStore, type AgentChatImage, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
-import { channelWrites, resolveModelRequestConfig, useConfigStore } from "@workbench/stores/use-config-store";
+import { channelWrites, defaultTextModel, resolveModelRequestConfig, useConfigStore } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { createCanvasTools } from "@workbench/lib/agent/canvas-tools";
 import { runModelCall } from "./model-plugin";
@@ -123,7 +123,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         await channelWrites.flush();
         signal.throwIfAborted();
         const config = useConfigStore.getState().config;
-        const requestConfig = resolveModelRequestConfig(config, config.textModel);
+        const requestConfig = resolveModelRequestConfig(config, defaultTextModel(config, true));
         requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
         failureMessage = "本次回复未完成，请稍后重试，或在渠道设置中检查模型与调用方式。";
         const result = await runModelCall<TextAgentResult>({

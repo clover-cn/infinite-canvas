@@ -83,7 +83,7 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
     const version = protocol === "gemini" ? "v1beta" : "v1";
     if (!/\/v1(?:beta)?\/?$/.test(address.pathname)) address.pathname += `${address.pathname.endsWith("/") ? "" : "/"}${version}`;
     const options = {
-        apiKey: config.apiKey,
+        apiKey: config.trialAccount ? "trial" : config.apiKey,
         baseURL: address.href.replace(/\/$/, ""),
         fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
             const turn = workspaceTurnHeaders(signal);

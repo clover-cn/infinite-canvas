@@ -81,6 +81,8 @@ function TrialCredits({ account }: { account: string }) {
                         {balance.frozen > 0 && <span className="text-amber-600 dark:text-amber-400">冻结 {balance.frozen} 点</span>}
                         {!channels.length && <span>暂无可用官方模型</span>}
                         {channels.some(channel => channel.groups[0]?.models[0]?.capability === "image") && <span>· 官方生图 1 点/张</span>}
+                        {!!balance.inputRate && (balance.textProgress > 0 || channels.some(channel => channel.textModels && Object.keys(channel.textModels).length > 0)) &&
+                            <span>· 文本已累计 {Math.floor(balance.textProgress * 10000) / 100}%（满 1 点扣除）</span>}
                         {(balance.audioRest > 0 || channels.some(channel => channel.groups[0]?.models[0]?.capability === "audio")) &&
                             <span>· 音频累计 {balance.audioRest} / {balance.audioRate} token，每满额扣 1 点</span>}
                     </p>}
@@ -113,6 +115,7 @@ function TrialCredits({ account }: { account: string }) {
                     return <div key={i} className="flex items-start justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-background/60">
                         <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="break-all font-medium text-foreground">{[row.pool, row.model, row.reason, released && "已释放"].filter(Boolean).join(" · ") || "体验点变动"}</div>
+                            {row.textUsage?.input != null && <p className="text-muted-foreground">输入 {row.textUsage.input} · 输出 {row.textUsage.output} token{row.textUsage.estimated && "（含估算）"}</p>}
                             {row.kind === "audio" && <p className="text-muted-foreground">本次 {row.tokens} token · 每点 {row.audioRate}{row.audioRest != null && ` · 余 ${row.audioRest}`}</p>}
                             <time className="block text-[11px] text-muted-foreground tabular-nums">{new Date(row.time).toLocaleString()}</time>
                         </div>

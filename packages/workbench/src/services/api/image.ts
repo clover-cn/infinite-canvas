@@ -104,6 +104,8 @@ export async function requestImageQuestion(config: AiConfig, messages: AiTextMes
     return models.generateText({
         call: requestConfig,
         messages: config.systemPrompt ? [{ role: "system", content: config.systemPrompt }, ...messages] : messages,
-    }, { ...options, onEvent: (event) => onDelta(event.text) });
+    }, { ...options, onEvent: (event) => onDelta(event.text) }).finally(() => {
+        if (requestConfig.trialAccount) void refreshTrial(requestConfig.trialAccount, true);
+    });
 }
 

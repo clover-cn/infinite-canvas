@@ -1,4 +1,5 @@
 import type { Express, Request } from "express";
+import { trialPoolId } from "@infinite-canvas/shared/trial";
 import { z } from "zod";
 import { createParser } from "eventsource-parser";
 import { fetchChannelModels } from "@infinite-canvas/model-runtime/channels";
@@ -150,7 +151,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
         }
     });
     app.post("/api/models/agent", async (req, res) => {
-        const input = z.object({ groupId: z.string(), model: z.string(), protocol: z.enum(["responses", "chat-completions", "anthropic", "gemini"]), protocolHeaders: z.object({ "anthropic-version": z.string().optional(), "anthropic-beta": z.string().optional(), "openai-beta": z.string().optional() }), stream: z.boolean(), body: z.record(z.unknown()) }).safeParse(req.body);
+        const input = z.object({ trialAccount: z.string().uuid().optional(), groupId: z.string(), model: z.string(), protocol: z.enum(["responses", "chat-completions", "anthropic", "gemini"]), protocolHeaders: z.object({ "anthropic-version": z.string().optional(), "anthropic-beta": z.string().optional(), "openai-beta": z.string().optional() }), stream: z.boolean(), body: z.record(z.unknown()) }).safeParse(req.body);
         if (!input.success) return void res.sendStatus(400);
         const conversation = req.get("x-canvas-conversation-id"), token = req.get("x-canvas-turn");
         const owner = options?.owner(req);
@@ -161,15 +162,28 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
         const { groupId, model, protocol, stream, body } = input.data;
         const failure = { error: { type: "api_error", code: "MODEL_FAILED", message: modelErrorMessages.MODEL_FAILED } };
         try {
-            const { channel, group } = await findChannelGroup(storage, groupId);
-            if (!group.apiKey || !group.models.some((item) => item.name === model && item.capability === "text")) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
-            const base = channel.baseUrl.replace(/\/+$/, "");
-            const googleRoot = /\/v1(?:beta)?$/.test(base) ? base : `${base}/v1beta`;
-            const url = protocol === "gemini" ? `${googleRoot}/models/${encodeURIComponent(model)}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}` : buildModelApiUrl(base, protocol === "responses" ? "/responses" : protocol === "anthropic" ? "/messages" : "/chat/completions");
-            const headers = protocol === "gemini" ? { "x-goog-api-key": group.apiKey } : protocol === "anthropic" ? { "x-api-key": group.apiKey, "anthropic-version": "2023-06-01" } : { Authorization: `Bearer ${group.apiKey}` };
-            const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers, ...input.data.protocolHeaders }, body: JSON.stringify(protocol === "gemini" ? body : { ...body, model }), signal });
+            const pool = trialPoolId(groupId);
+            let response: Response;
+            let apiKey = "";
+            if (pool) {
+                if (options?.remote || !tasks.trial || !input.data.trialAccount) return void res.sendStatus(403);
+                response = await tasks.trial(input.data.trialAccount, "/v1/trial/pools/" + pool + "/text", {
+                    method: "POST", signal,
+                    headers: { "Content-Type": "application/json", "X-Canvas-Request-Id": crypto.randomUUID() },
+                    body: JSON.stringify({ model, protocol, stream, body, protocolHeaders: input.data.protocolHeaders }),
+                });
+            } else {
+                const { channel, group } = await findChannelGroup(storage, groupId);
+                if (!group.apiKey || !group.models.some((item) => item.name === model && item.capability === "text")) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+                const base = channel.baseUrl.replace(/\/+$/, "");
+                const googleRoot = /\/v1(?:beta)?$/.test(base) ? base : `${base}/v1beta`;
+                const url = protocol === "gemini" ? `${googleRoot}/models/${encodeURIComponent(model)}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}` : buildModelApiUrl(base, protocol === "responses" ? "/responses" : protocol === "anthropic" ? "/messages" : "/chat/completions");
+                const headers = protocol === "gemini" ? { "x-goog-api-key": group.apiKey } : protocol === "anthropic" ? { "x-api-key": group.apiKey, "anthropic-version": "2023-06-01" } : { Authorization: `Bearer ${group.apiKey}` };
+                apiKey = group.apiKey;
+                response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers, ...input.data.protocolHeaders }, body: JSON.stringify(protocol === "gemini" ? body : { ...body, model }), signal });
+            }
             if (!response.ok) {
-                const { message, providerError } = providerFailure(await response.text(), group.apiKey);
+                const { message, providerError } = providerFailure(await response.text(), apiKey);
                 return void res.status(response.status).json({ error: providerError ?? { message: message || response.statusText } });
             }
             if (!response.headers.get("content-type")?.includes("text/event-stream")) {
@@ -181,8 +195,8 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
             const parser = createParser({ onEvent: (event) => {
                 if (event.data === "[DONE]") { res.write("data: [DONE]\n\n"); return; }
                 let data = JSON.parse(event.data);
-                if (data?.type === "error") data = providerFailure({ error: data }, group.apiKey).providerError;
-                else if (data?.error) data.error = providerFailure(data, group.apiKey).providerError;
+                if (data?.type === "error") data = providerFailure({ error: data }, apiKey).providerError;
+                else if (data?.error) data.error = providerFailure(data, apiKey).providerError;
                 res.write(`${event.event ? `event: ${event.event}\n` : ""}data: ${JSON.stringify(data)}\n\n`);
             } });
             const decoder = new TextDecoder();

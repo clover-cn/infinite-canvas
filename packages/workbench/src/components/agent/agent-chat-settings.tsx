@@ -15,14 +15,15 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { sendAgentMessage } from "@workbench/services/api/agent-chat";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
-import { findGroupModel, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { findGroupModel, isTrialModel, useEffectiveConfig, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
 import type { AgentModelSettings, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import "./agent-chat-settings.css";
 
 export function AgentChatSettings() {
     const projectId = useMatch("/canvas/:id")!.params.id!;
-    const config = useConfigStore((state) => state.config);
+    const config = useEffectiveConfig(true);
+    const official = isTrialModel(config.textModel);
     const target = findGroupModel(config, config.textModel);
     const settings = target?.model?.agentSettings;
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -34,7 +35,7 @@ export function AgentChatSettings() {
     });
     const update = (patch: Partial<AgentModelSettings>) => {
         const current = useConfigStore.getState().config;
-        if (!target?.model || current.textModel !== config.textModel) return;
+        if (official || !target?.model || current.textModel !== config.textModel) return;
         const name = target.model.name;
         void updateChannels(current.channels.map((channel) => channel.id !== target.channel.id ? channel : {
             ...channel, groups: channel.groups.map((group) => group.id !== target.group.id ? group : {
@@ -61,15 +62,15 @@ export function AgentChatSettings() {
                     <div className="flex items-center justify-between gap-2">
                         <label htmlFor="agent-context-window" className="text-sm">上下文上限</label>
                         <div className="flex gap-1">
-                            <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => update({ contextWindow: 200000 })}>200k</Button>
-                            <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => update({ contextWindow: 1000000 })}>1m</Button>
+                            <Button type="button" variant="ghost" size="xs" disabled={busy || official} onClick={() => update({ contextWindow: 200000 })}>200k</Button>
+                            <Button type="button" variant="ghost" size="xs" disabled={busy || official} onClick={() => update({ contextWindow: 1000000 })}>1m</Button>
                         </div>
                     </div>
-                    <ContextWindowInput value={settings?.contextWindow} disabled={busy} onChange={(contextWindow) => update({ contextWindow })} />
+                    <ContextWindowInput value={settings?.contextWindow} disabled={busy || official} onChange={(contextWindow) => update({ contextWindow })} />
                 </div>
                 <div className="flex items-center justify-between gap-3">
                     <label htmlFor="agent-reasoning-effort" className="text-sm">思考强度</label>
-                    <Select disabled={busy} value={settings?.reasoningEffort ?? config.reasoningEffort} onValueChange={(value) => update({ reasoningEffort: value as ReasoningEffort })}>
+                    <Select disabled={busy || official} value={settings?.reasoningEffort ?? config.reasoningEffort} onValueChange={(value) => update({ reasoningEffort: value as ReasoningEffort })}>
                         <SelectTrigger id="agent-reasoning-effort" className="agent-settings-field w-32"><SelectValue /></SelectTrigger>
                         <SelectContent position="popper" align="start" data-canvas-shortcuts-ignore className="agent-settings-options workbench-dialog">
                             {efforts.map((value) => <SelectItem key={value} value={value}>{reasoningEffortLabel(value)}</SelectItem>)}
@@ -79,7 +80,7 @@ export function AgentChatSettings() {
                 <div className="flex items-center justify-between gap-3">
                     <label className="flex items-center gap-2 text-sm">
                         自动压缩
-                        <Switch size="sm" aria-label="自动压缩" checked={Boolean(settings?.contextWindow) && settings?.autoCompact !== false} disabled={busy || !settings?.contextWindow} onCheckedChange={(autoCompact) => update({ autoCompact })} />
+                        <Switch size="sm" aria-label="自动压缩" checked={Boolean(settings?.contextWindow) && settings?.autoCompact !== false} disabled={busy || official || !settings?.contextWindow} onCheckedChange={(autoCompact) => update({ autoCompact })} />
                     </label>
                     <PopoverPrimitive.Close asChild>
                         <Button type="button" variant="ghost" size="xs" disabled={busy || !canCompact} onClick={() => void sendAgentMessage(projectId, "", { compact: true })}>立即压缩</Button>

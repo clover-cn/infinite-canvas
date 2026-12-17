@@ -8,7 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
-import { findGroupModel, isTrialModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
+import { findGroupModel, officialText, isTrialModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
 import { refreshTrial, useTrialStore } from "@workbench/stores/use-trial-store";
 
 type ModelPickerProps = {
@@ -17,6 +17,7 @@ type ModelPickerProps = {
     value?: string;
     onChange: (model: string) => void;
     capability?: ModelCapability;
+    agent?: boolean;
     imageCount?: number;
     className?: string;
     fullWidth?: boolean;
@@ -24,7 +25,7 @@ type ModelPickerProps = {
     onMissingConfig?: () => void;
 };
 
-export function ModelPicker({ id, config, value, onChange, capability, imageCount, className, fullWidth = false, placeholder, onMissingConfig }: ModelPickerProps) {
+export function ModelPicker({ id, config, value, onChange, capability, agent, imageCount, className, fullWidth = false, placeholder, onMissingConfig }: ModelPickerProps) {
     const pickerId = useId();
     const mobile = useMobileWeb();
     const triggerRef = useRef<HTMLButtonElement>(null);
@@ -39,13 +40,13 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
     const official = useTrialStore(state => state.channels);
     const balance = useTrialStore(state => state.balance);
     const available = balance?.available;
-    const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [capability, config, value, official]);
+    const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => !!model && (!agent || !isTrialModel(model) || !!officialText(model)?.tools)))), [agent, capability, config, value, official]);
     const keyword = search.toLowerCase();
     const visibleOptions = useMemo(() => keyword ? options.filter((model) => `${modelOptionName(model)} ${modelProviderLabel(config, model)}`.toLowerCase().includes(keyword)) : options, [config, keyword, options]);
     const current = value || "";
     const selected = current && options.includes(current) ? current : "";
     const pickerPlaceholder = isTrialModel(current)
-        ? (config.hideTrialModels && findGroupModel(config, current)?.model ? "官方模型已隐藏，请重选" : "体验不可用，请检查登录或重选")
+        ? (config.hideTrialModels && findGroupModel(config, current)?.model ? "官方模型已隐藏，请重选" : agent && officialText(current)?.tools === false ? "模型不支持工具，请重选" : "体验不可用，请检查登录或重选")
         : placeholder || "选择模型";
 
     useEffect(() => {
@@ -73,7 +74,7 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
             onOpenChange={(nextOpen) => {
                 if (nextOpen && !options.length && config.channelMode === "local") onMissingConfig?.();
                 if (nextOpen) {
-                    if (capability === "image" || capability === "audio") void refreshTrial();
+                    if (capability === "image" || capability === "audio" || capability === "text") void refreshTrial();
                     window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
                     setSearch("");
                     setActiveIndex(Math.max(options.indexOf(current), 0));
@@ -153,8 +154,8 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
                         className="h-8 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
                     />
                 </div>
-                {(capability === "image" || capability === "audio") && options.some(isTrialModel) && !config.hideTrialModels && <p className="border-b px-3 py-2 text-xs text-muted-foreground">
-                    {capability === "audio" ? `朗读文案累计每 ${balance?.audioRate ?? "—"} token 扣 1 点，至少需 1 点可用。` : "官方体验每张 1 点。"}剩余 {available ?? "—"} 点。
+                {(capability === "image" || capability === "audio" || capability === "text") && options.some(isTrialModel) && !config.hideTrialModels && <p className="border-b px-3 py-2 text-xs text-muted-foreground">
+                    {capability === "text" ? `输入 ${balance?.inputRate ?? "—"}、输出 ${balance?.outputRate ?? "—"} token/点，合并累计。每次推理或压缩单独预留。` : capability === "audio" ? `朗读文案累计每 ${balance?.audioRate ?? "—"} token 扣 1 点，至少需 1 点可用。` : "官方体验每张 1 点。"}剩余 {available ?? "—"} 点。
                 </p>}
                 <div ref={list} role="listbox" aria-label="模型列表" className="thin-scrollbar max-h-[min(18rem,calc(var(--radix-popover-content-available-height)_-_5rem))] overflow-y-auto overscroll-contain p-1">
                     {visibleOptions.map((model, index) => (
@@ -171,23 +172,31 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
                             <span className="min-w-0 flex-1">
                                 <span className="block truncate">{modelOptionName(model)}</span>
                                 {modelProviderLabel(config, model) ? <span className="block truncate text-xs text-muted-foreground">{modelProviderLabel(config, model)}</span> : null}
+                                {officialText(model) && balance && <span className="block text-xs text-muted-foreground">{textTerms(officialText(model)!, balance)}</span>}
                             </span>
                             {model === current ? <CheckIcon className="size-4 shrink-0" /> : null}
                         </button>
                     ))}
-                    {visibleOptions.length ? null : <div className="px-2 py-3 text-sm text-muted-foreground">{options.length ? "没有匹配的模型" : emptyModelLabel(config, capability)}</div>}
+                    {visibleOptions.length ? null : <div className="px-2 py-3 text-sm text-muted-foreground">{options.length ? "没有匹配的模型" : emptyModelLabel(config, capability, agent)}</div>}
                 </div>
             </PopoverContent>
         </Popover>
     );
 }
 
-function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
-    if ((capability === "image" || capability === "audio") && config.hideTrialModels && useTrialStore.getState().channels.length > 0) return "已隐藏官方体验模型，可在渠道设置中恢复或添加自定义渠道。";
-    if ((capability === "image" || capability === "audio") && !useTrialStore.getState().account) return "可添加自定义渠道，或登录云账号查看官方体验模型。";
+function emptyModelLabel(config: AiConfig, capability?: ModelCapability, agent?: boolean) {
+    if (agent && !config.hideTrialModels && useTrialStore.getState().channels.some(channel => channel.groups[0]?.models[0]?.capability === "text")) return "当前官方文本模型均未开启工具调用，请联系管理员或选择自配模型。";
+    if ((capability === "image" || capability === "audio" || capability === "text") && config.hideTrialModels && useTrialStore.getState().channels.length > 0) return "已隐藏官方体验模型，可在渠道设置中恢复或添加自定义渠道。";
+    if ((capability === "image" || capability === "audio" || capability === "text") && !useTrialStore.getState().account) return "可添加自定义渠道，或登录云账号查看官方体验模型。";
     const label = capability ? modelCapabilityLabels[capability] : "";
     if (capability && config.models.length) return `请先在渠道里为${label}指定模型`;
     return config.models.length ? `暂无匹配的${label}模型` : "请先到配置里添加渠道和模型";
+}
+
+function textTerms(model: NonNullable<ReturnType<typeof officialText>>, balance: { inputRate: number; outputRate: number }) {
+    const input = BigInt(balance.inputRate), output = BigInt(balance.outputRate);
+    const reserve = (BigInt(model.maxInput) * output + BigInt(model.maxOutput) * input + input * output - BigInt(1)) / (input * output);
+    return [`预留 ${reserve} 点`, model.tools && "工具调用", model.vision && "识图"].filter(Boolean).join(" · ");
 }
 
 function modelProviderLabel(config: AiConfig, model: string) {

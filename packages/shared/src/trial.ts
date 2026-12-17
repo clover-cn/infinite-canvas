@@ -1,10 +1,12 @@
 import type { ModelChannel } from "./channels.js";
 
 export type TrialVoices = { defaultVoice: string; options: { label: string; value: string }[] };
-export type TrialChannel = ModelChannel & { voices?: Record<string, TrialVoices> };
-export type TrialPool = { voices?: Record<string, TrialVoices>; capability: "audio" | "image"; id: string; name: string; models: string[]; defaultModel: string | null };
-export type TrialBalance = { available: number; frozen: number; spent: number; audioRate: number; audioRest: number; receipt?: { tokens: number; paid: number } };
+export type TrialTextModel = { scriptId: string; contextWindow: number; maxInput: number; maxOutput: number; vision: boolean; tools: boolean };
+export type TrialChannel = ModelChannel & { textModels?: Record<string, TrialTextModel>; voices?: Record<string, TrialVoices> };
+export type TrialPool = { textModels?: Record<string, TrialTextModel>; voices?: Record<string, TrialVoices>; capability: "audio" | "image" | "text"; id: string; name: string; models: string[]; defaultModel: string | null };
+export type TrialBalance = { inputRate: number; outputRate: number; textProgress: number; available: number; frozen: number; spent: number; audioRate: number; audioRest: number; receipt?: { tokens: number; paid: number } };
 export type TrialEntry = {
+    textUsage?: { inputRate: number; outputRate: number; input?: number; output?: number; estimated?: boolean } | null;
     time: string; pool: string | null; model: string | null; kind: string; state: string;
     tokens: number | null; audioRate: number | null; audioRest: number | null;
     reserved: number; delta: number; reason: string;
@@ -33,10 +35,16 @@ export function trialPath(groupId: string, url: string, audio: boolean) {
 export function trialChannel(pool: TrialPool): TrialChannel {
     const id = "trial-" + pool.id;
     return {
-        id, name: "官方体验", baseUrl: trialOrigin, voices: pool.voices,
+        id, name: "官方体验", baseUrl: trialOrigin, voices: pool.voices, textModels: pool.textModels,
         groups: [{
             id, name: pool.name, apiKey: "", hasApiKey: true,
-            models: pool.models.map(name => ({ name, capability: pool.capability, scriptId: pool.capability === "audio" ? "openai-audio" : "openai-image" })),
+            models: pool.models.map(name => {
+                const text = pool.textModels?.[name];
+                return { name, capability: pool.capability,
+                    scriptId: pool.capability === "text" ? text?.scriptId : pool.capability === "audio" ? "openai-audio" : "openai-image",
+                    ...(text && { agentSettings: { contextWindow: text.contextWindow } }),
+                };
+            }),
         }],
     };
 }

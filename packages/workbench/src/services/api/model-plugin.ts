@@ -4,7 +4,8 @@ import { runScript, type ScriptHost } from "@infinite-canvas/model-runtime/scrip
 import { assertCallScript, toModelError } from "@infinite-canvas/model-runtime/execute";
 import { createCallScriptSource } from "@infinite-canvas/model-runtime/call-scripts/template";
 import { useCallScriptStore } from "@workbench/stores/use-call-script-store";
-import { normalizeLocalProxyUrl, useConfigStore } from "@workbench/stores/use-config-store";
+import { refreshTrial } from "@workbench/stores/use-trial-store";
+import { normalizeLocalProxyUrl, officialText, encodeGroupModel, useConfigStore } from "@workbench/stores/use-config-store";
 
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import type { ModelCall, ModelExecutionConfig } from "@infinite-canvas/shared/model-execution";
@@ -43,6 +44,9 @@ export type RunPluginArgs = {
 /** 聊天工具循环：校验调用方式后运行脚本，回调在停止后不再送达。 */
 export async function runModelCall<T = unknown>(args: RunPluginArgs & { config: ModelCall }): Promise<T> {
     assertCallScript(useCallScriptStore.getState(), args.config, args.capability);
+    if (args.tools && args.config.trialAccount && args.config.groupId && !officialText(encodeGroupModel(args.config.groupId, args.config.model))?.tools) {
+        throw new Error("该官方文本模型未开启工具调用，请选择支持工具调用的模型。");
+    }
     const { signal } = args;
     const guard = <A extends unknown[], V>(callback: ((...values: A) => V) | undefined) => callback && ((...values: A) => { signal?.throwIfAborted(); return callback(...values); });
     signal?.throwIfAborted();
@@ -125,6 +129,8 @@ export async function runModelPlugin<T = unknown>(args: RunPluginArgs): Promise<
     } catch (error) {
         if (args.tools && !(error instanceof Error && "responseBody" in error && "statusCode" in error)) throw error;
         throw toModelError(error, host.proxied, args.config.apiKey);
+    } finally {
+        if (args.config.trialAccount) void refreshTrial(args.config.trialAccount, true);
     }
 }
 

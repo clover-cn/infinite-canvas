@@ -1,5 +1,5 @@
 import { network } from "@workbench/services/network/runtime";
-import { trialHost } from "@infinite-canvas/model-runtime/trial";
+import { trialHost, trialTextRequest } from "@infinite-canvas/model-runtime/trial";
 import { executeModel, type ModelAction, type ModelResults, type ModelRun } from "@infinite-canvas/model-runtime/execute";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { useCallScriptStore } from "@workbench/stores/use-call-script-store";
@@ -54,9 +54,9 @@ async function runBrowserModel<A extends ModelAction>(
     try {
         let host = createBrowserScriptHost(run.signal, media);
         const account = run.config.trialAccount;
-        if (account && (run.action === "image" || run.action === "audio")) {
+        if (account && (run.action === "image" || run.action === "audio" || run.action === "text")) {
             const { trialFetch } = await import("../../storage/lan-sync");
-            host = trialHost(host, { ...run.call, groupId: run.config.groupId, trialRequestId: run.config.trialRequestId },
+            host = trialHost(host, { ...run.call, model: run.config.model, groupId: run.config.groupId, trialRequestId: run.config.trialRequestId },
                 (path, init, binary) => trialFetch(account, path, init, media?.request, binary));
         }
         return await executeModel({ ...run, onUpstream: account ? undefined : run.onUpstream, inputs: inputs ? (signal) => inputs(signal, media) : undefined }, host);
@@ -72,6 +72,11 @@ function browserRun(call: ModelCall, options?: ModelRequestOptions) {
 export function createBrowserModels(): ModelAdapter {
     return observeModels({
         async fetchText(config, protocol, url, init) {
+            if (config.trialAccount) {
+                const { trialFetch } = await import("../../storage/lan-sync");
+                const request = trialTextRequest(config, protocol, url, init);
+                return trialFetch(config.trialAccount, request.path, request.init);
+            }
             const target = network.url(url);
             try { return await (network.request ? network.request(target, init, "model") : fetch(target, init)); }
             catch (error) {

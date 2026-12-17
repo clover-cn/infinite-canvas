@@ -138,7 +138,7 @@ export function modelCapabilityOf(config: AiConfig, value: string): ModelCapabil
 }
 
 export function resolveModelForCapability(config: AiConfig, currentModel: string | undefined, capability: ModelCapability) {
-    const defaultModel = capability === "image" || capability === "audio" ? defaultMedia(config, capability) : capability === "video" ? config.videoModel : config.textModel;
+    const defaultModel = capability === "image" || capability === "audio" ? defaultMedia(config, capability) : capability === "video" ? config.videoModel : defaultTextModel(config);
     for (const model of [currentModel, defaultModel]) {
         if (!model) continue;
         const configuredCapability = modelCapabilityOf(config, model);
@@ -156,7 +156,7 @@ function localModels(config: AiConfig, capability?: ModelCapability) {
 
 export function selectableModelsByCapability(config: AiConfig, capability?: ModelCapability) {
     const local = localModels(config, capability);
-    if (config.hideTrialModels || (capability && capability !== "image" && capability !== "audio")) return local;
+    if (config.hideTrialModels || capability === "video") return local;
     const official = useTrialStore.getState().channels.filter(channel => !capability || channel.groups[0]?.models[0]?.capability === capability);
     return [...local, ...modelOptionsFromChannels(official)];
 }
@@ -179,6 +179,17 @@ export function selectedAudioVoice(config: AiConfig, model = config.audioModel) 
     return { value, options, label: audioVoiceLabel(value, options ?? config.generationOptions.audioVoice) };
 }
 
+export function officialText(value: string) {
+    const decoded = decodeGroupModel(value);
+    if (!decoded || !trialPoolId(decoded.groupId)) return;
+    return useTrialStore.getState().channels.find(channel => channel.id === decoded.groupId)?.textModels?.[decoded.model];
+}
+
+export function defaultTextModel(config: AiConfig, agent = false) {
+    if (config.textModel) return config.textModel;
+    return selectableModelsByCapability(config, "text").find(value => !agent || !isTrialModel(value) || officialText(value)?.tools) ?? "";
+}
+
 function defaultMedia(config: AiConfig, capability: "image" | "audio") {
     const selected = capability === "image" ? config.imageModel : config.audioModel;
     return selected || selectableModelsByCapability(config, capability)[0] || "";
@@ -192,6 +203,7 @@ export function getModelConfigIssue(config: AiConfig, value: string, scripts: Ca
         message: "官方体验模型不可用，请检查云账号登录状态或重新选择模型。",
         channelId: channel?.id, groupId: group?.id,
     };
+    if (isTrialModel(value) && requestedScriptId && requestedScriptId !== model?.scriptId) return { message: "官方模型仅支持后台指定的调用方式。", channelId: channel?.id, groupId: group?.id };
     const scriptId = requestedScriptId ?? (model && (model.scriptId ?? defaultCallScriptId(model.name, model.capability)));
     const script = scripts.find((item) => item.id === scriptId);
     let reason: string;
@@ -285,10 +297,10 @@ export async function loadAppPreferences() {
     });
 }
 
-export function useEffectiveConfig() {
+export function useEffectiveConfig(agent = false) {
     const config = useConfigStore((state) => state.config);
     const official = useTrialStore(state => state.channels);
-    return useMemo(() => ({ ...config, imageModel: defaultMedia(config, "image"), audioModel: defaultMedia(config, "audio"), channelMode: "local" as const }), [config, official]);
+    return useMemo(() => ({ ...config, textModel: defaultTextModel(config, agent), imageModel: defaultMedia(config, "image"), audioModel: defaultMedia(config, "audio"), channelMode: "local" as const }), [config, official, agent]);
 }
 
 /**

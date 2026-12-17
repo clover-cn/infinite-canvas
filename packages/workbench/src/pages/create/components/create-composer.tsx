@@ -175,6 +175,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                     <ModelPicker
                         config={config}
                         value={type === "agent" ? config.textModel : config[modelKey] || config.model}
+                        agent={type === "agent"}
                         capability={type === "agent" ? "text" : type}
                         imageCount={Math.max(1, Math.min(10, Number(config.count) || 1))}
                         onChange={(model) => updateConfig(modelKey, model)}

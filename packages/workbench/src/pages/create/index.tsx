@@ -74,7 +74,7 @@ export default function CreatePage() {
     const compactCreate = mobileWeb || narrowViewport;
     const nativeWorkbench = isNativeWorkbench();
     const defaultType: CreateMode = canUseAgent ? "agent" : "image";
-    const effectiveConfig = useEffectiveConfig();
+    const effectiveConfig = useEffectiveConfig(true);
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const [logs, setLogs] = useState<CreateLog[]>([]);
