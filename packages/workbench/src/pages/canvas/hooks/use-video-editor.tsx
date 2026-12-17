@@ -25,7 +25,6 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
-import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { canvasAiContentId } from "@workbench/services/ai-media-provenance";
@@ -177,11 +176,11 @@ export function useVideoEditor(session: CanvasSession) {
             });
             saveDraftToProject(draft);
             // 将草稿标识绑定到源视频节点，便于下次直接恢复。
-            commitHostTransaction(session, [{
+            session.transact([{
                 type: "update_node",
                 id: node.id,
                 patch: { metadata: { ...node.metadata, videoEditDraftId: draft.id } },
-            }]);
+            }], { source: { kind: "ui" } });
             setActiveDraft(draft);
         } catch (error) {
             if (!session.signal.aborted) {
@@ -358,13 +357,12 @@ export function useVideoEditor(session: CanvasSession) {
                     };
 
                     // 通过画布事务写入独立新视频节点，关联原节点并自动选中。
-                    commitHostTransaction(
-                        session,
+                    session.transact(
                         [
                             { type: "add_node", node: childNode },
                             ...(sourceNode ? [{ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: sourceNode.id, toNodeId: childNode.id } }] : []),
                         ],
-                        { selection: { nodeIds: [childNode.id], connectionId: null } },
+                        { selection: { nodeIds: [childNode.id], connectionId: null }, source: { kind: "ui" } },
                     );
 
                     // 保留历史成片记录到草稿中。
