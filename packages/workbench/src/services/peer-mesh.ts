@@ -3,6 +3,7 @@ import { fromBase64Url, toBase64Url } from "./cloud-crypto";
 import { PeerLink } from "./peer-link";
 
 let route: PeerRoute = "cloud";
+const handshakeTimeoutMs = 15000;
 const changes = new EventTarget();
 export const syncPeerRoute = () => route;
 export function subscribeSyncPeer(listener: () => void) {
@@ -13,9 +14,17 @@ export function subscribeSyncPeer(listener: () => void) {
 /** 纯 Web、移动、Desktop 共用。桌面上这里只能看到协商描述、盲化槽位和密文。 */
 export class PeerMesh {
     private links = new Map<string, PeerLink<PeerFrame>>();
+    private timers = new Map<string, ReturnType<typeof setTimeout>>();
     private scope?: string;
     private options: PeerOptions = {};
     constructor(private post: (message: PeerFeedback) => void) {}
+
+    private clearTimer(peer: string) {
+        const timer = this.timers.get(peer);
+        if (!timer) return;
+        clearTimeout(timer);
+        this.timers.delete(peer);
+    }
 
     private refresh() {
         const routes = [...this.links.values()].map(link => link.route);
@@ -29,6 +38,8 @@ export class PeerMesh {
 
     close() {
         this.scope = undefined;
+        for (const timer of this.timers.values()) clearTimeout(timer);
+        this.timers.clear();
         for (const link of this.links.values()) link.close();
         this.links.clear();
         this.refresh();
@@ -39,6 +50,7 @@ export class PeerMesh {
         if (!scope || this.links.has(peer)) return;
         const link: PeerLink<PeerFrame> = new PeerLink<PeerFrame>("canvas-assets", this.options, next => {
             if (this.scope !== scope || this.links.get(peer) !== link) return;
+            if (next !== "negotiating") this.clearTimer(peer);
             if (next === "cloud") this.links.delete(peer);
             this.refresh();
             this.post({ type: "route", peer, route: next, scope });
@@ -48,6 +60,9 @@ export class PeerMesh {
             this.post({ type: "receive", peer, scope, frame });
         });
         this.links.set(peer, link);
+        this.timers.set(peer, setTimeout(() => {
+            if (this.scope === scope && this.links.get(peer) === link && !link.open) link.close("直连建立超时，已回退云端");
+        }, handshakeTimeoutMs));
         this.refresh();
         try {
             const sdp = await link.describe(offer);
@@ -73,7 +88,16 @@ export class PeerMesh {
         const link = this.links.get(cmd.peer);
         if (cmd.type === "description") {
             const { type, sdp } = cmd.description;
-            if (type === "offer") void this.connect(cmd.peer, sdp).catch(error => console.warn("[P2P][云同步] 创建应答端失败", peerFailure(error)));
+            if (type === "offer") {
+                if (link) {
+                    // 双端并发发起 offer 时，由字典序较小的一方让步并改为应答，避免互相忽略死锁。
+                    if (link.open || this.scope! > cmd.peer) return;
+                    this.clearTimer(cmd.peer);
+                    this.links.delete(cmd.peer);
+                    link.close("检测到并发 offer，切换为应答端");
+                }
+                void this.connect(cmd.peer, sdp).catch(error => console.warn("[P2P][云同步] 创建应答端失败", peerFailure(error)));
+            }
             else if (link) void link.accept(sdp).catch(error => link.close("应用 answer 失败，" + peerFailure(error)));
             else console.warn("[P2P][云同步] 收到 answer 时连接已失效");
         } else if (cmd.type === "send") {

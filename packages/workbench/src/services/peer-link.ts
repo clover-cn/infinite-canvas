@@ -4,6 +4,7 @@ let linkNumber = 0;
 
 const localAddress = (address: string) =>
     /(?:\.local\.?$)|^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.|169\.254\.|f[cd][a-f0-9]{2}:|fe[89ab][a-f0-9]:|::1$)/i.test(address);
+const iceGatheringTimeoutMs = 5000;
 
 /** 单条可靠有序通道。协商由调用方携带在配对码或已认证密文中。 */
 export class PeerLink<T extends object> {
@@ -110,11 +111,20 @@ export class PeerLink<T extends object> {
         await pc.setLocalDescription(offer ? await pc.createAnswer() : await pc.createOffer());
         console.info(this.tag, `收集 ICE 候选，状态 ${pc.iceGatheringState}`);
         if (!this.closed && pc.iceGatheringState !== "complete") await new Promise<void>((resolve) => {
-            this.gathering = resolve;
-            pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") resolve(); };
+            let finished = false;
+            const done = (timedOut = false) => {
+                if (finished) return;
+                finished = true;
+                clearTimeout(timer);
+                pc.onicegatheringstatechange = null;
+                if (this.gathering === done) this.gathering = undefined;
+                if (timedOut && !this.closed) console.warn(this.tag, `${kind} 的 ICE 收集超时，使用已收集候选继续`);
+                resolve();
+            };
+            const timer = setTimeout(() => done(true), iceGatheringTimeoutMs);
+            this.gathering = done;
+            pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") done(); };
         });
-        this.gathering = undefined;
-        pc.onicegatheringstatechange = null;
         if (this.closed) throw new Error("直连配对已取消");
         const sdp = this.candidates(pc.localDescription?.sdp ?? "");
         const candidates = sdp.match(/^a=candidate:/gm)?.length ?? 0;
