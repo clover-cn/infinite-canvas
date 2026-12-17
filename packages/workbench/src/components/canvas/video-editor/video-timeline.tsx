@@ -26,7 +26,7 @@ import {
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { EditorSelection } from "./use-video-draft-session";
-import { formatRulerLabel } from "./format";
+import { formatRulerLabel, formatTimecode } from "./format";
 
 type Props = {
     draft: VideoEditDraft;
@@ -97,8 +97,57 @@ export function VideoTimeline({
     const [viewportW, setViewportW] = useState(800);
     // 主视频轨水平拖拽排序状态：仅锁定在 X 轴内平滑滑动，不产生浏览器原生拖拽残影。
     const [clipReorder, setClipReorder] = useState<{ fromIndex: number; targetIndex: number; offsetX: number; insertX: number } | null>(null);
+    const [scrubbingPlayhead, setScrubbingPlayhead] = useState(false);
     const scrollRef = useRef<HTMLDivElement>(null);
     const userZoomedRef = useRef(false);
+    const dragCleanupRef = useRef<(() => void) | null>(null);
+
+    useEffect(() => () => {
+        dragCleanupRef.current?.();
+        dragCleanupRef.current = null;
+    }, []);
+
+    function bindPointerDrag(
+        event: React.PointerEvent,
+        options: {
+            capture?: boolean;
+            onMove: (ev: PointerEvent) => void;
+            onEnd?: (cancelled: boolean) => void;
+        },
+    ) {
+        dragCleanupRef.current?.();
+        const target = event.currentTarget;
+        const pointerId = event.pointerId;
+        if (options.capture) {
+            try {
+                target.setPointerCapture(pointerId);
+            } catch {}
+        }
+        const cleanup = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", end);
+            window.removeEventListener("pointercancel", end);
+            if (options.capture) {
+                try {
+                    if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+                } catch {}
+            }
+            if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+        };
+        const move = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId) return;
+            options.onMove(ev);
+        };
+        const end = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId) return;
+            cleanup();
+            options.onEnd?.(ev.type === "pointercancel");
+        };
+        dragCleanupRef.current = cleanup;
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", end);
+        window.addEventListener("pointercancel", end);
+    }
 
     const timeline = useMemo(() => layoutVideoTimeline(draft.videoClips, draft.transitions), [draft.videoClips, draft.transitions]);
 
@@ -222,16 +271,37 @@ export function VideoTimeline({
         return Math.max(0, Math.min(totalDurationMs, Math.round((x / pxPerSec) * 1000)));
     }
 
-    function handleRulerPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    function handleRulerPointerDown(event: React.PointerEvent<HTMLDivElement>, capture = false) {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
         onPausePlayback();
+        setScrubbingPlayhead(true);
         onPlayheadChange(clientXToTimeMs(event.clientX));
-        const move = (ev: PointerEvent) => onPlayheadChange(clientXToTimeMs(ev.clientX));
-        const up = () => {
-            window.removeEventListener("pointermove", move);
-            window.removeEventListener("pointerup", up);
-        };
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", up);
+        bindPointerDrag(event, {
+            capture,
+            onMove: (ev) => onPlayheadChange(clientXToTimeMs(ev.clientX)),
+            onEnd: () => setScrubbingPlayhead(false),
+        });
+    }
+
+    function handlePlayheadPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        event.stopPropagation();
+        event.preventDefault();
+        onPausePlayback();
+        setScrubbingPlayhead(true);
+        const el = scrollRef.current;
+        let grabOffsetPx = 0;
+        if (el) {
+            const rect = el.getBoundingClientRect();
+            // 记录按下落点与当前播放头竖线的像素偏差，长按瞬间不跳位、拖动精准跟手。
+            const currentPlayheadClientX = rect.left - el.scrollLeft + (playheadMs / 1000) * pxPerSec;
+            grabOffsetPx = event.clientX - currentPlayheadClientX;
+        }
+        bindPointerDrag(event, {
+            capture: true,
+            onMove: (ev) => onPlayheadChange(clientXToTimeMs(ev.clientX - grabOffsetPx)),
+            onEnd: () => setScrubbingPlayhead(false),
+        });
     }
 
     function startVideoClipPointerDown(clip: VideoEditClip, index: number, event: React.PointerEvent<HTMLDivElement>) {
@@ -264,39 +334,35 @@ export function VideoTimeline({
             return { targetIndex: Math.max(0, Math.min(timeline.placements.length - 1, targetIndex)), insertX };
         };
 
-        const move = (ev: PointerEvent) => {
-            const dx = ev.clientX - startX;
-            if (mode === "idle") {
-                if (Math.abs(dx) < 6) return;
-                onPausePlayback();
-                // 仅一个片段时左右滑动直接扫查播放头；多个片段时锁定水平轨道滑动重排。
-                mode = multiClip ? "reorder" : "scrub";
-            }
-            if (mode === "scrub") {
-                onPlayheadChange(clientXToTimeMs(ev.clientX));
-                return;
-            }
-            const { targetIndex, insertX } = computeInsertTarget(ev.clientX);
-            latestTarget = targetIndex;
-            setClipReorder({ fromIndex: index, targetIndex, offsetX: dx, insertX });
-        };
-
-        const up = () => {
-            window.removeEventListener("pointermove", move);
-            window.removeEventListener("pointerup", up);
-            window.removeEventListener("pointercancel", up);
-            if (mode === "reorder") {
-                setClipReorder(null);
-                if (latestTarget !== index) onReorderClip(index, latestTarget);
-            }
-        };
-
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", up);
-        window.addEventListener("pointercancel", up);
+        bindPointerDrag(event, {
+            capture: true,
+            onMove: (ev) => {
+                const dx = ev.clientX - startX;
+                if (mode === "idle") {
+                    if (Math.abs(dx) < 6) return;
+                    onPausePlayback();
+                    // 仅一个片段时左右滑动直接扫查播放头；多个片段时锁定水平轨道滑动重排。
+                    mode = multiClip ? "reorder" : "scrub";
+                }
+                if (mode === "scrub") {
+                    onPlayheadChange(clientXToTimeMs(ev.clientX));
+                    return;
+                }
+                const { targetIndex, insertX } = computeInsertTarget(ev.clientX);
+                latestTarget = targetIndex;
+                setClipReorder({ fromIndex: index, targetIndex, offsetX: dx, insertX });
+            },
+            onEnd: (cancelled) => {
+                if (mode === "reorder") {
+                    setClipReorder(null);
+                    if (!cancelled && latestTarget !== index) onReorderClip(index, latestTarget);
+                }
+            },
+        });
     }
 
     function startTrimVideoClip(clip: VideoEditClip, edge: "left" | "right", event: React.PointerEvent) {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
         event.stopPropagation();
         onPausePlayback();
         onSelect({ kind: "video", id: clip.id });
@@ -305,57 +371,60 @@ export function VideoTimeline({
         const startX = event.clientX;
         const origStart = clip.trimStartMs;
         const origEnd = clip.trimEndMs;
-        const move = (ev: PointerEvent) => {
-            const deltaMs = Math.round(((ev.clientX - startX) / pxPerSec) * 1000);
-            if (edge === "left") {
-                const nextStart = Math.max(0, Math.min(origEnd - VIDEO_EDIT_LIMITS.minClipDurationMs, origStart + deltaMs));
-                onUpdateVideoClip(clip.id, { trimStartMs: nextStart }, true);
-            } else {
-                const nextEnd = Math.max(origStart + VIDEO_EDIT_LIMITS.minClipDurationMs, Math.min(maxSourceMs, origEnd + deltaMs));
-                onUpdateVideoClip(clip.id, { trimEndMs: nextEnd }, true);
-            }
-        };
-        const up = () => {
-            window.removeEventListener("pointermove", move);
-            window.removeEventListener("pointerup", up);
-            setSnapGuideMs(null);
-            onFinishTransient();
-        };
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", up);
+        bindPointerDrag(event, {
+            capture: true,
+            onMove: (ev) => {
+                const deltaMs = Math.round(((ev.clientX - startX) / pxPerSec) * 1000);
+                if (edge === "left") {
+                    const nextStart = Math.max(0, Math.min(origEnd - VIDEO_EDIT_LIMITS.minClipDurationMs, origStart + deltaMs));
+                    onUpdateVideoClip(clip.id, { trimStartMs: nextStart }, true);
+                } else {
+                    const nextEnd = Math.max(origStart + VIDEO_EDIT_LIMITS.minClipDurationMs, Math.min(maxSourceMs, origEnd + deltaMs));
+                    onUpdateVideoClip(clip.id, { trimEndMs: nextEnd }, true);
+                }
+            },
+            onEnd: () => {
+                setSnapGuideMs(null);
+                onFinishTransient();
+            },
+        });
     }
 
     function startDragSubtitle(sub: VideoEditSubtitle, mode: "move" | "left" | "right", event: React.PointerEvent) {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
         event.stopPropagation();
         onSelect({ kind: "subtitle", id: sub.id });
         const startX = event.clientX;
         const origStart = sub.startMs;
         const origEnd = sub.endMs;
         const dur = origEnd - origStart;
-        const move = (ev: PointerEvent) => {
-            const deltaMs = Math.round(((ev.clientX - startX) / pxPerSec) * 1000);
-            if (mode === "move") {
-                const nextStart = applySnap(Math.max(0, origStart + deltaMs), origStart);
-                onUpdateSubtitle(sub.id, { startMs: nextStart, endMs: nextStart + dur }, true);
-            } else if (mode === "left") {
-                const nextStart = Math.min(origEnd - 300, applySnap(Math.max(0, origStart + deltaMs), origStart));
-                onUpdateSubtitle(sub.id, { startMs: nextStart }, true);
-            } else {
-                const nextEnd = Math.max(origStart + 300, applySnap(origEnd + deltaMs, origEnd));
-                onUpdateSubtitle(sub.id, { endMs: nextEnd }, true);
-            }
-        };
-        const up = () => {
-            window.removeEventListener("pointermove", move);
-            window.removeEventListener("pointerup", up);
-            setSnapGuideMs(null);
-            onFinishTransient();
-        };
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", up);
+        let moved = false;
+        bindPointerDrag(event, {
+            capture: true,
+            onMove: (ev) => {
+                if (!moved && Math.abs(ev.clientX - startX) < 2) return;
+                moved = true;
+                const deltaMs = Math.round(((ev.clientX - startX) / pxPerSec) * 1000);
+                if (mode === "move") {
+                    const nextStart = applySnap(Math.max(0, origStart + deltaMs), origStart);
+                    onUpdateSubtitle(sub.id, { startMs: nextStart, endMs: nextStart + dur }, true);
+                } else if (mode === "left") {
+                    const nextStart = Math.min(origEnd - 300, applySnap(Math.max(0, origStart + deltaMs), origStart));
+                    onUpdateSubtitle(sub.id, { startMs: nextStart }, true);
+                } else {
+                    const nextEnd = Math.max(origStart + 300, applySnap(origEnd + deltaMs, origEnd));
+                    onUpdateSubtitle(sub.id, { endMs: nextEnd }, true);
+                }
+            },
+            onEnd: () => {
+                setSnapGuideMs(null);
+                if (moved) onFinishTransient();
+            },
+        });
     }
 
     function startDragAudio(clip: VideoEditAudioClip, mode: "move" | "left" | "right", event: React.PointerEvent) {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
         event.stopPropagation();
         onSelect({ kind: "audio", id: clip.id });
         const asset = draft.assets.find((a) => a.id === clip.assetId);
@@ -364,28 +433,30 @@ export function VideoTimeline({
         const origStartMs = clip.startMs;
         const origTrimStart = clip.trimStartMs;
         const origTrimEnd = clip.trimEndMs;
-        const move = (ev: PointerEvent) => {
-            const deltaMs = Math.round(((ev.clientX - startX) / pxPerSec) * 1000);
-            if (mode === "move") {
-                const nextStart = applySnap(Math.max(0, origStartMs + deltaMs), origStartMs);
-                onUpdateAudioClip(clip.id, { startMs: nextStart }, true);
-            } else if (mode === "left") {
-                const maxShift = origTrimEnd - origTrimStart - VIDEO_EDIT_LIMITS.minClipDurationMs;
-                const shift = Math.max(-origTrimStart, Math.min(maxShift, deltaMs));
-                onUpdateAudioClip(clip.id, { startMs: Math.max(0, origStartMs + shift), trimStartMs: origTrimStart + shift }, true);
-            } else {
-                const nextEnd = Math.max(origTrimStart + VIDEO_EDIT_LIMITS.minClipDurationMs, Math.min(maxSourceMs, origTrimEnd + deltaMs));
-                onUpdateAudioClip(clip.id, { trimEndMs: nextEnd }, true);
-            }
-        };
-        const up = () => {
-            window.removeEventListener("pointermove", move);
-            window.removeEventListener("pointerup", up);
-            setSnapGuideMs(null);
-            onFinishTransient();
-        };
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", up);
+        let moved = false;
+        bindPointerDrag(event, {
+            capture: true,
+            onMove: (ev) => {
+                if (!moved && Math.abs(ev.clientX - startX) < 2) return;
+                moved = true;
+                const deltaMs = Math.round(((ev.clientX - startX) / pxPerSec) * 1000);
+                if (mode === "move") {
+                    const nextStart = applySnap(Math.max(0, origStartMs + deltaMs), origStartMs);
+                    onUpdateAudioClip(clip.id, { startMs: nextStart }, true);
+                } else if (mode === "left") {
+                    const maxShift = origTrimEnd - origTrimStart - VIDEO_EDIT_LIMITS.minClipDurationMs;
+                    const shift = Math.max(-origTrimStart, Math.min(maxShift, deltaMs));
+                    onUpdateAudioClip(clip.id, { startMs: Math.max(0, origStartMs + shift), trimStartMs: origTrimStart + shift }, true);
+                } else {
+                    const nextEnd = Math.max(origTrimStart + VIDEO_EDIT_LIMITS.minClipDurationMs, Math.min(maxSourceMs, origTrimEnd + deltaMs));
+                    onUpdateAudioClip(clip.id, { trimEndMs: nextEnd }, true);
+                }
+            },
+            onEnd: () => {
+                setSnapGuideMs(null);
+                if (moved) onFinishTransient();
+            },
+        });
     }
 
     // 动态选择主刻度与次刻度（主刻度间距至少 84px，兼容短视频到数小时长视频）。
@@ -408,6 +479,9 @@ export function VideoTimeline({
 
     const canDelete = Boolean(selection) && !(selection?.kind === "video" && draft.videoClips.length <= 1);
     const playheadLeft = (playheadMs / 1000) * pxPerSec;
+    const canHorizontalScroll = contentWidth > viewportW + 2;
+    const blankTrackTouchClass = canHorizontalScroll ? "touch-pan-x" : "touch-none";
+    const playheadBubbleLeft = TRACK_HEADER_W + Math.max(38, Math.min(Math.max(38, viewportW - 38), playheadLeft - scrollLeft));
 
     return (
         <div
@@ -485,6 +559,19 @@ export function VideoTimeline({
 
             {/* 左侧固定轨道头 + 右侧横向滚动可视区域 */}
             <div className="relative flex h-56 sm:h-60">
+                {/* 按住或拖动播放头时，在刻度尺正上方显示高对比实时时间码气泡，避开手指遮挡与容器裁切 */}
+                {scrubbingPlayhead ? (
+                    <div
+                        className="pointer-events-none absolute -top-7 z-40 -translate-x-1/2 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums shadow-sm"
+                        style={{
+                            left: playheadBubbleLeft,
+                            background: theme.node.activeStroke,
+                            color: theme.canvas.background,
+                        }}
+                    >
+                        {formatTimecode(playheadMs)}
+                    </div>
+                ) : null}
                 <div className="flex shrink-0 flex-col border-r text-[11px]" style={{ width: TRACK_HEADER_W, borderColor: theme.node.stroke, color: theme.node.muted }}>
                     <div className="h-7 border-b px-2 leading-7" style={{ borderColor: theme.node.stroke }}>时间</div>
                     <div className="flex h-12 items-center gap-1.5 border-b px-2" style={{ borderColor: theme.node.stroke }}>
@@ -520,7 +607,7 @@ export function VideoTimeline({
                     >
                         {/* 时间刻度尺（含主刻度与细分次刻度） */}
                         <div
-                            onPointerDown={handleRulerPointerDown}
+                            onPointerDown={(ev) => handleRulerPointerDown(ev, true)}
                             className="relative h-7 cursor-ew-resize border-b touch-none"
                             style={{ borderColor: theme.node.stroke }}
                         >
@@ -541,8 +628,8 @@ export function VideoTimeline({
 
                         {/* 字幕轨（可视区域过滤） */}
                         <div
-                            onPointerDown={handleRulerPointerDown}
-                            className="relative h-12 border-b"
+                            onPointerDown={(ev) => handleRulerPointerDown(ev, !canHorizontalScroll)}
+                            className={`relative h-12 border-b ${blankTrackTouchClass}`}
                             style={{ borderColor: theme.node.stroke }}
                         >
                             {draft.subtitles
@@ -555,6 +642,7 @@ export function VideoTimeline({
                                         <div
                                             key={sub.id}
                                             onPointerDown={(ev) => startDragSubtitle(sub, "move", ev)}
+                                            onContextMenu={(ev) => ev.preventDefault()}
                                             className="absolute top-2 bottom-2 flex cursor-ew-resize items-center overflow-hidden rounded-md border px-2 text-xs touch-none"
                                             style={{
                                                 left,
@@ -563,15 +651,19 @@ export function VideoTimeline({
                                                 borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
                                             }}
                                         >
-                                            <div
-                                                onPointerDown={(ev) => startDragSubtitle(sub, "left", ev)}
-                                                className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize"
-                                            />
+                                            {width >= 44 ? (
+                                                <div
+                                                    onPointerDown={(ev) => startDragSubtitle(sub, "left", ev)}
+                                                    className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize touch-none"
+                                                />
+                                            ) : null}
                                             <span className="truncate">{sub.text || "空字幕"}</span>
-                                            <div
-                                                onPointerDown={(ev) => startDragSubtitle(sub, "right", ev)}
-                                                className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize"
-                                            />
+                                            {width >= 44 ? (
+                                                <div
+                                                    onPointerDown={(ev) => startDragSubtitle(sub, "right", ev)}
+                                                    className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize touch-none"
+                                                />
+                                            ) : null}
                                         </div>
                                     );
                                 })}
@@ -579,8 +671,8 @@ export function VideoTimeline({
 
                         {/* 主视频轨（水平锁轴滑动排序、缩略图瓦片池复用、左右裁剪手柄、转场徽章） */}
                         <div
-                            onPointerDown={handleRulerPointerDown}
-                            className="relative h-20 border-b"
+                            onPointerDown={(ev) => handleRulerPointerDown(ev, !canHorizontalScroll)}
+                            className={`relative h-20 border-b ${blankTrackTouchClass}`}
                             style={{ borderColor: theme.node.stroke }}
                         >
                             {timeline.placements
@@ -705,8 +797,8 @@ export function VideoTimeline({
 
                         {/* 配乐轨（含轻量波形可视化） */}
                         <div
-                            onPointerDown={handleRulerPointerDown}
-                            className="relative h-[calc(100%-9.75rem)]"
+                            onPointerDown={(ev) => handleRulerPointerDown(ev, !canHorizontalScroll)}
+                            className={`relative h-[calc(100%-9.75rem)] ${blankTrackTouchClass}`}
                         >
                             {draft.audioClips
                                 .filter((a) => a.startMs + (a.trimEndMs - a.trimStartMs) >= visibleStartMs && a.startMs <= visibleEndMs)
@@ -721,6 +813,7 @@ export function VideoTimeline({
                                         <div
                                             key={clip.id}
                                             onPointerDown={(ev) => startDragAudio(clip, "move", ev)}
+                                            onContextMenu={(ev) => ev.preventDefault()}
                                             className="absolute top-2 bottom-2 flex cursor-ew-resize flex-col justify-between overflow-hidden rounded-md border px-2 py-1 text-[11px] touch-none"
                                             style={{
                                                 left,
@@ -736,14 +829,18 @@ export function VideoTimeline({
                                                 trimEndMs={clip.trimEndMs}
                                                 color={theme.node.muted}
                                             />
-                                            <div
-                                                onPointerDown={(ev) => startDragAudio(clip, "left", ev)}
-                                                className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize"
-                                            />
-                                            <div
-                                                onPointerDown={(ev) => startDragAudio(clip, "right", ev)}
-                                                className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize"
-                                            />
+                                            {width >= 44 ? (
+                                                <div
+                                                    onPointerDown={(ev) => startDragAudio(clip, "left", ev)}
+                                                    className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize touch-none"
+                                                />
+                                            ) : null}
+                                            {width >= 44 ? (
+                                                <div
+                                                    onPointerDown={(ev) => startDragAudio(clip, "right", ev)}
+                                                    className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize touch-none"
+                                                />
+                                            ) : null}
                                         </div>
                                     );
                                 })}
@@ -757,15 +854,47 @@ export function VideoTimeline({
                             />
                         ) : null}
 
-                        {/* 播放头竖线 */}
+                        {/* 可拖拽播放头滑杆：扩大透明命中热区，悬停与长按拖动时提供明确视觉反馈 */}
                         <div
-                            className="pointer-events-none absolute top-0 bottom-0 z-30 w-0.5"
-                            style={{ left: playheadLeft, background: theme.node.activeStroke }}
+                            role="slider"
+                            aria-label="播放时间线位置"
+                            aria-valuemin={0}
+                            aria-valuemax={Math.round(totalDurationMs / 1000)}
+                            aria-valuenow={Math.round(playheadMs / 1000)}
+                            onPointerDown={handlePlayheadPointerDown}
+                            onContextMenu={(ev) => ev.preventDefault()}
+                            onDragStart={(ev) => ev.preventDefault()}
+                            className={`group absolute top-0 bottom-0 z-30 flex w-6 -translate-x-1/2 flex-col items-center touch-none select-none ${scrubbingPlayhead ? "cursor-grabbing" : "cursor-grab"}`}
+                            style={{ left: playheadLeft }}
                         >
-                            <div
-                                className="absolute -left-[5px] top-0 h-3 w-3 rounded-b-sm"
-                                style={{ background: theme.node.activeStroke }}
-                            />
+                            {/* 顶部宽触控抓手热区（36×32px） */}
+                            <div className="relative -mx-1.5 flex h-8 w-9 shrink-0 items-start justify-center pt-0.5">
+                                <div
+                                    className={`flex h-4 w-3.5 items-center justify-center gap-[2px] rounded-t-xs rounded-b-md transition-transform duration-100 ${scrubbingPlayhead ? "scale-125" : "group-hover:scale-110"}`}
+                                    style={{
+                                        background: theme.node.activeStroke,
+                                        boxShadow: scrubbingPlayhead
+                                            ? `0 0 0 5px color-mix(in srgb, ${theme.node.activeStroke} 24%, transparent)`
+                                            : undefined,
+                                    }}
+                                >
+                                    <span className="h-2 w-[1.5px] rounded-full opacity-75" style={{ background: theme.canvas.background }} />
+                                    <span className="h-2 w-[1.5px] rounded-full opacity-75" style={{ background: theme.canvas.background }} />
+                                </div>
+                            </div>
+                            {/* 贯通全轨竖线（默认 2px，悬停与长按拖动时加粗并显示柔和光晕带） */}
+                            <div className="relative -mt-4 flex w-full flex-1 justify-center">
+                                <div
+                                    className={`h-full transition-all duration-100 ${scrubbingPlayhead ? "w-3.5 opacity-100" : "w-2.5 opacity-0 group-hover:opacity-100"}`}
+                                    style={{
+                                        background: `color-mix(in srgb, ${theme.node.activeStroke} ${scrubbingPlayhead ? "18%" : "12%"}, transparent)`,
+                                    }}
+                                />
+                                <div
+                                    className={`pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 transition-all duration-100 ${scrubbingPlayhead ? "w-[3px]" : "w-0.5 group-hover:w-[2.5px]"}`}
+                                    style={{ background: theme.node.activeStroke }}
+                                />
+                            </div>
                         </div>
                     </div>
                 </div>

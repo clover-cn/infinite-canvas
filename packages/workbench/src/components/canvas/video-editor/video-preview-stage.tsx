@@ -60,6 +60,7 @@ export function VideoPreviewStage({
     const rafRef = useRef<number | null>(null);
     const lastTickRef = useRef<number>(0);
     const playheadRef = useRef<number>(playheadMs);
+    const dragCleanupRef = useRef<(() => void) | null>(null);
     playheadRef.current = playheadMs;
 
     const timeline = useMemo(() => layoutVideoTimeline(draft.videoClips, draft.transitions), [draft.videoClips, draft.transitions]);
@@ -255,8 +256,10 @@ export function VideoPreviewStage({
         }
     }, [draft.audioClips, mediaUrls, playheadMs, playing, stageMuted]);
 
-    // 卸载时释放全部动态创建的音频元素，不残留解码器。
+    // 卸载时释放全部动态创建的音频元素，并清理可能仍在进行的拖拽监听。
     useEffect(() => () => {
+        dragCleanupRef.current?.();
+        dragCleanupRef.current = null;
         for (const el of audioElsRef.current.values()) {
             el.pause();
             el.removeAttribute("src");
@@ -266,28 +269,82 @@ export function VideoPreviewStage({
     }, []);
 
     function startSubtitleDrag(sub: VideoEditSubtitle, event: React.PointerEvent<HTMLDivElement>) {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
         event.stopPropagation();
+        const activeEl = document.activeElement;
+        if (activeEl instanceof HTMLElement && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) {
+            activeEl.blur();
+        }
         onSelectSubtitle(sub.id);
         const container = stageRef.current;
         if (!container) return;
-        const rect = container.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
+        const initRect = container.getBoundingClientRect();
+        if (initRect.width <= 0 || initRect.height <= 0) return;
+
+        dragCleanupRef.current?.();
+        const target = event.currentTarget;
         const pointerId = event.pointerId;
-        event.currentTarget.setPointerCapture(pointerId);
-        const move = (ev: PointerEvent) => {
-            const x = Math.min(0.95, Math.max(0.05, (ev.clientX - rect.left) / rect.width));
-            const y = Math.min(0.95, Math.max(0.05, (ev.clientY - rect.top) / rect.height));
-            onDragSubtitlePosition(sub.id, x, y, false);
+        const startClientX = event.clientX;
+        const startClientY = event.clientY;
+        // 记录落点与字幕中心的归一化偏移，保证按住任意位置拖动都不跳位。
+        const grabOffsetX = (startClientX - initRect.left) / initRect.width - sub.x;
+        const grabOffsetY = (startClientY - initRect.top) / initRect.height - sub.y;
+        let moved = false;
+        let lastX = sub.x;
+        let lastY = sub.y;
+
+        try {
+            target.setPointerCapture(pointerId);
+        } catch {
+            // 部分 WebView 在元素重绘瞬间可能拒绝指针捕获，继续由 window 监听兜底。
+        }
+
+        const resolvePos = (clientX: number, clientY: number) => {
+            const rect = container.getBoundingClientRect();
+            const width = rect.width > 0 ? rect.width : initRect.width;
+            const height = rect.height > 0 ? rect.height : initRect.height;
+            return {
+                x: Math.min(0.95, Math.max(0.05, (clientX - rect.left) / width - grabOffsetX)),
+                y: Math.min(0.95, Math.max(0.05, (clientY - rect.top) / height - grabOffsetY)),
+            };
         };
-        const up = (ev: PointerEvent) => {
+
+        const cleanup = () => {
             window.removeEventListener("pointermove", move);
-            window.removeEventListener("pointerup", up);
-            const x = Math.min(0.95, Math.max(0.05, (ev.clientX - rect.left) / rect.width));
-            const y = Math.min(0.95, Math.max(0.05, (ev.clientY - rect.top) / rect.height));
-            onDragSubtitlePosition(sub.id, x, y, true);
+            window.removeEventListener("pointerup", finish);
+            window.removeEventListener("pointercancel", finish);
+            try {
+                if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+            } catch {}
+            if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
         };
+
+        const move = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId) return;
+            if (!moved && Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < 2) return;
+            moved = true;
+            const pos = resolvePos(ev.clientX, ev.clientY);
+            lastX = pos.x;
+            lastY = pos.y;
+            onDragSubtitlePosition(sub.id, lastX, lastY, false);
+        };
+
+        const finish = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId) return;
+            cleanup();
+            if (!moved) return;
+            if (ev.type === "pointerup") {
+                const pos = resolvePos(ev.clientX, ev.clientY);
+                lastX = pos.x;
+                lastY = pos.y;
+            }
+            onDragSubtitlePosition(sub.id, lastX, lastY, true);
+        };
+
+        dragCleanupRef.current = cleanup;
         window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", up);
+        window.addEventListener("pointerup", finish);
+        window.addEventListener("pointercancel", finish);
     }
 
     const fitClass = draft.output.fitMode === "cover" ? "object-cover" : "object-contain";
@@ -325,7 +382,7 @@ export function VideoPreviewStage({
             <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
                 <div
                     ref={stageRef}
-                    className="relative max-h-full max-w-full overflow-hidden rounded-lg border shadow-sm"
+                    className="relative max-h-full max-w-full overflow-hidden rounded-lg border shadow-sm touch-none select-none"
                     style={{
                         aspectRatio: aspectRatioStyle,
                         height: "100%",
@@ -341,7 +398,7 @@ export function VideoPreviewStage({
                         onLoadedData={() => setMediaReadyTick((n) => n + 1)}
                         onCanPlay={() => setMediaReadyTick((n) => n + 1)}
                         onError={() => setPlaybackError("当前视频预览流解码失败，请检查文件格式或重新打开。")}
-                        className={`absolute inset-0 size-full ${fitClass}`}
+                        className={`pointer-events-none absolute inset-0 size-full ${fitClass}`}
                         style={{ opacity: activePrerenderUrl ? 0 : primaryOpacity, transform: primaryTransform }}
                     />
                     <video
@@ -350,11 +407,10 @@ export function VideoPreviewStage({
                         preload="auto"
                         onLoadedMetadata={() => setMediaReadyTick((n) => n + 1)}
                         onCanPlay={() => setMediaReadyTick((n) => n + 1)}
-                        className={`absolute inset-0 size-full ${fitClass}`}
+                        className={`pointer-events-none absolute inset-0 size-full ${fitClass}`}
                         style={{
                             opacity: activePrerenderUrl || !activeState.incoming ? 0 : incomingOpacity,
                             transform: incomingTransform,
-                            pointerEvents: "none",
                         }}
                     />
                     {activePrerenderUrl ? (
@@ -365,7 +421,7 @@ export function VideoPreviewStage({
                             preload="auto"
                             onLoadedMetadata={() => setMediaReadyTick((n) => n + 1)}
                             onCanPlay={() => setMediaReadyTick((n) => n + 1)}
-                            className={`absolute inset-0 size-full ${fitClass}`}
+                            className={`pointer-events-none absolute inset-0 size-full ${fitClass}`}
                         />
                     ) : null}
 
@@ -392,7 +448,9 @@ export function VideoPreviewStage({
                             <div
                                 key={sub.id}
                                 onPointerDown={(ev) => startSubtitleDrag(sub, ev)}
-                                className={`absolute max-w-[88%] -translate-x-1/2 -translate-y-1/2 cursor-move select-none whitespace-pre-wrap break-words rounded px-1.5 py-0.5 text-center font-semibold leading-tight ${selected ? "ring-1 ring-white/85" : ""}`}
+                                onDragStart={(ev) => ev.preventDefault()}
+                                onContextMenu={(ev) => ev.preventDefault()}
+                                className={`absolute z-10 max-w-[88%] -translate-x-1/2 -translate-y-1/2 cursor-move touch-none select-none whitespace-pre-wrap break-words rounded px-2.5 py-1 text-center font-semibold leading-tight ${selected ? "ring-1 ring-white/85" : ""}`}
                                 style={{
                                     left: `${sub.x * 100}%`,
                                     top: `${sub.y * 100}%`,
@@ -401,6 +459,8 @@ export function VideoPreviewStage({
                                     WebkitTextStroke: strokePx > 0 ? `${strokePx}px ${sub.strokeColor}` : undefined,
                                     paintOrder: "stroke fill",
                                     textShadow: strokePx > 0 ? `0 1px 4px rgba(0,0,0,0.45)` : undefined,
+                                    WebkitUserSelect: "none",
+                                    WebkitTouchCallout: "none",
                                 }}
                             >
                                 {sub.text || "空字幕"}

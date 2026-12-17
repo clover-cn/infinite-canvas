@@ -572,7 +572,7 @@ export function VideoEditorModal({
                     onPlayingChange={setPlaying}
                     onSelectSubtitle={(id) => session.setSelection({ kind: "subtitle", id })}
                     onDragSubtitlePosition={(id, x, y, done) => {
-                        session.updateSubtitle(id, { x, y }, !done);
+                        session.updateSubtitle(id, { x, y }, true);
                         if (done) session.finishTransient();
                     }}
                     onToggleFitMode={() => session.updateOutput({ fitMode: session.draft.output.fitMode === "contain" ? "cover" : "contain" })}

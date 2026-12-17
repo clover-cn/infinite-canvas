@@ -110,15 +110,15 @@ export function useVideoDraftSession(
 
     /** 拖动期间仅更新局部状态，不入历史栈也不触发连续持久化。 */
     const previewTransient = useCallback((updater: (current: VideoEditDraft) => VideoEditDraft) => {
-        setDraft((current) => {
-            if (!dragBaseRef.current) dragBaseRef.current = current;
-            const next = {
-                ...updater(current),
-                transitions: clampTransitionsForClips(updater(current).videoClips, updater(current).transitions),
-            };
-            latestDraftRef.current = next;
-            return next;
-        });
+        const current = latestDraftRef.current;
+        if (!dragBaseRef.current) dragBaseRef.current = current;
+        const updated = updater(current);
+        const next = {
+            ...updated,
+            transitions: clampTransitionsForClips(updated.videoClips, updated.transitions),
+        };
+        latestDraftRef.current = next;
+        setDraft(next);
     }, []);
 
     /** 拖动结束时统一将本次操作推入撤销栈并触发保存。 */
