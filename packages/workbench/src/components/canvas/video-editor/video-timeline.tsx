@@ -323,16 +323,20 @@ export function VideoTimeline({
         window.addEventListener("pointerup", up);
     }
 
-    // 计算可视区域内的刻度步长与刻度点。
+    // 计算可视区域内的主刻度与次刻度（铺满整个可视区域，避免右侧突然断档）。
     const tickStepMs = pxPerSec >= 110 ? 1000 : pxPerSec >= 45 ? 2000 : pxPerSec >= 20 ? 5000 : 10_000;
+    const subDivisions = tickStepMs === 1000 ? 5 : tickStepMs === 2000 ? 4 : 5;
+    const subStepMs = tickStepMs / subDivisions;
+    const rulerEndMs = Math.max(displayDurationMs, Math.ceil((contentWidth / pxPerSec) * 1000));
     const rulerTicks = useMemo(() => {
-        const first = Math.floor(visibleStartMs / tickStepMs) * tickStepMs;
-        const list: number[] = [];
-        for (let t = Math.max(0, first); t <= Math.min(displayDurationMs, visibleEndMs); t += tickStepMs) {
-            list.push(t);
+        const first = Math.floor(visibleStartMs / subStepMs) * subStepMs;
+        const list: Array<{ ms: number; major: boolean }> = [];
+        for (let t = Math.max(0, first); t <= Math.min(rulerEndMs, visibleEndMs); t += subStepMs) {
+            const rounded = Math.round(t);
+            list.push({ ms: rounded, major: rounded % tickStepMs === 0 });
         }
         return list;
-    }, [visibleStartMs, visibleEndMs, tickStepMs, displayDurationMs]);
+    }, [visibleStartMs, visibleEndMs, subStepMs, tickStepMs, rulerEndMs]);
 
     const canDelete = Boolean(selection) && !(selection?.kind === "video" && draft.videoClips.length <= 1);
     const playheadLeft = (playheadMs / 1000) * pxPerSec;
@@ -424,16 +428,23 @@ export function VideoTimeline({
                         style={{ width: contentWidth }}
                         onDragStart={(e) => e.preventDefault()}
                     >
-                        {/* 时间刻度尺 */}
+                        {/* 时间刻度尺（含主刻度与细分次刻度） */}
                         <div
                             onPointerDown={handleRulerPointerDown}
                             className="relative h-7 cursor-ew-resize border-b touch-none"
                             style={{ borderColor: theme.node.stroke }}
                         >
-                            {rulerTicks.map((ms) => (
+                            {rulerTicks.map(({ ms, major }) => (
                                 <div key={ms} className="pointer-events-none absolute top-0 bottom-0" style={{ left: (ms / 1000) * pxPerSec }}>
-                                    <div className="h-2.5 w-px opacity-35" style={{ background: theme.node.text }} />
-                                    <span className="absolute left-1 top-2.5 text-[10px] tabular-nums opacity-60">{formatRulerLabel(ms)}</span>
+                                    <div
+                                        className={major ? "h-3 w-px opacity-45" : "h-1.5 w-px opacity-25"}
+                                        style={{ background: theme.node.text }}
+                                    />
+                                    {major ? (
+                                        <span className="absolute left-1 top-2.5 text-[10px] leading-none tabular-nums opacity-65">
+                                            {formatRulerLabel(ms)}
+                                        </span>
+                                    ) : null}
                                 </div>
                             ))}
                         </div>
@@ -515,8 +526,9 @@ export function VideoTimeline({
                                                         if (tileLeftPx + tileW < scrollLeft - 120 || tileLeftPx > scrollLeft + viewportW + 120) {
                                                             return <div key={idx} style={{ width: tileW, flexShrink: 0 }} />;
                                                         }
-                                                        const ratio = (idx + 0.5) / tileCount;
-                                                        const sourceTime = clip.trimStartMs + ratio * durationMs;
+                                                        // 按当前瓦片中心点对应的时间线像素精确换算源素材时间，避免尾部错位。
+                                                        const tileCenterOffsetMs = (((idx + 0.5) * tileW) / pxPerSec) * 1000;
+                                                        const sourceTime = Math.min(clip.trimEndMs, clip.trimStartMs + tileCenterOffsetMs);
                                                         const nearest = pickNearestFrame(frames, sourceTime);
                                                         return nearest ? (
                                                             <img
@@ -710,7 +722,12 @@ function pickNearestFrame(frames: VideoThumbnailFrame[], timeMs: number): VideoT
         if (frames[mid].timeMs < timeMs) lo = mid + 1;
         else hi = mid;
     }
-    return frames[lo] ?? frames[frames.length - 1];
+    const right = frames[lo];
+    const left = lo > 0 ? frames[lo - 1] : undefined;
+    if (left && right) {
+        return Math.abs(left.timeMs - timeMs) <= Math.abs(right.timeMs - timeMs) ? left : right;
+    }
+    return right ?? frames[frames.length - 1];
 }
 
 /** 轻量波形条，基于代理阶段提取的 100ms 峰值数组渲染。 */

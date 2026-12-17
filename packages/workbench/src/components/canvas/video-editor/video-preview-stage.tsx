@@ -103,7 +103,10 @@ export function VideoPreviewStage({
         [draft.subtitles, playheadMs],
     );
 
-    // 播放主时钟循环（推进播放头）。
+    const activeStateRef = useRef(activeState);
+    activeStateRef.current = activeState;
+
+    // 播放主时钟循环：主视频正常解码推进时直接以视频真实 currentTime 驱动播放头，确保音画与时间线严格对齐。
     useEffect(() => {
         if (!playing) {
             if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
@@ -114,7 +117,16 @@ export function VideoPreviewStage({
         const step = (now: number) => {
             const delta = Math.min(100, Math.max(0, now - lastTickRef.current));
             lastTickRef.current = now;
-            const next = playheadRef.current + delta;
+            const { primary, transition } = activeStateRef.current;
+            const videoEl = primaryVideoRef.current;
+            let next = playheadRef.current + delta;
+            if (primary && !transition && videoEl && !videoEl.paused && videoEl.readyState >= 2) {
+                const videoTimelineMs = primary.startMs + (videoEl.currentTime * 1000 - primary.clip.trimStartMs);
+                // 仅在视频真实时间落在当前片段合理窗口内时采用视频时钟，防止跳段瞬间回弹。
+                if (videoTimelineMs >= primary.startMs - 40 && videoTimelineMs <= primary.endMs + 80) {
+                    next = Math.max(primary.startMs, Math.min(primary.endMs, videoTimelineMs));
+                }
+            }
             if (next >= totalDurationMs) {
                 onPlayheadChange(totalDurationMs);
                 onPlayingChange(false);

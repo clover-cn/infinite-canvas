@@ -92,7 +92,9 @@ export async function extractFallbackThumbnails(
 
         for (let t = 0; t <= realDurationMs; t += stepMs) {
             if (signal?.aborted) break;
-            const targetSec = Math.min(Math.max(0, (video.duration || 0) - 0.05), t / 1000);
+            // 首帧避开 0.000s 常见的编码器黑帧，保证开头缩略图有清晰画面。
+            const sampleSec = t === 0 ? Math.min(0.15, (video.duration || 0) / 2) : t / 1000;
+            const targetSec = Math.min(Math.max(0, (video.duration || 0) - 0.05), sampleSec);
             await new Promise<void>((resolve) => {
                 const done = () => {
                     video.removeEventListener("seeked", done);
