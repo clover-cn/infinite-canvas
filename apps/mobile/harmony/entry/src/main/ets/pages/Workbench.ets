@@ -8,11 +8,13 @@ import { nativeCapture } from '../NativeCapture';
 import { NativeHttp } from '../NativeHttp';
 import { NativeDownloads } from '../NativeDownloads';
 import { isMediaMetadataRequest, NativeMedia } from '../NativeMedia';
+import { NativeVideoEditor } from '../NativeVideoEditor';
 
 const PREVIEW_HOST = 'canvas-preview.invalid';
 const PREVIEW_ORIGIN = `https://${PREVIEW_HOST}/`;
 const NATIVE_HTTP_PATH = PREVIEW_ORIGIN + '_native/http/';
 const NATIVE_MEDIA_PATH = PREVIEW_ORIGIN + '_native/media/';
+const NATIVE_VIDEO_CACHE_PATH = PREVIEW_ORIGIN + '_native/video-edit/cache/';
 const PLUGIN_WORKER_FILE = 'plugin-files-sw.js';
 const APPEARANCE_PERMISSION = `{"javascriptProxyPermission":{"urlPermissionList":[{"scheme":"https","host":"${PREVIEW_HOST}","port":"","path":""}]}}`;
 
@@ -85,6 +87,7 @@ struct Workbench {
   private nativeHttp: NativeHttp = new NativeHttp();
   private downloads: NativeDownloads | undefined = undefined;
   private media: NativeMedia | undefined = undefined;
+  private videoEditor: NativeVideoEditor | undefined = undefined;
   private pluginWorkerHandler: webview.WebSchemeHandler | undefined = undefined;
 
   aboutToAppear(): void {
@@ -195,6 +198,19 @@ struct Workbench {
     }
   }
 
+  private attachVideoEditor(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    const media = this.media;
+    if (!context || !media || this.videoEditor) return;
+    try {
+      const editor = new NativeVideoEditor(context, media);
+      editor.attach(this.controller, PREVIEW_ORIGIN, APPEARANCE_PERMISSION);
+      this.videoEditor = editor;
+    } catch (error) {
+      console.error('注册原生视频剪辑处理器失败', error);
+    }
+  }
+
   private attachPluginWorker(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!context || this.pluginWorkerHandler) return;
@@ -211,6 +227,12 @@ struct Workbench {
           const path = url.slice(NATIVE_MEDIA_PATH.length).split(/[?#]/)[0];
           if (isMediaMetadataRequest(path, request.getRequestMethod())) return false;
           void media.handle(request, handler, path);
+          return true;
+        }
+        if (url.startsWith(NATIVE_VIDEO_CACHE_PATH) && !request.isMainFrame() &&
+          (!request.getFrameUrl() || request.getFrameUrl().startsWith(PREVIEW_ORIGIN))) {
+          const name = url.slice(NATIVE_VIDEO_CACHE_PATH.length).split(/[?#]/)[0];
+          void this.videoEditor?.handleCache(request, handler, name);
           return true;
         }
         if (request.getRequestUrl() !== PREVIEW_ORIGIN + PLUGIN_WORKER_FILE || request.getRequestMethod() !== 'GET') return false;
@@ -236,7 +258,10 @@ struct Workbench {
         }
         return true;
       });
-      scheme.onRequestStop((request: webview.WebSchemeHandlerRequest) => media.stop(request));
+      scheme.onRequestStop((request: webview.WebSchemeHandlerRequest) => {
+        media.stop(request);
+        this.videoEditor?.stopRequest(request);
+      });
       // 页面和 Service Worker 的请求可能走不同的拦截入口，两处都提供同一个包内脚本。
       this.controller.setWebSchemeHandler('https', scheme);
       this.pluginWorkerHandler = scheme;
@@ -313,13 +338,15 @@ struct Workbench {
     this.nativeHttp.close();
     this.downloads?.close();
     this.downloads = undefined;
+    this.videoEditor?.close();
+    this.videoEditor = undefined;
     if (this.pluginWorkerHandler) {
       webview.WebviewController.clearServiceWorkerWebSchemeHandler();
       this.pluginWorkerHandler = undefined;
     }
     this.mainWindow = undefined;
     nativeCapture.connect();
-    for (const name of ['CanvasCapture', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate']) {
+    for (const name of ['CanvasCapture', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate', 'CanvasNativeVideoEditor']) {
       try { this.controller.deleteJavaScriptRegister(name); } catch {
         // Web 组件可能已释放。
       }
@@ -356,6 +383,7 @@ struct Workbench {
           this.attachMarketUpdate();
           this.attachPluginWorker();
           this.attachDownloads();
+          this.attachVideoEditor();
         })
         .onPageBegin(() => this.nativeHttp.close())
         .onLoadIntercept((event) => !event.data.getRequestUrl().startsWith(PREVIEW_ORIGIN))
@@ -371,6 +399,7 @@ struct Workbench {
             }
             return null;
           }
+          if (url.startsWith(NATIVE_VIDEO_CACHE_PATH)) return null;
           return this.loadAsset(url);
         })
         .width('100%')

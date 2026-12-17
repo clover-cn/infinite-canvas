@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var formFactor: String
     private lateinit var nativeHttp: NativeHttp
     private lateinit var nativeUpdate: NativeUpdate
+    private lateinit var videoEditor: NativeVideoEditor
     private var fileSelection: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,6 +55,7 @@ class MainActivity : Activity() {
         if (savedInstanceState == null) capture.receive(intent)
         nativeHttp = NativeHttp(media)
         nativeUpdate = NativeUpdate(this)
+        videoEditor = NativeVideoEditor(this, media)
         @Suppress("DEPRECATION")
         val installed = packageManager.getPackageInfo(packageName, 0)
         val deviceInfo = JSONObject().put("formFactor", formFactor).put("platform", "android")
@@ -141,11 +143,15 @@ class MainActivity : Activity() {
                     catch (_: Exception) { lanScanReply = null; reply.postMessage("") }
                 }
             }
+            WebViewCompat.addWebMessageListener(workbench, "CanvasNativeVideoEditor", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
+                if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING) message.data?.let { videoEditor.receive(it, reply) }
+            }
         }
         workbench.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 nativeHttp.close()
                 downloads.cancelActive()
+                videoEditor.cancelAll()
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -161,6 +167,7 @@ class MainActivity : Activity() {
                     return WebResourceResponse("application/json", "utf-8", deviceInfo.byteInputStream())
                 }
                 if (url.startsWith("https://$PREVIEW_HOST/_native/media/")) return media.handle(request)
+                if (url.startsWith("https://$PREVIEW_HOST/_native/video-edit/cache/")) return videoEditor.handleCacheRequest(request)
                 if (url.startsWith(nativePath)) return nativeHttp.load(request, url.removePrefix(nativePath))
                 return assets.shouldInterceptRequest(request.url)
                     ?: WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "资源未找到".byteInputStream())
@@ -230,6 +237,7 @@ class MainActivity : Activity() {
     @Deprecated("WebView 文件选择器使用系统返回的文件授权")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (videoEditor.onActivityResult(requestCode, resultCode, data)) return
         capture.result(requestCode, resultCode, data)
         val scanned = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (scanned != null) {

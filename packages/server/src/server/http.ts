@@ -12,6 +12,7 @@ import { mountModels } from "./models.js";
 import { requestSignal } from "./request-signal.js";
 import { mountNetwork } from "./network.js";
 import { mountWorkspaceConfig } from "./workspace-config.js";
+import { mountVideoEditor } from "./video-editor.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
 import { AGENT_PROTOCOL_VERSION, CanvasSession } from "../canvas/session.js";
@@ -33,7 +34,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         res.setHeader("X-Content-Type-Options", "nosniff");
         const origin = req.headers.origin;
         const sameOrigin = !origin || origin === `http://${req.headers.host}`;
-        const storageRequest = /^\/api\/(?:archive|storage|storage-inspection|assets|models|channels|network|workspace-config|plugins|lan)(?:\/|$)/i.test(req.path);
+        const storageRequest = /^\/api\/(?:archive|storage|storage-inspection|assets|models|channels|network|workspace-config|plugins|lan|video-editor)(?:\/|$)/i.test(req.path);
         if (storageRequest && !sameOrigin) return void res.sendStatus(403);
         res.setHeader("Vary", "Origin");
         res.setHeader("Access-Control-Allow-Headers", "content-type,x-canvas-client-id,x-canvas-project-id,mcp-protocol-version,mcp-session-id");
@@ -76,6 +77,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         remote: false, runs: options.runs, owner: (req) => workspaceOwner(req.headers["x-canvas-client-id"]),
     });
     if (options) mountWorkspaceConfig(app, options.storage);
+    if (options) mountVideoEditor(app, options.storage);
     options?.admin?.(app);
     app.get("/health", (_req, res) => res.json(session.health()));
     app.get("/config", (_req, res) => res.json({ ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, url: config.url, mcp: config.mcp }));

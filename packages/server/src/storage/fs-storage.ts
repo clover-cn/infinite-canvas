@@ -520,6 +520,16 @@ export class FsStorage {
         }
     }
 
+    /** 返回已落盘原件的只读磁盘路径，供本地 FFmpeg 零拷贝处理。 */
+    async resolveAssetPath(collection: "images" | "media", key: string) {
+        const record = await this.read<{ mime: string }>(collection, key);
+        if (!record?.value) return null;
+        const filePath = this.binaryPath(collection, key, record.value.mime);
+        const bytes = await assetSize(filePath);
+        if (bytes === null) return null;
+        return { filePath, mime: record.value.mime, bytes };
+    }
+
     subscribe(listener: (event: StorageChange) => void) {
         this.listeners.add(listener);
         return () => { this.listeners.delete(listener); };
