@@ -18,6 +18,7 @@ import {
     type CloudWorkspaceSummary,
 } from "@infinite-canvas/shared/cloud-sync";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
+import { applyCloudRecord, mergeCloudRecord, sameCloudRecord, type CloudSyncRow } from "@infinite-canvas/shared/cloud-records";
 import {
     appPreferencesKey,
     lanMissingMediaMessage,
@@ -1421,7 +1422,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
     }
 
     // 自动保存可能与另一个标签页的同步写入同时提交。画布、资产库在同一事务内读、合并、写入。
-    async function applyIncoming(entry: Entry, result: LanSyncRow, signal: AbortSignal, cloud = false) {
+    async function applyIncoming(entry: Entry, result: CloudSyncRow, signal: AbortSignal, cloud = false) {
         const { collection, key } = entry;
         const cloudChat = cloud && collection === "chats";
         let changed = false;
@@ -1429,7 +1430,7 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
         const merge = (raw: unknown) => {
             signal.throwIfAborted();
             const current = portableLanValue(collection, key, raw);
-            portable = cloudChat && result.value === null ? null : mergeLanValue(collection, entry.value, current, result.value);
+            portable = cloud ? applyCloudRecord(entry, current, result) : mergeLanValue(collection, entry.value, current, result.value);
             changed = !sameLanRecord(collection, current, portable);
             return changed ? retainLanLocalFields(collection, portable, raw) : raw;
         };
@@ -1649,13 +1650,13 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             firstFailure ??= error instanceof CloudSyncError ? error.message : "记录或素材未通过校验，或未能写入本机。";
         }
 
-        type Job = { slot: string; entry?: Entry; baseline: LanSyncRow | null };
+        type Job = { slot: string; entry?: Entry; baseline: CloudSyncRow | null };
         async function jobFor(slot: string): Promise<Job | undefined> {
             signal.throwIfAborted();
             if (checkedProjects.has(slot) || failedSlots.has(slot)) return;
             const entry = entries.get(slot);
             if (!entry && skipped?.[slot]) return;
-            const baseline = await directory.getItem<LanSyncRow>(prefix + slot);
+            const baseline = await directory.getItem<CloudSyncRow>(prefix + slot);
             if (baseline && !allowedCollections.includes(baseline.collection)) return;
             if (baseline?.collection === "chats" && baseline.value != null && !entry) {
                 missingChats = true;
@@ -1679,9 +1680,9 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             if (failedSlots.has(slot)) throw new Error("关联画布尚未同步。");
         }
 
-        async function apply(job: Job, sourceRow: LanSyncRow | Promise<LanSyncRow> | undefined) {
+        async function apply(job: Job, sourceRow: CloudSyncRow | Promise<CloudSyncRow> | undefined) {
             const { slot, baseline } = job;
-            let remote: LanSyncRow | undefined;
+            let remote: CloudSyncRow | undefined;
             try { remote = await sourceRow; }
             catch (error) { noteFailure(slot, error); return; }
             const source = job.entry ?? remote ?? baseline;
@@ -1726,18 +1727,18 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
                 let retried = false;
                 for (;;) {
                     signal.throwIfAborted();
-                    const merged = deletedChat || (collection === "chats" && remote?.value === null)
-                        ? null : mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
-                    if (collection === "chats" && merged && typeof merged === "object" && "projectId" in merged && typeof merged.projectId === "string") {
-                        await ensureProject(merged.projectId);
+                    const merged = deletedChat ? { ...entry, value: null } : mergeCloudRecord(entry, baseline, remote);
+                    const value = merged.value;
+                    if (collection === "chats" && value && typeof value === "object" && "projectId" in value && typeof value.projectId === "string") {
+                        await ensureProject(value.projectId);
                     }
-                    if ((!deletedChat || remote) && sameLanRecord(collection, merged, remote?.value ?? null)) break;
+                    if ((!deletedChat || remote) && sameCloudRecord(merged, remote)) break;
                     for (const target of lanMediaReferences(collection, remote?.value)) {
                         transferred.add(JSON.stringify(["push", target.collection, target.key]));
                     }
-                    await files(merged, "push");
+                    await files(value, "push");
                     try {
-                        remote = await api.putRecord(slot, { ...entry, value: merged }, remote?.revision ?? null, signal);
+                        remote = await api.putRecord(slot, merged, remote?.revision ?? null, signal);
                         break;
                     } catch (error) {
                         if (!(error instanceof CloudSyncError) || error.code !== "RECORD_REVISION_CONFLICT" || retried) throw error;

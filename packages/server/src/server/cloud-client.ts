@@ -38,13 +38,12 @@ import {
     lanSingletonKeys,
     lanSyncCollections,
     lanSyncCollectionSchema,
-    mergeLanValue,
     portableLanValue,
     sameLanRecord,
     type LanSyncCollection,
     type LanSyncMedia,
-    type LanSyncRow,
 } from "@infinite-canvas/shared/lan-sync";
+import { mergeCloudRecord, sameCloudRecord, type CloudSyncEntry, type CloudSyncRow } from "@infinite-canvas/shared/cloud-records";
 import { lanStorageCollection, type FsStorage } from "../storage/fs-storage.js";
 import { logger } from "../utils/logger.js";
 import {
@@ -114,7 +113,7 @@ type AuthResponse = {
     encryptedPrivateKey: string;
 };
 
-type Entry = Pick<LanSyncRow, "collection" | "key" | "value">;
+type Entry = CloudSyncEntry;
 type ManifestRow = { slot: string; revision: string; keyEpoch: number };
 type CipherRow = ManifestRow & { cipher: string };
 type RecordPage<T> = { records: T[]; nextCursor: string | null; resetGeneration: number };
@@ -1540,7 +1539,7 @@ export class CloudSyncClient {
         const slotFor = (collection: LanSyncCollection, key: string) =>
             createHmac("sha256", ring.slotKey).update(JSON.stringify(["record", collection, key])).digest("hex");
 
-        const decodeRecord = (slot: string, result: Omit<CipherRow, "slot">): LanSyncRow => {
+        const decodeRecord = (slot: string, result: Omit<CipherRow, "slot">): CloudSyncRow => {
             const keys = ring.dataKeys.get(result.keyEpoch);
             if (!keys) throw new CloudSyncError(409, "记录使用了新的工作区密钥，正在刷新。", "KEY_EPOCH_CHANGED");
             const raw = Buffer.from(result.cipher, "base64url");
@@ -1562,7 +1561,7 @@ export class CloudSyncClient {
             return { ...value, revision: result.revision };
         };
 
-        const putRecord = async (slot: string, entry: Entry, revision: string | null): Promise<LanSyncRow> => {
+        const putRecord = async (slot: string, entry: Entry, revision: string | null): Promise<CloudSyncRow> => {
             const currentKeys = ring.dataKeys.get(ring.currentEpoch);
             if (!currentKeys) throw new Error("缺少当前代际的工作区加密密钥。");
             const iv = randomBytes(12);
@@ -1583,9 +1582,9 @@ export class CloudSyncClient {
         const baseStorageKey = `${baselinePrefix}${session.account.id}-${workspaceId}`;
         const [local, savedBaselines] = await Promise.all([
             this.localEntries(session.account.id, workspace),
-            this.storage.read<Record<string, LanSyncRow>>("privateConfig", baseStorageKey).then((row) => row?.value ?? {}),
+            this.storage.read<Record<string, CloudSyncRow>>("privateConfig", baseStorageKey).then((row) => row?.value ?? {}),
         ]);
-        const baselines: Record<string, LanSyncRow> = { ...savedBaselines };
+        const baselines: Record<string, CloudSyncRow> = { ...savedBaselines };
         let baselineDirty = false;
         let sharedListDirty = false;
         const route = `/workspaces/${workspaceId}/records`;
@@ -1646,7 +1645,7 @@ export class CloudSyncClient {
                     ? new CloudSyncError(503, reason) : error as Error;
             }
         };
-        const applySlot = async (slot: string, entry: Entry, remote?: LanSyncRow) => {
+        const applySlot = async (slot: string, entry: Entry, remote?: CloudSyncRow) => {
             signal.throwIfAborted();
             const { collection } = entry;
             if (!allowedCollections.includes(collection)) throw new Error("云端记录类型不属于当前工作区。");
@@ -1659,18 +1658,18 @@ export class CloudSyncClient {
             const deletedChat = collection === "chats" && local.get(JSON.stringify([collection, entry.key]))?.value === null;
             if ((!deletedChat || remote) && remote?.revision === baseline?.revision && sameLanRecord(collection, entry.value, baseline?.value ?? null)) return;
             if (this.phase === "syncing" && this.syncStage !== collection) this.publish("syncing", undefined, collection);
-            const merged = deletedChat || (collection === "chats" && remote?.value === null)
-                ? null : mergeLanValue(collection, baseline?.value ?? null, entry.value, remote?.value ?? null);
-            if (collection === "chats" && merged && typeof merged === "object" && "projectId" in merged && typeof merged.projectId === "string") {
-                await ensureParentProject(merged.projectId);
+            const merged = deletedChat ? { ...entry, value: null } : mergeCloudRecord(entry, baseline, remote);
+            const value = merged.value;
+            if (collection === "chats" && value && typeof value === "object" && "projectId" in value && typeof value.projectId === "string") {
+                await ensureParentProject(value.projectId);
             }
             let received = remote;
-            if ((deletedChat && !remote) || !sameLanRecord(collection, merged, remote?.value ?? null)) {
+            if ((deletedChat && !remote) || !sameCloudRecord(merged, remote)) {
                 for (const target of lanMediaReferences(collection, remote?.value)) {
                     transferred.add(JSON.stringify(["push", target.collection, target.key]));
                 }
-                await syncFiles(collection, merged, "push");
-                received = await putRecord(slot, { ...entry, value: merged }, remote?.revision ?? null);
+                await syncFiles(collection, value, "push");
+                received = await putRecord(slot, merged, remote?.revision ?? null);
             }
             if (!received) return;
             await syncFiles(collection, received.value, "pull");
@@ -1679,12 +1678,12 @@ export class CloudSyncClient {
                 if (await this.registerSharedProject(session.account.id, workspaceId, entry.key)) sharedListDirty = true;
                 signal.throwIfAborted();
             }
-            const { needsPush } = await this.storage.applyLanSyncRecord(collection, entry.key, entry.value, received.value, syncClientId, true);
+            const { needsPush } = await this.storage.applyLanSyncRecord(collection, entry.key, entry.value, received.value, syncClientId, received);
             baselines[slot] = received;
             baselineDirty = true;
             if (needsPush) this.pending = true;
         };
-        const syncSlot = async (slot: string, localEntry?: Entry, remote?: LanSyncRow) => {
+        const syncSlot = async (slot: string, localEntry?: Entry, remote?: CloudSyncRow) => {
             const entry = localEntry ?? (remote && { collection: remote.collection, key: remote.key, value: null });
             if (!entry) return;
             if (entry.collection === "projects" && projectResults.has(slot)) {
@@ -1709,7 +1708,7 @@ export class CloudSyncClient {
         const ensureParentProject = async (projectId: string) => {
             const slot = slotFor("projects", projectId);
             if (!projectResults.has(slot)) {
-                let parent: LanSyncRow | undefined;
+                let parent: CloudSyncRow | undefined;
                 try {
                     const row = await this.callAuth<CipherRow>(`${route}/${slot}`, "GET", undefined, signal, undefined, generation);
                     parent = decodeRecord(slot, row);

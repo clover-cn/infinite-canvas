@@ -1,4 +1,5 @@
-import type { LanSyncCollection, LanSyncMedia, LanSyncRow } from "@infinite-canvas/shared/lan-sync";
+import type { LanSyncCollection, LanSyncMedia } from "@infinite-canvas/shared/lan-sync";
+import type { CloudSyncEntry, CloudSyncRow } from "@infinite-canvas/shared/cloud-records";
 import { PeerExchange } from "@infinite-canvas/shared/peer-exchange";
 import type { PeerCapability, PeerNotice, TransferRoute } from "@infinite-canvas/shared/peer";
 import { PeerMesh } from "./peer-mesh";
@@ -73,7 +74,7 @@ type AuthResponse = {
     encryptedPrivateKey: string;
 };
 
-type Entry = Pick<LanSyncRow, "collection" | "key" | "value">;
+type Entry = CloudSyncEntry;
 type Manifest = { slot: string; revision: string; keyEpoch: number }[];
 const encode = (value: string) => new TextEncoder().encode(value);
 const decode = (value: ArrayBuffer) => new TextDecoder().decode(value);
@@ -498,7 +499,7 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
     const workspaceId = workspace.id;
     const currentEpoch = workspace.epoch;
 
-    async function getRecord(slot: string, signal: AbortSignal): Promise<LanSyncRow> {
+    async function getRecord(slot: string, signal: AbortSignal): Promise<CloudSyncRow> {
         const result = await callCloudAuth<{ revision: string; keyEpoch: number; cipher: string }>(
             bridge,
             `/workspaces/${workspaceId}/records/${slot}`,
@@ -509,7 +510,7 @@ export async function createCloudWorkspaceClient(bridge: CloudAuthBridge, worksp
     }
 
     type CipherRow = { slot: string; revision: string; keyEpoch: number; cipher: string };
-    async function decryptRecord(slot: string, result: Omit<CipherRow, "slot">): Promise<LanSyncRow> {
+    async function decryptRecord(slot: string, result: Omit<CipherRow, "slot">): Promise<CloudSyncRow> {
         const keys = dataKeys.get(result.keyEpoch);
         if (!keys) throw new CloudSyncError(409, "工作区密钥已更新，正在重新获取。", "KEY_EPOCH_CHANGED");
         const cipher = fromBase64Url(result.cipher);

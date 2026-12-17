@@ -18,6 +18,7 @@ import { logger } from "../utils/logger.js";
 import { archiveResourceSchema, type ArchiveInstall, type ArchiveResource } from "@infinite-canvas/shared/work-archive";
 import { applyAssetEdits, assetLibraryEditsSchema, type AssetLibraryEdits } from "@infinite-canvas/shared/sync-records";
 import { mergeLanValue, portableLanValue, retainLanLocalFields, sameLanRecord, sameLanValue, type LanSyncCollection } from "@infinite-canvas/shared/lan-sync";
+import { applyCloudRecord, type CloudSyncEntry } from "@infinite-canvas/shared/cloud-records";
 import { readDiskJson, writeDiskJson } from "./records.js";
 import { pluginSyncStorageKey, pluginSyncStoragePrefix, type PluginSyncDomainSnapshot } from "@infinite-canvas/shared/sync-data";
 import { applyWorkspaceConfigMutation, defaultWorkspaceConfig, storedWorkspaceConfigSchema, type WorkspaceConfigMutation } from "@infinite-canvas/shared/workspace-config";
@@ -407,7 +408,7 @@ export class FsStorage {
     }
 
     /** 将远端主机返回的新记录合并到本地磁盘存储；若同步期间本地有新修改，返回 needsPush 触发下一轮推送。 */
-    applyLanSyncRecord(collection: LanSyncCollection, key: string, snapshot: unknown, remote: unknown, clientId: string, cloud = false) {
+    applyLanSyncRecord(collection: LanSyncCollection, key: string, snapshot: unknown, remote: unknown, clientId: string, cloud?: CloudSyncEntry) {
         return this.commit(async () => {
             const name = lanStorageCollection(collection);
             const row = await this.read(name, key);
@@ -415,8 +416,9 @@ export class FsStorage {
             const before = portableLanValue(collection, key, snapshot);
             const host = portableLanValue(collection, key, remote);
             if (!row && before !== null) throw new StorageError("STORAGE_UNAVAILABLE");
-            let merged = cloud && collection === "chats" && (row?.value === null || host === null)
-                ? null : mergeLanValue(collection, before, current, host);
+            let merged = cloud
+                ? applyCloudRecord({ value: before }, current, { ...cloud, value: collection === "chats" && row?.value === null ? null : host })
+                : mergeLanValue(collection, before, current, host);
             const chat = collection === "chats" ? (merged ?? current ?? before) as { projectId?: string } | null : null;
             const projectId = chat?.projectId ?? row?.projectId;
             if (merged && projectId && await this.syncProjectDeleted(projectId)) merged = null;
