@@ -721,6 +721,12 @@ export function mountVideoEditor(app: Express, storage: FsStorage) {
         res.json({ files, bytes });
     });
 
+    app.get("/api/video-editor/source/:key", async (req, res) => {
+        const asset = await storage.openAsset("media", req.params.key).catch(() => null);
+        if (!asset) return void res.sendStatus(404);
+        await sendAsset(req, res, asset, { inline: true });
+    });
+
     app.get("/api/video-editor/cache/:name", async (req, res) => {
         const name = req.params.name;
         if (!SAFE_CACHE_NAME.test(name)) return void res.sendStatus(404);
@@ -728,7 +734,7 @@ export function mountVideoEditor(app: Express, storage: FsStorage) {
         try {
             const handle = await open(filePath, "r");
             const mime = name.endsWith(".mp4") ? "video/mp4" : name.endsWith(".jpg") ? "image/jpeg" : name.endsWith(".png") ? "image/png" : "application/json";
-            await sendAsset(req, res, { handle, mime });
+            await sendAsset(req, res, { handle, mime }, { inline: true });
         } catch {
             res.sendStatus(404);
         }

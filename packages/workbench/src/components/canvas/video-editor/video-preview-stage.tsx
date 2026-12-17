@@ -50,6 +50,8 @@ export function VideoPreviewStage({
 }: Props) {
     const theme = canvasThemes[useThemeStore((s) => s.theme)];
     const [stageMuted, setStageMuted] = useState(false);
+    const [mediaReadyTick, setMediaReadyTick] = useState(0);
+    const [playbackError, setPlaybackError] = useState("");
     const stageRef = useRef<HTMLDivElement>(null);
     const primaryVideoRef = useRef<HTMLVideoElement>(null);
     const secondaryVideoRef = useRef<HTMLVideoElement>(null);
@@ -128,7 +130,7 @@ export function VideoPreviewStage({
         };
     }, [playing, totalDurationMs, onPlayheadChange, onPlayingChange]);
 
-    // 同步主视频、转场入场视频与局部预渲染流的时间与音量。
+    // 同步主视频、转场入场视频与局部预渲染流的时间与音量（含媒体就绪回补）。
     useEffect(() => {
         const syncVideo = (el: HTMLVideoElement | null, url: string | undefined, targetSec: number, volume: number, active: boolean) => {
             if (!el) return;
@@ -139,16 +141,37 @@ export function VideoPreviewStage({
             if (el.dataset.srcKey !== url) {
                 el.dataset.srcKey = url;
                 el.src = url;
+                el.load();
+                setPlaybackError("");
             }
-            el.muted = stageMuted || volume <= 0.001;
+            const shouldMute = stageMuted || volume <= 0.001;
+            el.muted = shouldMute;
             el.volume = Math.min(1, Math.max(0, volume));
-            const drift = Math.abs((el.currentTime || 0) - targetSec);
+            if (el.readyState < 1) return;
+            const maxTime = Number.isFinite(el.duration) && el.duration > 0 ? Math.max(0, el.duration - 0.04) : targetSec;
+            const safeTarget = Math.max(0, Math.min(maxTime, targetSec));
+            const drift = Math.abs((el.currentTime || 0) - safeTarget);
             if (!playing) {
                 if (!el.paused) el.pause();
-                if (drift > 0.03 && el.readyState >= 1) el.currentTime = targetSec;
+                if (drift > 0.03) {
+                    try { el.currentTime = safeTarget; } catch {}
+                } else if (safeTarget === 0 && el.readyState < 2 && el.currentTime === 0) {
+                    // 触发浏览器在暂停首帧时立即解码并绘制第 0 帧画面，避免静止黑屏。
+                    try { el.currentTime = 0.001; } catch {}
+                }
             } else {
-                if (drift > 0.22 && el.readyState >= 1) el.currentTime = targetSec;
-                if (el.paused && el.readyState >= 2) void el.play().catch(() => {});
+                if (drift > 0.25) {
+                    try { el.currentTime = safeTarget; } catch {}
+                }
+                if (el.paused) {
+                    void el.play().catch((err: unknown) => {
+                        if (err instanceof DOMException && err.name === "NotAllowedError" && !el.muted) {
+                            el.muted = true;
+                            setStageMuted(true);
+                            void el.play().catch(() => {});
+                        }
+                    });
+                }
             }
         };
 
@@ -176,7 +199,7 @@ export function VideoPreviewStage({
                 syncVideo(secondaryVideoRef.current, undefined, 0, 0, false);
             }
         }
-    }, [activeState, activePrerenderUrl, primaryUrl, incomingUrl, playheadMs, playing, stageMuted]);
+    }, [activeState, activePrerenderUrl, primaryUrl, incomingUrl, playheadMs, playing, stageMuted, mediaReadyTick]);
 
     // 同步配乐轨音频播放、裁剪区间、音量及淡入淡出。
     useEffect(() => {
@@ -302,6 +325,10 @@ export function VideoPreviewStage({
                         ref={primaryVideoRef}
                         playsInline
                         preload="auto"
+                        onLoadedMetadata={() => setMediaReadyTick((n) => n + 1)}
+                        onLoadedData={() => setMediaReadyTick((n) => n + 1)}
+                        onCanPlay={() => setMediaReadyTick((n) => n + 1)}
+                        onError={() => setPlaybackError("当前视频预览流解码失败，请检查文件格式或重新打开。")}
                         className={`absolute inset-0 size-full ${fitClass}`}
                         style={{ opacity: activePrerenderUrl ? 0 : primaryOpacity, transform: primaryTransform }}
                     />
@@ -309,6 +336,8 @@ export function VideoPreviewStage({
                         ref={secondaryVideoRef}
                         playsInline
                         preload="auto"
+                        onLoadedMetadata={() => setMediaReadyTick((n) => n + 1)}
+                        onCanPlay={() => setMediaReadyTick((n) => n + 1)}
                         className={`absolute inset-0 size-full ${fitClass}`}
                         style={{
                             opacity: activePrerenderUrl || !activeState.incoming ? 0 : incomingOpacity,
@@ -322,8 +351,16 @@ export function VideoPreviewStage({
                             playsInline
                             muted
                             preload="auto"
+                            onLoadedMetadata={() => setMediaReadyTick((n) => n + 1)}
+                            onCanPlay={() => setMediaReadyTick((n) => n + 1)}
                             className={`absolute inset-0 size-full ${fitClass}`}
                         />
+                    ) : null}
+
+                    {playbackError ? (
+                        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/70 px-4 text-center text-xs text-white/85">
+                            {playbackError}
+                        </div>
                     ) : null}
 
                     {/* 代理准备中轻提示 */}

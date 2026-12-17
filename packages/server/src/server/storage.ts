@@ -16,14 +16,16 @@ const workSyncWriteSchema = syncWriteSchema.extend({ next: workSyncRecordSchema 
 const chatSyncWriteSchema = syncWriteSchema.extend({ next: chatSyncRecordSchema });
 const chatDeletionSchema = z.object({ next: chatSyncRecordSchema, clientId: z.string(), expectedRevision: z.string().nullable().optional() }).strict();
 
-export async function sendAsset(req: Request, res: Response, asset: { handle: FileHandle; mime: string }) {
+export async function sendAsset(req: Request, res: Response, asset: { handle: FileHandle; mime: string }, options?: { inline?: boolean }) {
     try {
         if (res.destroyed) return;
         res.setHeader("Content-Type", asset.mime);
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Cache-Control", "private, no-store");
-        res.setHeader("Content-Disposition", "attachment");
-        res.setHeader("Content-Security-Policy", "sandbox");
+        if (!options?.inline) {
+            res.setHeader("Content-Disposition", "attachment");
+            res.setHeader("Content-Security-Policy", "sandbox");
+        }
         const { size } = await asset.handle.stat();
         res.setHeader("Accept-Ranges", "bytes");
         const ranges = req.range(size, { combine: true });

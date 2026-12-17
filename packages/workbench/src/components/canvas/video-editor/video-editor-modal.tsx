@@ -28,7 +28,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { hasVideoEditor, videoEditor } from "@workbench/services/video-editor/runtime";
-import { formatTimecode, resolvePlayableMediaUrl } from "./format";
+import { extractFallbackThumbnails, formatTimecode, resolvePlayableMediaUrl } from "./format";
 import { useVideoDraftSession, type EditorSelection } from "./use-video-draft-session";
 import { VideoPreviewStage } from "./video-preview-stage";
 import { VideoTimeline } from "./video-timeline";
@@ -92,13 +92,16 @@ export function VideoEditorModal({
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [benchmarkOpen, setBenchmarkOpen] = useState(false);
 
-    const ownedObjectUrlsRef = useRef<Set<string>>(new Set());
-    const preparedAssetsRef = useRef<Set<string>>(new Set());
+    const ownedObjectUrlsRef = useRef<Map<string, string>>(new Map());
+    const proxyRequestedRef = useRef<Set<string>>(new Set());
 
-    // 卸载时统一释放所有本地创建的 ObjectURL。
-    useEffect(() => () => {
-        for (const url of ownedObjectUrlsRef.current) URL.revokeObjectURL(url);
-        ownedObjectUrlsRef.current.clear();
+    // 卸载时统一释放所有由本模态框创建的 Blob URL。
+    useEffect(() => {
+        const urls = ownedObjectUrlsRef.current;
+        return () => {
+            for (const url of urls.values()) URL.revokeObjectURL(url);
+            urls.clear();
+        };
     }, []);
 
     // 读取当前平台媒体能力（1080p / 4K 硬编 / 剩余磁盘空间 / 纯 Web 限制）。
@@ -111,22 +114,39 @@ export function VideoEditorModal({
         return () => { alive = false; };
     }, []);
 
-    // 按需为草稿素材准备流式播放 URL、低清短 GOP 代理、缩略图池与轻量音频波形。
-    useEffect(() => {
-        let cancelled = false;
-        for (const asset of session.draft.assets) {
-            if (preparedAssetsRef.current.has(asset.id)) continue;
-            preparedAssetsRef.current.add(asset.id);
-            void (async () => {
-                const directUrl = await resolvePlayableMediaUrl(asset.storageKey, asset.sourceUrl, ownedObjectUrlsRef.current);
-                if (!cancelled && directUrl) {
-                    setMediaUrls((prev) => (prev[asset.id] ? prev : { ...prev, [asset.id]: directUrl }));
-                }
-                if (!asset.storageKey || !hasVideoEditor()) return;
+    const assetsKey = useMemo(
+        () => session.draft.assets.map((a) => `${a.id}:${a.storageKey ?? ""}:${a.sourceUrl ?? ""}`).join("|"),
+        [session.draft.assets],
+    );
 
-                // 探针补充真实宽高与时长。
+    // 按需为草稿素材准备可播放流、低清短 GOP 代理、缩略图池与轻量音频波形（兼容 StrictMode 重挂）。
+    useEffect(() => {
+        const controller = new AbortController();
+        const { signal } = controller;
+
+        for (const asset of session.draft.assets) {
+            void (async () => {
+                // 1. 先立即准备可直接播放的流/Blob URL，确保打开剪辑器即刻有画面。
+                let playableUrl = ownedObjectUrlsRef.current.get(asset.id);
+                if (!playableUrl) {
+                    const resolved = await resolvePlayableMediaUrl(asset.storageKey, asset.sourceUrl);
+                    if (signal.aborted) {
+                        if (resolved?.owned) URL.revokeObjectURL(resolved.url);
+                        return;
+                    }
+                    if (resolved) {
+                        playableUrl = resolved.url;
+                        if (resolved.owned) ownedObjectUrlsRef.current.set(asset.id, resolved.url);
+                    }
+                }
+                if (!signal.aborted && playableUrl) {
+                    setMediaUrls((prev) => (prev[asset.id] ? prev : { ...prev, [asset.id]: playableUrl! }));
+                }
+                if (!asset.storageKey || !hasVideoEditor() || signal.aborted) return;
+
+                // 2. 探针补充真实宽高与时长。
                 const probe = await videoEditor.probe(asset.storageKey).catch(() => null);
-                if (!cancelled && probe && probe.durationMs > 0) {
+                if (!signal.aborted && probe && probe.durationMs > 0) {
                     session.updateAssetMeta(asset.id, {
                         durationMs: probe.durationMs,
                         width: probe.width || asset.width,
@@ -137,42 +157,49 @@ export function VideoEditorModal({
                     });
                 }
 
-                // 视频素材：桌面/移动端后台生成短 GOP 代理并切换预览流，同时抽取基础缩略图池。
+                // 3. 视频素材：后台生成短 GOP 代理与缩略图池（服务端失败时自动走前端抽帧兜底）。
                 if (asset.kind === "video") {
-                    if (videoEditor.kind !== "web") {
-                        if (!cancelled) setProxyStatus((prev) => ({ ...prev, [asset.id]: "building" }));
+                    if (videoEditor.kind !== "web" && !proxyRequestedRef.current.has(asset.id)) {
+                        proxyRequestedRef.current.add(asset.id);
+                        if (!signal.aborted) setProxyStatus((prev) => ({ ...prev, [asset.id]: "building" }));
                         try {
                             const proxy = await videoEditor.ensureProxy(asset.storageKey, {
                                 maxLongSide: VIDEO_EDIT_LIMITS.proxyMaxLongSide,
                                 fps: VIDEO_EDIT_LIMITS.proxyFps,
                                 bitrate: VIDEO_EDIT_LIMITS.proxyBitrateBps,
                             });
-                            if (!cancelled && proxy.proxyUrl) {
+                            if (!signal.aborted && proxy.proxyUrl) {
                                 setMediaUrls((prev) => ({ ...prev, [asset.id]: proxy.proxyUrl }));
                                 setProxyStatus((prev) => ({ ...prev, [asset.id]: "ready" }));
                             }
                         } catch {
-                            if (!cancelled) setProxyStatus((prev) => ({ ...prev, [asset.id]: "fallback" }));
+                            proxyRequestedRef.current.delete(asset.id);
+                            if (!signal.aborted) setProxyStatus((prev) => ({ ...prev, [asset.id]: "fallback" }));
                         }
                     }
                     const thumbs = await videoEditor.getThumbnails(asset.storageKey, {
                         width: VIDEO_EDIT_LIMITS.thumbnailWidthPx,
                     }).catch(() => null);
-                    if (!cancelled && thumbs?.frames?.length) {
+                    if (!signal.aborted && thumbs?.frames?.length) {
                         setThumbnails((prev) => ({ ...prev, [asset.storageKey!]: thumbs.frames }));
+                    } else if (!signal.aborted && playableUrl) {
+                        const fallbackFrames = await extractFallbackThumbnails(playableUrl, probe?.durationMs || asset.durationMs, signal);
+                        if (!signal.aborted && fallbackFrames.length) {
+                            setThumbnails((prev) => (prev[asset.storageKey!]?.length ? prev : { ...prev, [asset.storageKey!]: fallbackFrames }));
+                        }
                     }
                 } else {
                     const wave = await videoEditor.getWaveform(asset.storageKey, {
                         bucketMs: VIDEO_EDIT_LIMITS.waveformBucketMs,
                     }).catch(() => null);
-                    if (!cancelled && wave?.peaks?.length) {
+                    if (!signal.aborted && wave?.peaks?.length) {
                         setWaveforms((prev) => ({ ...prev, [asset.storageKey!]: wave.peaks }));
                     }
                 }
             })();
         }
-        return () => { cancelled = true; };
-    }, [session.draft.assets, session.updateAssetMeta]);
+        return () => { controller.abort(); };
+    }, [assetsKey, session.updateAssetMeta]);
 
     // 播放头超出缩短后的总时长时自动收敛。
     useEffect(() => {
