@@ -11,6 +11,7 @@ import { createVideoGenerationTask, isLocalVideoPending, isVideoTaskFailed, vide
 import type { VideoGenerationResult, VideoGenerationTask } from "@workbench/services/api/models/types";
 import { storage } from "@workbench/services/storage/runtime";
 import { announceLanGeneration } from "@workbench/services/lan-workspace";
+import { startMobileGeneration } from "@workbench/services/mobile-generation";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
 import { registerMediaAsset } from "@workbench/stores/use-asset-store";
 import { bindRecordSession, finishWork, startWork, type WorkOutcome } from "@workbench/stores/use-work-status-store";
@@ -130,6 +131,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         const finishRun = submit ? announceLanGeneration("image", { page: "image", recordId: log.id }, log.sessionId) : undefined;
         if (submit) records.upsert(log);
         submittingRecords.add(log.id);
+        const finishMobile = submit ? startMobileGeneration("image") : undefined;
         let workOutcome: WorkOutcome = "cancelled";
         try {
             try {
@@ -212,6 +214,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             submittingRecords.delete(log.id);
             finishSession(sessionId);
             finishWork("session", sessionId, workKey, workOutcome);
+            finishMobile?.();
             finishRun?.();
         }
     }
@@ -251,6 +254,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         const workKey = `video:${log.id}`;
         bindRecordSession(log.id, sessionId);
         activeVideoLogs.add(log.id);
+        const finishMobile = justSubmitted ? undefined : startMobileGeneration("video");
         startSession(sessionId);
         startWork("session", sessionId, workKey);
         let received = false;
@@ -310,6 +314,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             if (!uiSignal.aborted) toast.error("视频生成记录未能保存，请重新打开页面查看。", workbenchMessageOptions.error);
             return false;
         } finally {
+            finishMobile?.();
             activeVideoLogs.delete(log.id);
             if (received) savingVideoResults.delete(log.id);
             finishWork("session", sessionId, workKey, workOutcome);
@@ -355,6 +360,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         records.upsert(log);
         submittingRecords.add(log.id);
         let submitOutcome: WorkOutcome = "cancelled";
+        const finishMobile = startMobileGeneration("video");
         try {
             await storage.videoRecords.setItem(log.id, serializeLog(log));
             notifyCreateSessionsChanged();
@@ -393,6 +399,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             generating.current = false;
             submittingRecords.delete(log.id);
             finishSession(sessionId);
+            finishMobile?.();
             finishWork("session", sessionId, submitWorkKey, submitOutcome);
             finishRun();
         }

@@ -2,6 +2,7 @@ import type { GenerateVideoInput, ModelsCapability, ModelCapability, TasksCapabi
 import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk/runtime";
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
+import { startMobileGeneration } from "@workbench/services/mobile-generation";
 import { requestVideoGeneration, storeGeneratedVideo } from "@workbench/services/api/video";
 import { imageToDataUrl } from "@workbench/services/image-storage";
 import { getModelConfigIssue, modelOptionLabel, selectableModelsByCapability, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
@@ -56,7 +57,8 @@ export const workspaceModelMethods: ModelsCapability = {
         signal.throwIfAborted();
         const config = modelConfig("image", input.model, { count: String(input.count ?? 1), ...(input.size === undefined ? {} : { size: input.size }) });
         const images = references(input.references ?? []);
-        const items = images.length ? await requestEdit(config, input.prompt, images, { signal }) : await requestGeneration(config, input.prompt, { signal });
+        const items = await (images.length ? requestEdit(config, input.prompt, images, { signal }) : requestGeneration(config, input.prompt, { signal }))
+            .finally(startMobileGeneration("image"));
         const result = await Promise.all(items.map(async item => {
             try { return await imageToDataUrl({ dataUrl: item.dataUrl }, { signal }); }
             catch (error) { if (signal.aborted) throw error; return item.dataUrl; }

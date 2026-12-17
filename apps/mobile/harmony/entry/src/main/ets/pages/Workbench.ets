@@ -5,6 +5,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { webview, WebNetErrorList } from '@kit.ArkWeb';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { nativeCapture } from '../NativeCapture';
+import { generationNotice } from '../GenerationNotice';
 import { NativeHttp } from '../NativeHttp';
 import { NativeDownloads } from '../NativeDownloads';
 import { isMediaMetadataRequest, NativeMedia } from '../NativeMedia';
@@ -335,6 +336,7 @@ struct Workbench {
   }
 
   aboutToDisappear(): void {
+    generationNotice.reset();
     this.nativeHttp.close();
     this.downloads?.close();
     this.downloads = undefined;
@@ -346,7 +348,7 @@ struct Workbench {
     }
     this.mainWindow = undefined;
     nativeCapture.connect();
-    for (const name of ['CanvasCapture', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate', 'CanvasNativeVideoEditor']) {
+    for (const name of ['CanvasCapture', 'CanvasGeneration', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate', 'CanvasNativeVideoEditor']) {
       try { this.controller.deleteJavaScriptRegister(name); } catch {
         // Web 组件可能已释放。
       }
@@ -378,6 +380,7 @@ struct Workbench {
             this.controller.runJavaScript("window.dispatchEvent(new CustomEvent('canvas-capture',{detail:" + JSON.stringify(data) + "}))").catch(() => {});
           });
           this.controller.registerJavaScriptProxy(nativeCapture, 'CanvasCapture', ['postMessage'], [], APPEARANCE_PERMISSION);
+          this.controller.registerJavaScriptProxy(generationNotice, 'CanvasGeneration', ['postMessage'], [], APPEARANCE_PERMISSION);
           this.attachAppearance();
           this.attachLanScanner();
           this.attachMarketUpdate();
@@ -385,7 +388,10 @@ struct Workbench {
           this.attachDownloads();
           this.attachVideoEditor();
         })
-        .onPageBegin(() => this.nativeHttp.close())
+        .onPageBegin(() => {
+          generationNotice.reset();
+          this.nativeHttp.close();
+        })
         .onLoadIntercept((event) => !event.data.getRequestUrl().startsWith(PREVIEW_ORIGIN))
         .onInterceptRequest((event) => {
           const url = event.request.getRequestUrl();

@@ -19,6 +19,7 @@ import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { commitCanvasBackgroundMedia, getActiveCanvasSession, getCanvasDeletionSignal, getCanvasProjectRequests, readCanvasProjectNodes, updateCanvasProjectNodes } from "@workbench/lib/canvas/canvas-background-runtime";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { finishWork, startWork, type WorkOutcome } from "@workbench/stores/use-work-status-store";
+import { startMobileGeneration } from "@workbench/services/mobile-generation";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { getNodeDefinition, getNodeSpec, readNodeResource } from "@workbench/lib/canvas/node-registry";
@@ -354,7 +355,8 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             setRunningNodeId(node.id);
             let workOutcome: WorkOutcome = "cancelled";
             try {
-                await observeWebVideo(request, saved.paused ? { ...saved, paused: false } : saved, { previous: saved });
+                await observeWebVideo(request, saved.paused ? { ...saved, paused: false } : saved, { previous: saved })
+                    .finally(startMobileGeneration("video"));
                 workOutcome = "success";
             } catch (error) {
                 if (!controller.signal.aborted && !isGenerationCanceled(error)) workOutcome = "error";
@@ -478,6 +480,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), AbortSignal.any([commandContext.signal, context.signal]));
                 generationRequestsRef.current.get(nodeId)!.mediaTarget = { type: sourceNode.type, revision: session.getSnapshot().revision };
                 let accepted = false;
+                const finishMobile = startMobileGeneration("image");
                 let workOutcome: WorkOutcome = "cancelled";
                 try {
                     await commitCanvas([{ type: "update_node", id: nodeId, metadata: { mediaKind: "image", prompt: scene, status: NODE_STATUS_LOADING, errorDetails: undefined } }]);
@@ -503,6 +506,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     }
                     throw error;
                 } finally {
+                    finishMobile?.();
                     if (finishGenerationRequest(nodeId, controller, workOutcome) && !session.signal.aborted) setRunningNodeId((current) => current === nodeId ? null : current);
                 }
                 return;
@@ -573,6 +577,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                 if (!session.getSnapshot().nodes.find((item) => item.id === rootId)?.metadata?.images?.some((image) => image.id === imageId)) slot.abort(new PluginError("PLUGIN_INACTIVE"));
                             };
                             const release = session.subscribe(check);
+                            const finishMobile = startMobileGeneration("image");
                             let accepted = false;
                             try {
                                 check();
@@ -619,7 +624,11 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                 if (!firstError) firstError = errorDetails;
                                 hasFailure = true;
                                 setGenerationNodes((prev) => prev.map((node) => (node.id === rootId ? { ...node, metadata: { ...node.metadata, images: node.metadata?.images?.map((image) => (image.id === imageId ? { ...image, status: NODE_STATUS_ERROR, errorDetails } : image)) } } : node)));
-                            } finally { release(); task.finish(rootId, signal); }
+                            } finally {
+                                finishMobile?.();
+                                release();
+                                task.finish(rootId, signal);
+                            }
                             return false;
                         }),
                     );
@@ -647,7 +656,8 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                         watermark: generationConfig.videoWatermark, videoMode: generationConfig.videoMode, references: generationReferences(generationContext),
                     };
                     begin(metadata);
-                    await completeVideoNodeTask(rootId, webVideoSubmissionId, generationConfig, effectivePrompt, generationContext.referenceImages, controller.signal, () => { resultAccepted = true; }, metadata, generationContext.referenceVideos, generationContext.referenceAudios);
+                    await completeVideoNodeTask(rootId, webVideoSubmissionId, generationConfig, effectivePrompt, generationContext.referenceImages, controller.signal, () => { resultAccepted = true; }, metadata, generationContext.referenceVideos, generationContext.referenceAudios)
+                        .finally(startMobileGeneration("video"));
                     workOutcome = "success";
                     return;
                 }
@@ -823,6 +833,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const sourceResource = useReferenceImages && !hasSavedImageMetadata ? readNodeResource(node, "execute", commandContext.scope) : null;
             setRunningNodeId(node.id);
             const webVideoSubmissionId = node.type === CanvasNodeType.Video && !models.tasks ? nanoid() : undefined;
+            let finishMobile: (() => void) | undefined;
             const controller = startGenerationRequest(node.id, node.id, node.id, new AbortController(), AbortSignal.any([commandContext.signal, ...(context ? [context.signal] : []), ...(sourceResource ? [sourceResource.signal] : [])]));
             if (node.type !== CanvasNodeType.Text && node.type !== CanvasNodeType.Audio && node.type !== CanvasNodeType.Video) {
                 generationRequestsRef.current.get(node.id)!.mediaTarget = { revision: session.getSnapshot().revision, type: node.type, originType: node.type, slotId: imageId };
@@ -868,7 +879,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                         generateAudio: generationConfig.videoGenerateAudio,
                         watermark: generationConfig.videoWatermark,
                         videoMode: generationConfig.videoMode,
-                    }, saved?.videos ?? context?.referenceVideos ?? [], saved?.audios ?? context?.referenceAudios ?? []);
+                    }, saved?.videos ?? context?.referenceVideos ?? [], saved?.audios ?? context?.referenceAudios ?? []).finally(startMobileGeneration("video"));
                     workOutcome = "success";
                     return;
                 }
@@ -880,6 +891,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
 
                 const options = task.options(node.id, node.id, controller.signal, imageId);
                 const generationSnapshot = imageGenerationSnapshot(generationConfig, prompt, useReferenceImages ? "edit" : "generation");
+                finishMobile = startMobileGeneration("image");
                 const image = useReferenceImages
                     ? await requestEdit(generationConfig, prompt, retryImages, options).then((items) => items[0])
                     : await requestGeneration(generationConfig, prompt, options).then((items) => items[0]);
@@ -958,6 +970,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 );
                 throw error;
             } finally {
+                finishMobile?.();
                 if (finishGenerationRequest(node.id, controller, workOutcome) && !session.signal.aborted) setRunningNodeId((current) => current === node.id ? null : current);
             }
         },

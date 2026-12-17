@@ -10,6 +10,7 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
         </provider>
         <service android:name=".VideoExportForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".GenerationService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="dataSync" />
         <activity android:name=".MainActivity" android:launchMode="singleTop" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

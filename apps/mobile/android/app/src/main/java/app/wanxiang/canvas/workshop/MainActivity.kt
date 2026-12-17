@@ -113,6 +113,11 @@ class MainActivity : Activity() {
             }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(workbench, "CanvasGeneration", setOf("https://$PREVIEW_HOST")) { _, message, _, main, _ ->
+                if (!main || message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
+                val counts = runCatching { JSONObject(message.data ?: return@addWebMessageListener) }.getOrNull() ?: return@addWebMessageListener
+                GenerationService.update(this, counts.optInt("image"), counts.optInt("video"))
+            }
             WebViewCompat.addWebMessageListener(workbench, "CanvasNativeAppearance", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, _ ->
                 if (!isMainFrame || message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
                 val value = message.data
@@ -149,6 +154,7 @@ class MainActivity : Activity() {
         }
         workbench.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                GenerationService.update(this@MainActivity, 0, 0)
                 nativeHttp.close()
                 downloads.cancelActive()
                 videoEditor.cancelAll()
@@ -275,6 +281,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        GenerationService.update(this, 0, 0)
         nativeUpdate.close()
         fileSelection?.onReceiveValue(null)
         fileSelection = null

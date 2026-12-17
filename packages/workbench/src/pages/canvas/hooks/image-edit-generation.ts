@@ -20,6 +20,7 @@ import { executeCommand } from "@workbench/lib/plugins/commands";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import { requestEdit } from "@workbench/services/api/image";
+import { startMobileGeneration } from "@workbench/services/mobile-generation";
 import { useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import type { useCanvasTasks } from "../use-canvas-tasks";
 
@@ -81,6 +82,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         let targetLost = false;
         let resultAccepted = false;
         let workOutcome: WorkOutcome = "cancelled";
+        let finishMobile: (() => void) | undefined;
         const revision = session.getSnapshot().revision;
         const checkNodes = () => {
             if (signal.aborted || session.signal.aborted) return;
@@ -132,6 +134,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             await executeCommand(nodeOpenPanel, { nodeId: childId }, { scope: context.scope, signal, session });
             if (config) {
                 const options = generation.task.options(childId, node.id, signal, childId);
+                finishMobile = startMobileGeneration("image");
                 const image = (await requestEdit(config, prompt, references, options))[0];
                 signal.throwIfAborted();
                 const applied = await generation.applyImageResult({ nodeId: childId, signal, taskId: options.taskId }, image.dataUrl, (nodes, uploaded) => {
@@ -159,6 +162,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             }
             throw error;
         } finally {
+            finishMobile?.();
             unsubscribe();
             unsubscribeRegistry();
             unsubscribeHistory();

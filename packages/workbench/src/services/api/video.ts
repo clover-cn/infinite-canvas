@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { startMobileGeneration } from "../mobile-generation";
 import { modelAssetUrl, type ModelAsset, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 
@@ -15,7 +16,12 @@ import type { ReferenceAudio, ReferenceVideo } from "@workbench/types/media";
 type VideoMediaOptions = ModelRequestOptions & { videos?: ReferenceVideo[]; audios?: ReferenceAudio[] };
 
 export async function requestVideoGeneration(config: AiConfig, prompt: string, references: ReferenceImage[] = [], options?: VideoMediaOptions): Promise<VideoGenerationResult> {
-    return waitForVideoGenerationTask(config, await createVideoGenerationTask(config, prompt, references, options), options);
+    const finish = startMobileGeneration("video");
+    try {
+        return await waitForVideoGenerationTask(config, await createVideoGenerationTask(config, prompt, references, options), options);
+    } finally {
+        finish?.();
+    }
 }
 
 // 每笔任务的随机标识参与摘要，待查记录不保存渠道凭据。

@@ -1,4 +1,5 @@
 import { nativeCapture } from './NativeCapture';
+import { generationNotice } from './GenerationNotice';
 import { UIAbility, Want, AbilityConstant } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -6,6 +7,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 export default class WorkbenchAbility extends UIAbility {
   onCreate(want: Want, launch: AbilityConstant.LaunchParam): void {
     nativeCapture.attach(this.context);
+    generationNotice.attach(this.context);
     void nativeCapture.receive(want);
   }
 
@@ -13,7 +15,14 @@ export default class WorkbenchAbility extends UIAbility {
     void nativeCapture.receive(want);
   }
 
-  onBackground(): void { nativeCapture.releaseMic(); }
+  onBackground(): void {
+    nativeCapture.releaseMic();
+    generationNotice.setBackground(true);
+  }
+
+  onForeground(): void { generationNotice.setBackground(false); }
+
+  onDestroy(): void { generationNotice.reset(); }
 
   onWindowStageCreate(stage: window.WindowStage): void {
     try {
