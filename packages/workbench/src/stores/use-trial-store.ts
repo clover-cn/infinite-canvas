@@ -29,7 +29,7 @@ export async function refreshTrial(account = useTrialStore.getState().account, b
         }
         return receipt;
     } catch {
-        if (current() && balanceId === balanceRevision) useTrialStore.setState({ balance: undefined, error: "暂时无法读取体验点，请稍后刷新。" });
+        if (current() && balanceId === balanceRevision) useTrialStore.setState({ balance: undefined, error: "暂时无法读取官方额度，请稍后刷新。" });
     }
 }
 

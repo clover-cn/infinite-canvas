@@ -4,11 +4,12 @@ export type TrialVoices = { defaultVoice: string; options: { label: string; valu
 export type TrialTextModel = { scriptId: string; contextWindow: number; maxInput: number; maxOutput: number; vision: boolean; tools: boolean };
 export type TrialChannel = ModelChannel & { textModels?: Record<string, TrialTextModel>; voices?: Record<string, TrialVoices> };
 export type TrialPool = { textModels?: Record<string, TrialTextModel>; voices?: Record<string, TrialVoices>; capability: "audio" | "image" | "text"; id: string; name: string; models: string[]; defaultModel: string | null };
-export type TrialBalance = { inputRate: number; outputRate: number; textProgress: number; available: number; frozen: number; spent: number; audioRate: number; audioRest: number; receipt?: { tokens: number; paid: number } };
+export type TrialBalance = { tokenBalance: number; tokenSpent: number; available: number; frozen: number; spent: number; receipt?: { tokens: number; paid: number } };
 export type TrialEntry = {
-    textUsage?: { inputRate: number; outputRate: number; input?: number; output?: number; estimated?: boolean } | null;
+    unit: "point" | "token";
+    textUsage?: { input: number; output: number; estimated: boolean; inputEstimated: boolean } | null;
     time: string; pool: string | null; model: string | null; kind: string; state: string;
-    tokens: number | null; audioRate: number | null; audioRest: number | null;
+    tokens: number | null;
     reserved: number; delta: number; reason: string;
 };
 export type TrialQuery = "models" | "balance" | "transactions";

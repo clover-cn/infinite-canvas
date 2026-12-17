@@ -163,10 +163,10 @@ function OfficialTrialPanel({ channels, hideInPicker, onToggleHide, signal }: {
                 </Button>
             </div>
             <p className="m-0 text-xs leading-5 text-(--channel-secondary)">
-                云服务统一转发。图片按张扣点，音频按朗读文案累计，声音指令不计费。文本输入与输出折算后合并累计。
+                云服务统一转发。图片按张扣体验点。文本和音频共用 token，分别按模型输出和朗读文案扣除。
             </p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                <span>剩余 <strong className="font-semibold">{balance?.available ?? "—"}</strong> 点</span>
+                <span>剩余 <strong className="font-semibold">{balance?.available ?? "—"}</strong> 生图点 · <strong className="font-semibold">{balance?.tokenBalance?.toLocaleString() ?? "—"}</strong> token</span>
                 {balance ? <span className="text-(--channel-secondary)">冻结 {balance.frozen} 点 · 已用 {balance.spent} 点</span> : null}
                 {error ? <span role="alert" className="text-destructive">{error}</span> : null}
             </div>
@@ -195,7 +195,7 @@ function OfficialTrialPanel({ channels, hideInPicker, onToggleHide, signal }: {
                             </span>
                             <span className="flex shrink-0 items-center gap-2 text-xs text-(--channel-secondary)">
                                 <span className="rounded border border-(--channel-line) px-1.5 py-0.5 text-[11px] leading-none">{modelCapabilityLabels[model.capability]}</span>
-                                <span>{model.capability === "text" ? `输入 ${balance?.inputRate ?? "—"} / 输出 ${balance?.outputRate ?? "—"} token/点` : model.capability === "audio" ? `${balance?.audioRate ?? "—"} token/点` : "1 点/张"}</span>
+                                <span>{model.capability === "text" ? "按输出 token" : model.capability === "audio" ? "按朗读 token" : "1 点/张"}</span>
                             </span>
                         </article>)}
                     </div>

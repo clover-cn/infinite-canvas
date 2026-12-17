@@ -39,12 +39,13 @@ export function ModelPicker({ id, config, value, onChange, capability, agent, im
     const [activeIndex, setActiveIndex] = useState(0);
     const official = useTrialStore(state => state.channels);
     const balance = useTrialStore(state => state.balance);
-    const available = balance?.available;
     const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => !!model && (!agent || !isTrialModel(model) || !!officialText(model)?.tools)))), [agent, capability, config, value, official]);
     const keyword = search.toLowerCase();
     const visibleOptions = useMemo(() => keyword ? options.filter((model) => `${modelOptionName(model)} ${modelProviderLabel(config, model)}`.toLowerCase().includes(keyword)) : options, [config, keyword, options]);
     const current = value || "";
     const selected = current && options.includes(current) ? current : "";
+    const unit = (capability ?? findGroupModel(config, selected)?.model?.capability) === "image" ? "点" : "token";
+    const available = unit === "点" ? balance?.available : balance?.tokenBalance;
     const pickerPlaceholder = isTrialModel(current)
         ? (config.hideTrialModels && findGroupModel(config, current)?.model ? "官方模型已隐藏，请重选" : agent && officialText(current)?.tools === false ? "模型不支持工具，请重选" : "体验不可用，请检查登录或重选")
         : placeholder || "选择模型";
@@ -106,7 +107,7 @@ export function ModelPicker({ id, config, value, onChange, capability, agent, im
                 >
                     <ModelIcon model={selected} />
                     <span className="min-w-0 flex-1 truncate text-left">{selected ? modelOptionName(selected) : current && !isTrialModel(current) ? "请先选择模型" : pickerPlaceholder}</span>
-                    {isTrialModel(selected) && <span className="shrink-0 text-xs text-muted-foreground">体验{capability === "image" && imageCount ? ` ${imageCount} 点` : ""} · 余 {available ?? "—"}</span>}
+                    {isTrialModel(selected) && <span className="shrink-0 text-xs text-muted-foreground">体验{capability === "image" && imageCount ? ` ${imageCount} 点` : ""} · 余 {available?.toLocaleString() ?? "—"}</span>}
                     <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
                 </button>
             </PopoverTrigger>
@@ -155,7 +156,7 @@ export function ModelPicker({ id, config, value, onChange, capability, agent, im
                     />
                 </div>
                 {(capability === "image" || capability === "audio" || capability === "text") && options.some(isTrialModel) && !config.hideTrialModels && <p className="border-b px-3 py-2 text-xs text-muted-foreground">
-                    {capability === "text" ? `输入 ${balance?.inputRate ?? "—"}、输出 ${balance?.outputRate ?? "—"} token/点，合并累计。每次推理或压缩单独预留。` : capability === "audio" ? `朗读文案累计每 ${balance?.audioRate ?? "—"} token 扣 1 点，至少需 1 点可用。` : "官方体验每张 1 点。"}剩余 {available ?? "—"} 点。
+                    {capability === "text" ? "只扣输出 token，含推理和工具参数，输入免费。" : capability === "audio" ? "只扣朗读文案 token，与文本共用余额。" : "官方体验每张 1 点。"}剩余 {available?.toLocaleString() ?? "—"} {unit}。
                 </p>}
                 <div ref={list} role="listbox" aria-label="模型列表" className="thin-scrollbar max-h-[min(18rem,calc(var(--radix-popover-content-available-height)_-_5rem))] overflow-y-auto overscroll-contain p-1">
                     {visibleOptions.map((model, index) => (
@@ -172,7 +173,7 @@ export function ModelPicker({ id, config, value, onChange, capability, agent, im
                             <span className="min-w-0 flex-1">
                                 <span className="block truncate">{modelOptionName(model)}</span>
                                 {modelProviderLabel(config, model) ? <span className="block truncate text-xs text-muted-foreground">{modelProviderLabel(config, model)}</span> : null}
-                                {officialText(model) && balance && <span className="block text-xs text-muted-foreground">{textTerms(officialText(model)!, balance)}</span>}
+                                {officialText(model) && <span className="block text-xs text-muted-foreground">{textTerms(officialText(model)!)}</span>}
                             </span>
                             {model === current ? <CheckIcon className="size-4 shrink-0" /> : null}
                         </button>
@@ -193,10 +194,8 @@ function emptyModelLabel(config: AiConfig, capability?: ModelCapability, agent?:
     return config.models.length ? `暂无匹配的${label}模型` : "请先到配置里添加渠道和模型";
 }
 
-function textTerms(model: NonNullable<ReturnType<typeof officialText>>, balance: { inputRate: number; outputRate: number }) {
-    const input = BigInt(balance.inputRate), output = BigInt(balance.outputRate);
-    const reserve = (BigInt(model.maxInput) * output + BigInt(model.maxOutput) * input + input * output - BigInt(1)) / (input * output);
-    return [`预留 ${reserve} 点`, model.tools && "工具调用", model.vision && "识图"].filter(Boolean).join(" · ");
+function textTerms(model: NonNullable<ReturnType<typeof officialText>>) {
+    return [`最大输出 ${model.maxOutput.toLocaleString()} token`, model.tools && "工具调用", model.vision && "识图"].filter(Boolean).join(" · ");
 }
 
 function modelProviderLabel(config: AiConfig, model: string) {

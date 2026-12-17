@@ -35,8 +35,8 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, o
         void refreshTrial(account, true, requestConfig.trialRequestId).then(receipt => {
             if (account !== useTrialStore.getState().account || options?.signal?.aborted) return;
             toast.success(receipt
-                ? `音频已生成，本次 ${receipt.tokens} token，消耗 ${receipt.paid} 体验点。`
-                : "音频已生成，扣点详情请查看体验点流水。", workbenchMessageOptions.success);
+                ? `音频已生成，朗读 ${receipt.tokens} token，实扣 ${receipt.paid} token。`
+                : "音频已生成，扣费详情请查看额度流水。", workbenchMessageOptions.success);
         });
     }
     return typeof result === "string" || result.type.startsWith("audio/") ? result : new Blob([result], { type: audioMimeType(format) });

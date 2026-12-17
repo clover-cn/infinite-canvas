@@ -70,25 +70,26 @@ function TrialCredits({ account }: { account: string }) {
         <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 space-y-1">
                 <div className="flex items-baseline gap-1.5">
-                    <span className="text-xs font-medium text-muted-foreground">体验点</span>
+                    <span className="text-xs font-medium text-muted-foreground">生图体验点</span>
                     <strong className="text-lg font-semibold leading-none tracking-tight text-foreground tabular-nums">{balance?.available ?? "—"}</strong>
                     <span className="text-xs text-muted-foreground">可用</span>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-1.5">
+                    <span className="font-medium">文本与音频</span>
+                    <strong className="text-lg leading-none text-foreground tabular-nums">{balance?.tokenBalance?.toLocaleString() ?? "—"}</strong>
+                    <span>token 可用</span>
                 </div>
                 {error
                     ? <p role="alert" className="text-destructive">{error}</p>
                     : balance && <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
-                        <span>已用 {balance.spent} 点</span>
+                        <span>已用 {balance.spent} 点 · {balance.tokenSpent?.toLocaleString() ?? "—"} token</span>
                         {balance.frozen > 0 && <span className="text-amber-600 dark:text-amber-400">冻结 {balance.frozen} 点</span>}
                         {!channels.length && <span>暂无可用官方模型</span>}
                         {channels.some(channel => channel.groups[0]?.models[0]?.capability === "image") && <span>· 官方生图 1 点/张</span>}
-                        {!!balance.inputRate && (balance.textProgress > 0 || channels.some(channel => channel.textModels && Object.keys(channel.textModels).length > 0)) &&
-                            <span>· 文本已累计 {Math.floor(balance.textProgress * 10000) / 100}%（满 1 点扣除）</span>}
-                        {(balance.audioRest > 0 || channels.some(channel => channel.groups[0]?.models[0]?.capability === "audio")) &&
-                            <span>· 音频累计 {balance.audioRest} / {balance.audioRate} token，每满额扣 1 点</span>}
                     </p>}
             </div>
             <div className="flex shrink-0 items-center gap-1">
-                <Button type="button" size="icon-xs" variant="ghost" aria-label="刷新体验点" title="刷新体验点" disabled={refreshing} onClick={() => void handleRefresh()}>
+                <Button type="button" size="icon-xs" variant="ghost" aria-label="刷新额度" title="刷新额度" disabled={refreshing} onClick={() => void handleRefresh()}>
                     <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
                 </Button>
                 <Button type="button" size="xs" variant="ghost" className="gap-1 px-2 text-muted-foreground hover:text-foreground" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -104,7 +105,9 @@ function TrialCredits({ account }: { account: string }) {
                 : entries.map((row, i) => {
                     const pending = row.state === "pending";
                     const released = row.state === "released";
-                    const amount = pending ? `冻结 ${row.reserved} 点` : `${row.delta > 0 ? "+" : ""}${row.delta} 点`;
+                    const token = row.unit === "token";
+                    const amount = pending ? (token ? "生成中" : `冻结 ${row.reserved} 点`)
+                        : `${row.delta > 0 ? "+" : ""}${row.delta.toLocaleString()} ${token ? "token" : "点"}`;
                     const amountTone = pending
                         ? "text-amber-600 dark:text-amber-400"
                         : row.delta > 0
@@ -114,9 +117,9 @@ function TrialCredits({ account }: { account: string }) {
                                 : "text-foreground";
                     return <div key={i} className="flex items-start justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-background/60">
                         <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="break-all font-medium text-foreground">{[row.pool, row.model, row.reason, released && "已释放"].filter(Boolean).join(" · ") || "体验点变动"}</div>
-                            {row.textUsage?.input != null && <p className="text-muted-foreground">输入 {row.textUsage.input} · 输出 {row.textUsage.output} token{row.textUsage.estimated && "（含估算）"}</p>}
-                            {row.kind === "audio" && <p className="text-muted-foreground">本次 {row.tokens} token · 每点 {row.audioRate}{row.audioRest != null && ` · 余 ${row.audioRest}`}</p>}
+                            <div className="break-all font-medium text-foreground">{[row.pool, row.model, row.reason, released && (token ? "未扣费" : "已释放")].filter(Boolean).join(" · ") || "额度变动"}</div>
+                            {row.textUsage && <p className="text-muted-foreground">输入 {row.textUsage.input}{row.textUsage.inputEstimated && "（估算）"} · 输出 {row.textUsage.output} token{row.textUsage.estimated && "（估算）"}</p>}
+                            {row.kind === "audio" && <p className="text-muted-foreground">朗读 {row.tokens} token</p>}
                             <time className="block text-[11px] text-muted-foreground tabular-nums">{new Date(row.time).toLocaleString()}</time>
                         </div>
                         <span className={`shrink-0 font-medium tabular-nums ${amountTone}`}>{amount}</span>
