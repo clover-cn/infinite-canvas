@@ -20,8 +20,8 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
     if (remote && (!taskId || !remote.channelFingerprint)) throw new ModelExecutionError("MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
     const pool = trialPoolId(request.call.groupId);
     const account = request.call.trialAccount;
-    if (pool && (!trial || !account || request.action !== "image")) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
-    const official = pool && trialChannel({ id: pool, name: "", models: [request.call.model], defaultModel: null });
+    if (pool && (!trial || !account || (request.action !== "image" && request.action !== "audio"))) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+    const official = pool && trialChannel({ capability: request.action === "audio" ? "audio" : "image", id: pool, name: "", models: [request.call.model], defaultModel: null });
     const { channel, group } = official ? { channel: official, group: official.groups[0] } : await findChannelGroup(storage, request.call.groupId);
     if (remote && remote.channelFingerprint !== await modelConnectionFingerprint(taskId!, channel, group)) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
     const model = group.models.find((item) => item.name === request.call.model);
@@ -104,15 +104,15 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
         }))),
     });
     const generation = { ...run, call: request.call, prompt: request.prompt, options: request.options, inputs };
+    const adapter = official && account && trial
+        ? trialHost(host, request.call, (path, init) => trial(account, path, init))
+        : host;
     if (request.action === "image") {
-        const adapter = official && account && trial
-            ? trialHost(host, request.call, (path, init) => trial(account, path, init))
-            : host;
         return saveMedia(await runModel({ ...generation, action: "image" }, adapter), "images", "image");
     }
     if (request.action === "text") return runModel({ ...generation, action: "text" }, host);
     if (request.action === "audio") {
-        const [file] = await saveMedia([await runModel({ ...generation, action: "audio" }, host)], "media", "audio");
+        const [file] = await saveMedia([await runModel({ ...generation, action: "audio" }, adapter)], "media", "audio");
         return file;
     }
     const video = await runModel({ ...generation, action: "video" }, host);

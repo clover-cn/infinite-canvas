@@ -137,7 +137,7 @@ export function modelCapabilityOf(config: AiConfig, value: string): ModelCapabil
 }
 
 export function resolveModelForCapability(config: AiConfig, currentModel: string | undefined, capability: ModelCapability) {
-    const defaultModel = capability === "image" ? defaultImage(config) : capability === "video" ? config.videoModel : capability === "audio" ? config.audioModel : config.textModel;
+    const defaultModel = capability === "image" || capability === "audio" ? defaultMedia(config, capability) : capability === "video" ? config.videoModel : config.textModel;
     for (const model of [currentModel, defaultModel]) {
         if (!model) continue;
         const configuredCapability = modelCapabilityOf(config, model);
@@ -155,15 +155,18 @@ function localModels(config: AiConfig, capability?: ModelCapability) {
 
 export function selectableModelsByCapability(config: AiConfig, capability?: ModelCapability) {
     const local = localModels(config, capability);
-    return config.hideTrialModels || (capability && capability !== "image") ? local : [...local, ...modelOptionsFromChannels(useTrialStore.getState().channels)];
+    if (config.hideTrialModels || (capability && capability !== "image" && capability !== "audio")) return local;
+    const official = useTrialStore.getState().channels.filter(channel => !capability || channel.groups[0]?.models[0]?.capability === capability);
+    return [...local, ...modelOptionsFromChannels(official)];
 }
 
 export function isTrialModel(value: string) {
     return Boolean(trialPoolId(decodeGroupModel(value)?.groupId));
 }
 
-function defaultImage(config: AiConfig) {
-    return config.imageModel || selectableModelsByCapability(config, "image")[0] || "";
+function defaultMedia(config: AiConfig, capability: "image" | "audio") {
+    const selected = capability === "image" ? config.imageModel : config.audioModel;
+    return selected || selectableModelsByCapability(config, capability)[0] || "";
 }
 
 export function getModelConfigIssue(config: AiConfig, value: string, scripts: CallScript[] = listCallScripts(), requestedScriptId?: string) {
@@ -270,7 +273,7 @@ export async function loadAppPreferences() {
 export function useEffectiveConfig() {
     const config = useConfigStore((state) => state.config);
     const official = useTrialStore(state => state.channels);
-    return useMemo(() => ({ ...config, imageModel: defaultImage(config), channelMode: "local" as const }), [config, official]);
+    return useMemo(() => ({ ...config, imageModel: defaultMedia(config, "image"), audioModel: defaultMedia(config, "audio"), channelMode: "local" as const }), [config, official]);
 }
 
 /**

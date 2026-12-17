@@ -1,9 +1,10 @@
 import type { ModelChannel } from "./channels.js";
 
-export type TrialPool = { id: string; name: string; models: string[]; defaultModel: string | null };
-export type TrialBalance = { available: number; frozen: number; spent: number };
+export type TrialPool = { capability: "audio" | "image"; id: string; name: string; models: string[]; defaultModel: string | null };
+export type TrialBalance = { available: number; frozen: number; spent: number; audioRate: number; audioRest: number; receipt?: { tokens: number; paid: number } };
 export type TrialEntry = {
     time: string; pool: string | null; model: string | null; kind: string; state: string;
+    tokens: number | null; audioRate: number | null; audioRest: number | null;
     reserved: number; delta: number; reason: string;
 };
 export type TrialQuery = "models" | "balance" | "transactions";
@@ -14,10 +15,11 @@ export function trialPoolId(groupId?: string) {
 
 // 只用作内置脚本的地址占位，实际目标由持有登录会话的适配器决定。
 export const trialOrigin = "https://trial.invalid";
-export function trialImagePath(groupId: string, url: string) {
+export function trialPath(groupId: string, url: string, audio: boolean) {
     const pool = trialPoolId(groupId);
-    if (!pool || ![trialOrigin + "/v1/images/generations", trialOrigin + "/v1/images/edits"].includes(url)) {
-        throw new Error("无效的官方生图请求");
+    const paths = audio ? ["/v1/audio/speech"] : ["/v1/images/generations", "/v1/images/edits"];
+    if (!pool || !paths.some(path => url === trialOrigin + path)) {
+        throw new Error("无效的官方模型请求");
     }
     return "/v1/trial/pools/" + pool + url.slice(trialOrigin.length);
 }
@@ -28,7 +30,7 @@ export function trialChannel(pool: TrialPool): ModelChannel {
         id, name: "官方体验", baseUrl: trialOrigin,
         groups: [{
             id, name: pool.name, apiKey: "", hasApiKey: true,
-            models: pool.models.map(name => ({ name, capability: "image", scriptId: "openai-image" })),
+            models: pool.models.map(name => ({ name, capability: pool.capability, scriptId: pool.capability === "audio" ? "openai-audio" : "openai-image" })),
         }],
     };
 }

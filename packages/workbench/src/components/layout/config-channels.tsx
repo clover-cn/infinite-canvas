@@ -29,7 +29,7 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
     const selectedChannel = officialSelected ? undefined : (channels.find((channel) => channel.id === requestedSelection.channelId) ?? channels[0]);
 
     useEffect(() => {
-        // 打开渠道页时同步一次官方生图池状态，后台关闭「开放官方生成」后自动隐藏入口。
+        // 打开渠道页时同步一次官方渠道状态，后台关闭「开放官方生成」后自动隐藏入口。
         if (trialAccount) void refreshTrial(trialAccount);
     }, [trialAccount]);
 
@@ -163,7 +163,7 @@ function OfficialTrialPanel({ channels, hideInPicker, onToggleHide, signal }: {
                 </Button>
             </div>
             <p className="m-0 text-xs leading-5 text-(--channel-secondary)">
-                由云服务统一提供并转发，成功生成每张消耗 1 体验点。
+                云服务统一转发。图片按张扣点，音频按朗读文案累计，声音指令不计费。
             </p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                 <span>剩余 <strong className="font-semibold">{balance?.available ?? "—"}</strong> 点</span>
@@ -173,7 +173,7 @@ function OfficialTrialPanel({ channels, hideInPicker, onToggleHide, signal }: {
             <div className="flex items-center justify-between gap-3 rounded-lg border border-(--channel-line) px-3 py-2.5">
                 <div className="min-w-0">
                     <label htmlFor={hideSwitchId} className="block cursor-pointer text-xs font-medium">在模型选择器中隐藏官方模型</label>
-                    <p id={`${hideSwitchId}-hint`} className="m-0 mt-0.5 text-xs text-(--channel-secondary)">开启后生图模型列表只显示自己的渠道。</p>
+                    <p id={`${hideSwitchId}-hint`} className="m-0 mt-0.5 text-xs text-(--channel-secondary)">开启后生图和音频模型列表只显示自己的渠道。</p>
                 </div>
                 <SettingsNetworkSwitch id={hideSwitchId} aria-describedby={`${hideSwitchId}-hint`} checked={hideInPicker} onCheckedChange={onToggleHide} />
             </div>
@@ -185,7 +185,7 @@ function OfficialTrialPanel({ channels, hideInPicker, onToggleHide, signal }: {
                 return <section key={channel.id} className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                         <h4 className="m-0 truncate text-sm font-semibold">{group.name}</h4>
-                        <span className="shrink-0 text-xs text-(--channel-secondary)">{group.models.length} 个模型 · 1 点/张</span>
+                        <span className="shrink-0 text-xs text-(--channel-secondary)">{group.models.length} 个模型</span>
                     </div>
                     <div className="grid gap-2">
                         {group.models.map((model) => <article key={model.name} className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-(--channel-line) px-3 py-2.5">
@@ -195,7 +195,7 @@ function OfficialTrialPanel({ channels, hideInPicker, onToggleHide, signal }: {
                             </span>
                             <span className="flex shrink-0 items-center gap-2 text-xs text-(--channel-secondary)">
                                 <span className="rounded border border-(--channel-line) px-1.5 py-0.5 text-[11px] leading-none">{modelCapabilityLabels[model.capability]}</span>
-                                <span>1 点/张</span>
+                                <span>{model.capability === "audio" ? `${balance?.audioRate ?? "—"} token/点` : "1 点/张"}</span>
                             </span>
                         </article>)}
                     </div>

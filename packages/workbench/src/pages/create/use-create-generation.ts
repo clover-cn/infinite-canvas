@@ -14,7 +14,7 @@ import { announceLanGeneration } from "@workbench/services/lan-workspace";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
 import { registerMediaAsset } from "@workbench/stores/use-asset-store";
 import { bindRecordSession, finishWork, startWork, type WorkOutcome } from "@workbench/stores/use-work-status-store";
-import { boolConfig, channelWrites, getModelConfigIssue, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import { boolConfig, channelWrites, getModelConfigIssue, isTrialModel, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { clampVideoSeconds } from "@workbench/lib/media-size";
 import { normalizeVideoResolutionValue, normalizeVideoSizeValue } from "@workbench/components/video-settings-panel";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -432,7 +432,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             await saveAudioChange(log.id, log.generationId, Date.now() - log.createdAt, { status: "success", audio });
             if (!uiSignal.aborted) await syncLog(log);
             workOutcome = "success";
-            if (!uiSignal.aborted) toast.success("音频已生成", workbenchMessageOptions.success);
+            if (!uiSignal.aborted && !isTrialModel(model)) toast.success("音频已生成", workbenchMessageOptions.success);
         } catch (error) {
             if (requestSignal?.aborted) return;
             workOutcome = "error";

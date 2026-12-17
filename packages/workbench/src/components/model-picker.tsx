@@ -37,7 +37,8 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
     const [search, setSearch] = useState("");
     const [activeIndex, setActiveIndex] = useState(0);
     const official = useTrialStore(state => state.channels);
-    const available = useTrialStore(state => state.balance?.available);
+    const balance = useTrialStore(state => state.balance);
+    const available = balance?.available;
     const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [capability, config, value, official]);
     const keyword = search.toLowerCase();
     const visibleOptions = useMemo(() => keyword ? options.filter((model) => `${modelOptionName(model)} ${modelProviderLabel(config, model)}`.toLowerCase().includes(keyword)) : options, [config, keyword, options]);
@@ -72,7 +73,7 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
             onOpenChange={(nextOpen) => {
                 if (nextOpen && !options.length && config.channelMode === "local") onMissingConfig?.();
                 if (nextOpen) {
-                    if (capability === "image") void refreshTrial();
+                    if (capability === "image" || capability === "audio") void refreshTrial();
                     window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
                     setSearch("");
                     setActiveIndex(Math.max(options.indexOf(current), 0));
@@ -104,7 +105,7 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
                 >
                     <ModelIcon model={selected} />
                     <span className="min-w-0 flex-1 truncate text-left">{selected ? modelOptionName(selected) : current && !isTrialModel(current) ? "请先选择模型" : pickerPlaceholder}</span>
-                    {isTrialModel(selected) && <span className="shrink-0 text-xs text-muted-foreground">体验{imageCount ? ` ${imageCount} 点` : ""} · 余 {available ?? "—"}</span>}
+                    {isTrialModel(selected) && <span className="shrink-0 text-xs text-muted-foreground">体验{capability === "image" && imageCount ? ` ${imageCount} 点` : ""} · 余 {available ?? "—"}</span>}
                     <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
                 </button>
             </PopoverTrigger>
@@ -152,8 +153,8 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
                         className="h-8 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
                     />
                 </div>
-                {capability === "image" && official.length > 0 && !config.hideTrialModels && <p className="border-b px-3 py-2 text-xs text-muted-foreground">
-                    官方体验每张 1 点，剩余 {available ?? "—"} 点。
+                {(capability === "image" || capability === "audio") && options.some(isTrialModel) && !config.hideTrialModels && <p className="border-b px-3 py-2 text-xs text-muted-foreground">
+                    {capability === "audio" ? `朗读文案累计每 ${balance?.audioRate ?? "—"} token 扣 1 点，至少需 1 点可用。` : "官方体验每张 1 点。"}剩余 {available ?? "—"} 点。
                 </p>}
                 <div ref={list} role="listbox" aria-label="模型列表" className="thin-scrollbar max-h-[min(18rem,calc(var(--radix-popover-content-available-height)_-_5rem))] overflow-y-auto overscroll-contain p-1">
                     {visibleOptions.map((model, index) => (
@@ -182,8 +183,8 @@ export function ModelPicker({ id, config, value, onChange, capability, imageCoun
 }
 
 function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
-    if (capability === "image" && config.hideTrialModels && useTrialStore.getState().channels.length > 0) return "已隐藏官方体验模型，可在渠道设置中恢复或添加自定义渠道。";
-    if (capability === "image" && !useTrialStore.getState().account) return "可添加自定义生图渠道，或登录云账号查看官方体验模型。";
+    if ((capability === "image" || capability === "audio") && config.hideTrialModels && useTrialStore.getState().channels.length > 0) return "已隐藏官方体验模型，可在渠道设置中恢复或添加自定义渠道。";
+    if ((capability === "image" || capability === "audio") && !useTrialStore.getState().account) return "可添加自定义渠道，或登录云账号查看官方体验模型。";
     const label = capability ? modelCapabilityLabels[capability] : "";
     if (capability && config.models.length) return `请先在渠道里为${label}指定模型`;
     return config.models.length ? `暂无匹配的${label}模型` : "请先到配置里添加渠道和模型";

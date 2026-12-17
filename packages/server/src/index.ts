@@ -165,7 +165,8 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                 const action = req.params.action;
                 if (!["models", "balance", "transactions"].includes(action)) return void res.sendStatus(404);
                 try {
-                    const response = await cloudClient.trial(req.get("x-trial-account") ?? "", "/v1/trial/" + action, {});
+                    const query = typeof req.query.request === "string" ? "?request=" + encodeURIComponent(req.query.request) : "";
+                    const response = await cloudClient.trial(req.get("x-trial-account") ?? "", "/v1/trial/" + action + query, {});
                     res.status(response.status).set("Cache-Control", "no-store").type("json").send(await response.text());
                 } catch {
                     res.status(502).json({ error: "无法获取官方体验信息，请检查账号和网络。" });

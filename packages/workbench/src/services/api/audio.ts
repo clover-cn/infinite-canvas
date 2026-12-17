@@ -3,6 +3,9 @@ import { channelWrites, resolveModelRequestConfig, type AiConfig } from "@workbe
 import { callScriptsReady, listCallScripts } from "@workbench/stores/use-call-script-store";
 import { audioReferenceError, ModelExecutionError, type ModelMediaInput } from "@infinite-canvas/shared/model-http";
 import { models } from "./models/runtime";
+import { refreshTrial, useTrialStore } from "@workbench/stores/use-trial-store";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { toast } from "sonner";
 import type { ModelRequestOptions } from "./models/types";
 
 export async function requestAudioGeneration(config: AiConfig, prompt: string, options?: ModelRequestOptions, audios: ModelMediaInput[] = []): Promise<Blob | string> {
@@ -12,6 +15,8 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, o
     const issue = audioReferenceError(script, audios.length);
     if (issue) throw new ModelExecutionError(issue);
     const format = script.id === "mimo-voiceclone" ? "wav" : config.audioFormat;
+    const account = requestConfig.trialAccount;
+    if (account) requestConfig.trialRequestId = crypto.randomUUID();
     const result = await models.generateAudio({
         call: requestConfig, prompt,
         audios: audios.map(({ url, storageKey }) => ({ url, storageKey })),
@@ -21,6 +26,18 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, o
             speed: config.audioSpeed,
             instructions: config.audioInstructions,
         },
-    }, options);
+    }, options).catch(error => {
+        if (account) void refreshTrial(account, true);
+        throw error;
+    });
+    if (account) {
+        // 原生端会直接落盘音频，通过请求标识读取对应账单，避免并发时用余额差值误算。
+        void refreshTrial(account, true, requestConfig.trialRequestId).then(receipt => {
+            if (account !== useTrialStore.getState().account || options?.signal?.aborted) return;
+            toast.success(receipt
+                ? `音频已生成，本次 ${receipt.tokens} token，消耗 ${receipt.paid} 体验点。`
+                : "音频已生成，扣点详情请查看体验点流水。", workbenchMessageOptions.success);
+        });
+    }
     return typeof result === "string" || result.type.startsWith("audio/") ? result : new Blob([result], { type: audioMimeType(format) });
 }

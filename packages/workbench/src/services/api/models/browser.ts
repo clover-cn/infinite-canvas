@@ -54,9 +54,10 @@ async function runBrowserModel<A extends ModelAction>(
     try {
         let host = createBrowserScriptHost(run.signal, media);
         const account = run.config.trialAccount;
-        if (account && run.action === "image") {
+        if (account && (run.action === "image" || run.action === "audio")) {
             const { trialFetch } = await import("../../storage/lan-sync");
-            host = trialHost(host, { ...run.call, groupId: run.config.groupId }, (path, init) => trialFetch(account, path, init, media?.request));
+            host = trialHost(host, { ...run.call, groupId: run.config.groupId, trialRequestId: run.config.trialRequestId },
+                (path, init, binary) => trialFetch(account, path, init, media?.request, binary));
         }
         return await executeModel({ ...run, onUpstream: account ? undefined : run.onUpstream, inputs: inputs ? (signal) => inputs(signal, media) : undefined }, host);
     } finally {

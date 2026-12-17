@@ -79,7 +79,10 @@ function TrialCredits({ account }: { account: string }) {
                     : balance && <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
                         <span>已用 {balance.spent} 点</span>
                         {balance.frozen > 0 && <span className="text-amber-600 dark:text-amber-400">冻结 {balance.frozen} 点</span>}
-                        <span>· {channels.length ? "官方生图 1 点/张" : "暂无可用官方模型"}</span>
+                        {!channels.length && <span>暂无可用官方模型</span>}
+                        {channels.some(channel => channel.groups[0]?.models[0]?.capability === "image") && <span>· 官方生图 1 点/张</span>}
+                        {(balance.audioRest > 0 || channels.some(channel => channel.groups[0]?.models[0]?.capability === "audio")) &&
+                            <span>· 音频累计 {balance.audioRest} / {balance.audioRate} token，每满额扣 1 点</span>}
                     </p>}
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -110,6 +113,7 @@ function TrialCredits({ account }: { account: string }) {
                     return <div key={i} className="flex items-start justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-background/60">
                         <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="break-all font-medium text-foreground">{[row.pool, row.model, row.reason, released && "已释放"].filter(Boolean).join(" · ") || "体验点变动"}</div>
+                            {row.kind === "audio" && <p className="text-muted-foreground">本次 {row.tokens} token · 每点 {row.audioRate}{row.audioRest != null && ` · 余 ${row.audioRest}`}</p>}
                             <time className="block text-[11px] text-muted-foreground tabular-nums">{new Date(row.time).toLocaleString()}</time>
                         </div>
                         <span className={`shrink-0 font-medium tabular-nums ${amountTone}`}>{amount}</span>

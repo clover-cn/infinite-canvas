@@ -954,6 +954,35 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
     });
 }
 
+test("官方 Speech 复用内置参数、请求标识和二进制响应，拒绝转发到其他路径", async () => {
+    const script = builtinCallScripts.find(item => item.id === "openai-audio")!;
+    const pool = crypto.randomUUID();
+    const call = { groupId: "trial-" + pool, trialRequestId: crypto.randomUUID(), scriptId: script.id, script: script.source };
+    const host = trialHost({
+        mapUrl: () => assert.fail(), toBlob: async () => assert.fail(),
+        toPublicUrl: async () => assert.fail(), toDataUrl: async () => assert.fail(),
+    }, call, async (path, init, binary) => {
+        assert.equal(path, `/v1/trial/pools/${pool}/v1/audio/speech`);
+        assert.equal(binary, true);
+        const headers = new Headers(init.headers);
+        assert.equal(headers.get("x-canvas-request-id"), call.trialRequestId);
+        assert.equal(headers.get("authorization"), null);
+        assert.deepEqual(JSON.parse(String(init.body)), {
+            model: "tts", input: "测试", voice: "alloy", speed: 1.25, response_format: "mp3", instructions: "轻声朗读",
+        });
+        return new Response(audioBlob);
+    });
+    assert.throws(() => host.request!(trialOrigin + "/v1/images/generations", { method: "POST" }));
+    const result = await executeModel({
+        action: "audio", call, scripts: { scripts: [], removedBuiltinIds: [], pluginScripts: [] },
+        config: { model: "tts", baseUrl: trialOrigin, apiKey: "", systemPrompt: "", reasoningEffort: "auto" },
+        prompt: "测试", options: { voice: "alloy", speed: "1.25", format: "mp3", instructions: "轻声朗读" },
+    }, host);
+    assert.ok(result instanceof Blob);
+    assert.equal(result.type, "audio/mpeg");
+    assert.equal(await result.text(), await audioBlob.text());
+});
+
 test("官方体验仅转发内置 Images 的文生图和编辑参数，不携带脚本凭据", async () => {
     const script = builtinCallScripts.find(item => item.id === "openai-image")!;
     const pool = crypto.randomUUID();

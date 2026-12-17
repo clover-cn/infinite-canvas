@@ -142,8 +142,8 @@ export function createHttpModels(): ModelAdapter {
         }
     }
     async function execute<T>(action: LocalModelRequest["action"], call: ModelCall, payload: Omit<LocalModelRequest, "action" | "call">, options?: ModelRequestOptions & { onEvent?: (event: ModelTextEvent) => void }): Promise<T> {
-        const { groupId, model, scriptId, script, systemPrompt, reasoningEffort, trialAccount } = call;
-        const identity = { groupId, model, scriptId, script, systemPrompt, reasoningEffort, trialAccount };
+        const { groupId, model, scriptId, script, systemPrompt, reasoningEffort, trialAccount, trialRequestId } = call;
+        const identity = { groupId, model, scriptId, script, systemPrompt, reasoningEffort, trialAccount, trialRequestId };
         try {
             await Promise.all([channelWrites.flush(), callScriptsSaved, workspaceConfigWrites.flush()]);
             options?.signal?.throwIfAborted();

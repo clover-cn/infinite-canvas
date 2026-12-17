@@ -77,6 +77,7 @@ export function modelAssetUrl(asset: ModelAsset) {
 
 export const modelCallSchema = z.object({
     trialAccount: z.string().uuid().optional(),
+    trialRequestId: z.string().uuid().optional(),
     groupId: z.string(), model: z.string(), scriptId: z.string(), script: z.string(), systemPrompt: z.string(),
     reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]),
 }).strict();

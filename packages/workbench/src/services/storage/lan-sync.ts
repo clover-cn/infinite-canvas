@@ -296,7 +296,7 @@ async function registerSharedProjects(accountId: string, workspaceId: string, pr
 
 export function getLanSyncStatus() { return status; }
 
-export async function trialFetch(account: string, path: string, init: RequestInit, send?: (url: string, init: RequestInit) => Promise<Response>) {
+export async function trialFetch(account: string, path: string, init: RequestInit, send?: (url: string, init: RequestInit, binary?: boolean) => Promise<Response>, binary?: boolean) {
     if (localMode || !path.startsWith("/v1/trial/") || account !== status.cloudAccount?.id) throw new Error("请重新登录云账号。");
     const session = await ensureFreshBrowserSession(authBridge, init.signal ?? undefined);
     if (session.account.id !== account || status.cloudAccount?.id !== account) throw new Error("云账号已切换。");
@@ -304,14 +304,15 @@ export async function trialFetch(account: string, path: string, init: RequestIni
     headers.set("Authorization", "Bearer " + session.accessToken);
     const url = session.address + path;
     const options = { ...init, headers, credentials: "omit" as const, redirect: "error" as const };
-    if (send) return send(url, options);
+    if (send) return send(url, options, binary);
     return isNativeWorkbench() && network.request ? network.request(url, options, "model") : fetch(url, options);
 }
 
-export async function trialInfo<T>(account: string, action: TrialQuery): Promise<T> {
+export async function trialInfo<T>(account: string, action: TrialQuery, requestId?: string): Promise<T> {
+    const path = action + (requestId ? "?request=" + encodeURIComponent(requestId) : "");
     const response = localMode
-        ? await fetch("/api/lan/admin/trial/" + action, { headers: { "x-trial-account": account }, cache: "no-store" })
-        : await trialFetch(account, "/v1/trial/" + action, {});
+        ? await fetch("/api/lan/admin/trial/" + path, { headers: { "x-trial-account": account }, cache: "no-store" })
+        : await trialFetch(account, "/v1/trial/" + path, {});
     if (!response.ok || account !== status.cloudAccount?.id) throw new Error("无法读取官方体验信息");
     return response.json();
 }
