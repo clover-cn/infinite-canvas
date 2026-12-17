@@ -25,9 +25,24 @@ function unseal(value, key) {
     return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString();
 }
 
+function validateVoices(voices, models, capability) {
+    if (!voices || typeof voices !== "object" || Array.isArray(voices)) throw new TrialError(400, "音色配置无效。");
+    const valid = value => typeof value === "string" && value.trim() && value === value.trim();
+    for (const [name, list] of Object.entries(voices)) {
+        if (capability !== "audio" || !models.includes(name) || !Array.isArray(list?.options) ||
+            list.options.some(item => !valid(item?.label) || !valid(item.value)) ||
+            new Set(list.options.map(item => item.value)).size !== list.options.length ||
+            !list.options.some(item => item.value === list.defaultVoice)) {
+            throw new TrialError(400, `请检查「${name}」的音色名称、唯一的 voice 值和默认音色。`);
+        }
+    }
+    return Object.fromEntries(Object.entries(voices).map(([name, { options, defaultVoice }]) =>
+        [name, { defaultVoice, options: options.map(({ label, value }) => ({ label, value })) }]));
+}
+
 export function mountPoolAdmin(admin, pool, transact, secret) {
     admin.get("/trial/pools", async (_req, res) => {
-        res.json((await pool.query(`SELECT id,name,capability,(SELECT audio_rate::float8 FROM trial_settings) AS "audioRate",base_url AS "baseUrl",models,enabled,default_model AS "defaultModel"
+        res.json((await pool.query(`SELECT id,name,capability,voices,(SELECT audio_rate::float8 FROM trial_settings) AS "audioRate",base_url AS "baseUrl",models,enabled,default_model AS "defaultModel"
             FROM trial_pools ORDER BY name,id`)).rows);
     });
     admin.put("/trial/pools", async (req, res) => {
@@ -38,6 +53,7 @@ export function mountPoolAdmin(admin, pool, transact, secret) {
             (defaultModel && (!enabled || !models.includes(defaultModel)))) {
             throw new TrialError(400, "请检查渠道名称、模型列表和默认模型。");
         }
+        const voices = validateVoices(req.body.voices ?? {}, models, capability);
         const url = typeof baseUrl === "string" && URL.canParse(baseUrl) ? new URL(baseUrl) : null;
         if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
             throw new TrialError(400, "请填写不含凭据、查询参数或片段的 HTTP(S) 接口地址。");
@@ -49,11 +65,11 @@ export function mountPoolAdmin(admin, pool, transact, secret) {
             if (!apiKey.trim() && old?.base_url !== base) throw new TrialError(400, "新增渠道或修改地址时必须填写密钥。");
             const encrypted = apiKey.trim() ? seal(apiKey.trim(), keyFor(secret, id, base)) : old.encrypted_key;
             if (defaultModel) await db.query("UPDATE trial_pools SET default_model=NULL WHERE default_model IS NOT NULL AND id<>$1 AND capability=$2", [id, capability]);
-            await db.query(`INSERT INTO trial_pools(id,name,base_url,encrypted_key,models,enabled,default_model,capability)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
+            await db.query(`INSERT INTO trial_pools(id,name,base_url,encrypted_key,models,enabled,default_model,capability,voices)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
                 base_url=excluded.base_url,encrypted_key=excluded.encrypted_key,models=excluded.models,
-                enabled=excluded.enabled,default_model=excluded.default_model`,
-            [id, name.trim(), base, encrypted, [...new Set(models)], enabled, defaultModel || null, capability]);
+                enabled=excluded.enabled,default_model=excluded.default_model,voices=excluded.voices`,
+            [id, name.trim(), base, encrypted, [...new Set(models)], enabled, defaultModel || null, capability, voices]);
         });
         res.json({ id });
     });
@@ -102,7 +118,7 @@ async function readRequest(req, limit, audio) {
                 if (typeof data.input !== "string" || !data.input.trim() || typeof data.model !== "string" ||
                     Object.keys(data).some(key => !["model", "input", "voice", "response_format", "speed", "instructions"].includes(key))) throw new Error();
                 const count = countTokens(data.input, { disallowedSpecial: new Set() });
-                return { body: JSON.stringify(data), model: data.model, count };
+                return { body: data, model: data.model, count };
             }
             if (data.stream && data.stream !== "false") throw new Error();
             model = data.model;
@@ -140,7 +156,7 @@ export function trialRouter(pool, settings, secret, transact) {
         next();
     });
     router.get("/models", async (_req, res) => {
-        const { rows } = await pool.query(`SELECT id,name,capability,models,default_model AS "defaultModel" FROM trial_pools
+        const { rows } = await pool.query(`SELECT id,name,capability,voices,models,default_model AS "defaultModel" FROM trial_pools
             WHERE enabled AND (SELECT enabled FROM trial_settings) ORDER BY default_model IS NULL,name,id`);
         res.json(rows);
     });
@@ -168,6 +184,13 @@ export function trialRouter(pool, settings, secret, transact) {
             const { rows: [row] } = await db.query(`SELECT p.* FROM trial_pools p,trial_settings s
                 WHERE p.id=$1 AND p.enabled AND s.enabled AND $2=ANY(p.models) AND p.capability=$3 FOR SHARE`, [poolId, model, audio ? "audio" : "image"]);
             if (!row) throw new TrialError(403, "官方生成已暂停或模型不可用。");
+            if (audio && Object.hasOwn(row.voices, model)) {
+                const { options, defaultVoice } = row.voices[model];
+                if (body.voice == null || body.voice === "") body.voice = defaultVoice;
+                if (!options.some(item => item.value === body.voice)) {
+                    throw new TrialError(400, "该音色不可用，请刷新官方渠道后重新选择。");
+                }
+            }
             await (audio ? reserveAudio : reserve)(db, account, id, poolId, model, count, timeout);
             return row;
         });
@@ -179,10 +202,10 @@ export function trialRouter(pool, settings, secret, transact) {
         try {
             const key = unseal(provider.encrypted_key, keyFor(secret, poolId, provider.base_url));
             const headers = { Authorization: "Bearer " + key };
-            if (typeof body === "string") headers["Content-Type"] = "application/json";
+            if (audio || typeof body === "string") headers["Content-Type"] = "application/json";
             const action = req.path.endsWith("/edits") ? "edits" : "generations";
             response = await fetch(provider.base_url + (audio ? "/audio/speech" : "/images/" + action), {
-                method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(timeout),
+                method: "POST", headers, body: audio ? JSON.stringify(body) : body, redirect: "error", signal: AbortSignal.timeout(timeout),
             });
             bytes = audio ? await audioBytes(response, assetBytes) : Buffer.from(await response.arrayBuffer());
             if (bytes.includes(key)) throw new TrialError(502, "上游响应包含渠道凭据，已拦截。");

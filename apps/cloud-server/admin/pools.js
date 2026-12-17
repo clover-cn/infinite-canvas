@@ -1,3 +1,5 @@
+import { setupVoices } from "./voices.js";
+
 export function setupPools(request, session) {
     const $ = id => document.getElementById(id);
     const form = $("pool-form");
@@ -10,7 +12,9 @@ export function setupPools(request, session) {
         message.textContent = text;
         message.toggleAttribute("data-error", error);
     }
+    const voices = setupVoices(names, capability, notify);
     function options() {
+        voices.sync();
         const selected = preferred.value;
         preferred.replaceChildren(new Option("不指定", ""), ...names().map(name => new Option(name, name)));
         preferred.disabled = !enabled.checked;
@@ -18,6 +22,7 @@ export function setupPools(request, session) {
     }
     function close() {
         form.reset();
+        voices.reset();
         current = undefined;
         $("pool-editor").hidden = true;
     }
@@ -33,13 +38,14 @@ export function setupPools(request, session) {
         key.placeholder = pool.id ? "留空保留原密钥" : "填写上游密钥";
         models.value = pool.models?.join("\n") ?? "";
         enabled.checked = pool.enabled ?? true;
+        voices.reset(pool.voices);
         options();
         preferred.value = pool.defaultModel ?? "";
         base.oninput();
         $("pool-editor").hidden = false;
         title.focus();
     }
-    models.oninput = enabled.onchange = options;
+    models.oninput = enabled.onchange = capability.onchange = options;
     base.oninput = () => { $("pool-http").hidden = !/^http:/i.test(base.value); };
     $("pool-add").onclick = () => edit();
     $("pool-cancel").onclick = close;
@@ -90,6 +96,8 @@ export function setupPools(request, session) {
     form.onsubmit = async event => {
         event.preventDefault();
         const editing = current;
+        const catalog = voices.collect();
+        if (!catalog) return;
         if (!$("pool-http").hidden && !window.confirm("HTTP 将明文传输渠道密钥和生成内容，确认使用该地址？")) return;
         const submit = form.querySelector("[type=submit]");
         submit.disabled = true;
@@ -97,7 +105,7 @@ export function setupPools(request, session) {
             await request("trial/pools", {
                 method: "PUT", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    id: editing.id, capability: capability.value, name: title.value, baseUrl: base.value, apiKey: key.value,
+                    id: editing.id, voices: catalog, capability: capability.value, name: title.value, baseUrl: base.value, apiKey: key.value,
                     models: names(), defaultModel: preferred.value, enabled: enabled.checked,
                 }),
             });

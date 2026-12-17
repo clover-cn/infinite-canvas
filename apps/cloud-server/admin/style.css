@@ -112,6 +112,14 @@ th:last-child, td:last-child { text-align: right; }
 .feedback-device-item dd { margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; }
 .feedback-raw-device summary { cursor: pointer; }
 .feedback-raw-device pre { margin: 8px 0 0; padding: 10px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r); background: var(--subtle); font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+#pool-voices { margin: 16px 0; padding-block: 12px; border-block: 1px solid var(--line); }
+#pool-voices h3 { margin: 0; font-size: 15px; }
+#pool-voices summary { cursor: pointer; font-size: 13px; }
+#pool-voices details { margin-top: 12px; }
+#pool-voices details label { flex: 1 1 260px; }
+#voice-rows .date-form { margin-top: 10px; align-items: center; }
+#voice-rows input[type=text] { flex: 1 1 160px; min-width: 0; }
+#voice-rows label { display: flex; align-items: center; gap: 4px; }
 .feedback-update-form { padding-top: 12px; border-top: 1px solid var(--line); }
 .sync-form, .release-form, .plugin-upload, .announcement-panel, .user-invite-panel, .user-quota-panel { display: grid; gap: 12px; }
 .sync-form .pair { max-width: 840px; }

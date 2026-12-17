@@ -195,6 +195,24 @@
                             <label>模型名称（每行一个）<textarea name="models" rows="4" required></textarea></label>
                             <label>默认体验模型<select name="preferred"></select></label>
                             <label><input type="checkbox" name="enabled"> 启用渠道</label>
+                        </div>
+                        <section id="pool-voices" hidden>
+                            <h3>模型音色</h3>
+                            <p class="hint">每个模型单独设置。显示名称供用户选择，voice 值原样发送给服务商。留空时沿用客户端音色。</p>
+                            <div class="date-form">
+                                <label>音频模型<select id="voice-model"></select></label>
+                                <button type="button" class="secondary" id="voice-add">新增音色</button>
+                            </div>
+                            <div id="voice-rows"></div>
+                            <details>
+                                <summary>批量导入</summary>
+                                <div class="date-form">
+                                    <label>每行一条，显示名称和 voice 用竖线或制表符分隔<textarea id="voice-import" rows="4" placeholder="晓晓 | zh-CN-XiaoxiaoNeural"></textarea></label>
+                                    <button type="button" class="secondary" id="voice-append">追加到当前模型</button>
+                                </div>
+                            </details>
+                        </section>
+                        <div class="form-actions">
                             <button type="submit">保存渠道</button>
                             <button type="button" class="secondary" id="pool-cancel">取消</button>
                         </div>
