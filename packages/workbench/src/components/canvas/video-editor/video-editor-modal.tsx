@@ -33,6 +33,8 @@ import { useVideoDraftSession, type EditorSelection } from "./use-video-draft-se
 import { VideoPreviewStage } from "./video-preview-stage";
 import { VideoTimeline } from "./video-timeline";
 import { VideoAssetPickerDialog } from "./video-asset-picker-dialog";
+import { VideoEditorExtendedInspector } from "./extended-inspectors";
+import { VideoEditorBenchmarkDialog } from "./benchmark-dialog";
 
 export type VideoEditorInspectorContext = {
     draft: VideoEditDraft;
@@ -88,6 +90,7 @@ export function VideoEditorModal({
     const [transitionPrerenderUrls, setTransitionPrerenderUrls] = useState<Record<string, string>>({});
     const [pickerKind, setPickerKind] = useState<"video" | "audio" | null>(null);
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+    const [benchmarkOpen, setBenchmarkOpen] = useState(false);
 
     const ownedObjectUrlsRef = useRef<Set<string>>(new Set());
     const preparedAssetsRef = useRef<Set<string>>(new Set());
@@ -280,8 +283,8 @@ export function VideoEditorModal({
 
     const inspectorBody = (
         <div className="thin-scrollbar flex h-full flex-col gap-4 overflow-y-auto p-4 text-sm">
-            {renderExtendedInspector && session.selection && session.selection.kind !== "video" ? (
-                renderExtendedInspector(inspectorContext)
+            {session.selection && session.selection.kind !== "video" ? (
+                renderExtendedInspector ? renderExtendedInspector(inspectorContext) : <VideoEditorExtendedInspector {...inspectorContext} />
             ) : selectedVideoClip ? (
                 <div className="space-y-4">
                     <div>
@@ -443,11 +446,14 @@ export function VideoEditorModal({
 
                 {/* 右侧操作：性能验证、窄屏属性抽屉、导出成片 */}
                 <div className="flex items-center gap-1.5">
-                    {onOpenBenchmark && capabilities?.supportsBenchmark ? (
+                    {capabilities?.supportsBenchmark ? (
                         <button
                             type="button"
                             title="真机性能验证"
-                            onClick={() => onOpenBenchmark(session.draft)}
+                            onClick={() => {
+                                if (onOpenBenchmark) onOpenBenchmark(session.draft);
+                                else setBenchmarkOpen(true);
+                            }}
                             className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-black/5 dark:hover:bg-white/10"
                             style={{ color: theme.node.muted }}
                         >
@@ -595,6 +601,9 @@ export function VideoEditorModal({
                     else session.addAudioAsset(asset, playheadMs);
                 }}
             />
+
+            {/* 真机性能验证弹窗 */}
+            <VideoEditorBenchmarkDialog open={benchmarkOpen} draft={session.draft} onClose={() => setBenchmarkOpen(false)} />
         </div>
     );
 }
