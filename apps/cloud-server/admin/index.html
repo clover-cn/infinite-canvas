@@ -236,10 +236,12 @@
                         <label><input type="checkbox" name="enabled"> 开放官方生成</label>
                         <label><input type="checkbox" name="gifting"> 新账号注册赠送</label>
                         <label>每人赠送点数<input type="number" name="gift" min="0" required></label>
+                        <label>文本输入 token / 点<input name="inputRate" type="number" min="1" step="1" required></label>
+                        <label>文本输出 token / 点<input name="outputRate" type="number" min="1" step="1" required></label>
                         <label>音频每点 token 数<input type="number" name="audioRate" min="1" step="1" required></label>
                         <button type="submit" disabled>保存设置</button>
                     </form>
-                    <p class="hint">每张图片 1 点。音频按朗读文案跨渠道累计，至少需要 1 点可用余额。调价按进度折算余量，在途音频结算完再折算。修改赠送量仅影响后续注册，暂停服务不影响已受理请求。</p>
+                    <p class="hint">文本按每次请求的输入与输出上限预留整点，按实际用量跨模型累计，满 1 点扣除。每张图片 1 点。音频按朗读文案跨渠道累计，至少需要 1 点可用余额。调价按进度折算余量，在途音频结算完再折算。修改赠送量仅影响后续注册，暂停服务不影响已受理请求。</p>
                     <p id="trial-message" class="message" role="status"></p>
                 </div>
                 <div class="panel" id="credit-panel" hidden>
