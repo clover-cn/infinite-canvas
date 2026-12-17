@@ -8,6 +8,7 @@ import { browserStores as stores, localforageBlobProbe, pluginVideoTaskStore } f
 import { browserResourceReferences } from "../storage/browser-references";
 import { nativeMediaEntries, removeNativeMedia } from "../storage/mobile-media";
 import { storage } from "../storage/runtime";
+import { hasVideoEditor, videoEditor } from "../video-editor/runtime";
 
 const unreferencedStores = ["images", "previews", "media", "promptCache"];
 
@@ -39,6 +40,12 @@ export function createBrowserStorageInspection(): StorageInspectionAdapter {
                     category.bytes += bytes;
                     category.records += native.length;
                 } else categories.push({ id, ...storageCategoryInfo[id], bytes, records: native.length });
+            }
+            if (hasVideoEditor()) {
+                const videoCache = await videoEditor.getCacheUsage().catch(() => null);
+                if (videoCache && videoCache.bytes > 0) {
+                    categories.push({ id: "videoEditCache", ...storageCategoryInfo.videoEditCache, bytes: videoCache.bytes, records: videoCache.files });
+                }
             }
             return {
                 scope: "browser", categories, contentBytes: categories.reduce((sum, category) => sum + category.bytes, 0),

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import type { StorageUsage } from "@infinite-canvas/shared/storage-inspection";
 import { storageInspection } from "@workbench/services/storage-inspection/runtime";
+import { hasVideoEditor, videoEditor } from "@workbench/services/video-editor/runtime";
 import { formatStorageBytes } from "@workbench/lib/local-storage-utils";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { ChannelRemoveConfirmation } from "./channel-remove-confirmation";
@@ -56,17 +57,32 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
         await refresh();
     }
 
+    async function cleanupVideoCache() {
+        if (!hasVideoEditor()) return;
+        try {
+            const { files, bytes } = await videoEditor.clearCache();
+            toast.success(files ? `已清理 ${files} 个剪辑缓存文件，释放 ${formatStorageBytes(bytes)}。` : "暂无可清理的剪辑缓存。", workbenchMessageOptions.success);
+        } catch (reason) {
+            console.error("清理视频剪辑缓存失败", reason);
+            toast.error("清理视频剪辑缓存失败，请稍后重试。", workbenchMessageOptions.error);
+        }
+        await refresh();
+    }
+
     useEffect(() => {
         void refresh();
     }, [refresh]);
 
     const contentBytes = usage?.contentBytes ?? 0;
     const assetBytes = usage ? usage.categories.filter((category) => assetCategories.has(category.id)).reduce((total, category) => total + category.bytes, 0) : 0;
-    const otherBytes = Math.max(0, contentBytes - assetBytes);
+    const videoCacheBytes = usage?.categories.find((category) => category.id === "videoEditCache")?.bytes ?? 0;
+    const otherBytes = Math.max(0, contentBytes - assetBytes - videoCacheBytes);
     const assetPercent = contentBytes > 0 ? (assetBytes / contentBytes) * 100 : 0;
-    const otherPercent = 100 - assetPercent;
+    const videoCachePercent = contentBytes > 0 ? (videoCacheBytes / contentBytes) * 100 : 0;
+    const otherPercent = Math.max(0, 100 - assetPercent - videoCachePercent);
     const parts = [
         { label: "资产", bytes: assetBytes, percent: assetPercent, color: assetColor },
+        ...(videoCacheBytes > 0 ? [{ label: "剪辑缓存", bytes: videoCacheBytes, percent: videoCachePercent, color: "light-dark(#f59e0b, #d97706)" }] : []),
         { label: "其他", bytes: otherBytes, percent: otherPercent, color: otherColor },
     ];
     const metrics = usage ? [
@@ -90,6 +106,11 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
                         <h3 className="m-0 shrink-0 whitespace-nowrap text-sm font-semibold">资产占用</h3>
                         <div className="flex flex-wrap items-center gap-1">
                             {storageInspection.openFolder && <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" onClick={openFolder}><FolderOpen aria-hidden className="size-3.5" />打开存储文件夹</Button>}
+                            {videoCacheBytes > 0 && hasVideoEditor() && (
+                                <ChannelRemoveConfirmation question="清理视频剪辑缓存？" description="将删除本机生成的代理视频、缩略图和预渲染片段，不影响草稿与原始素材，下次剪辑时可自动重建。" onConfirm={cleanupVideoCache}>
+                                    <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" disabled={loading}><Trash2 aria-hidden className="size-3.5" />清理剪辑缓存</Button>
+                                </ChannelRemoveConfirmation>
+                            )}
                             <ChannelRemoveConfirmation question="清理未使用的文件？" description="将删除没有被画布、资产、生成记录、聊天和插件使用的图片与音视频。已删除内容的撤销记录可能无法再恢复其中的文件。" onConfirm={cleanup}>
                                 <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" disabled={loading}><Trash2 aria-hidden className="size-3.5" />清理未使用文件</Button>
                             </ChannelRemoveConfirmation>
@@ -104,7 +125,8 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
                                 <circle cx="60" cy="60" r="50" fill="none" stroke="var(--storage-track)" strokeWidth="16" />
                                 {contentBytes > 0 && <>
                                     <circle cx="60" cy="60" r="50" pathLength="100" fill="none" stroke={assetColor} strokeWidth="16" strokeDasharray={`${assetPercent} ${100 - assetPercent}`} />
-                                    <circle cx="60" cy="60" r="50" pathLength="100" fill="none" stroke={otherColor} strokeWidth="16" strokeDasharray={`${otherPercent} ${100 - otherPercent}`} strokeDashoffset={-assetPercent} />
+                                    {videoCachePercent > 0 && <circle cx="60" cy="60" r="50" pathLength="100" fill="none" stroke="light-dark(#f59e0b, #d97706)" strokeWidth="16" strokeDasharray={`${videoCachePercent} ${100 - videoCachePercent}`} strokeDashoffset={-assetPercent} />}
+                                    <circle cx="60" cy="60" r="50" pathLength="100" fill="none" stroke={otherColor} strokeWidth="16" strokeDasharray={`${otherPercent} ${100 - otherPercent}`} strokeDashoffset={-(assetPercent + videoCachePercent)} />
                                 </>}
                             </svg>
                         </div>

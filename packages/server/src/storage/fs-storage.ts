@@ -195,7 +195,7 @@ export class FsStorage {
         }
         const pluginDataUsage = [takeFiles(pluginData), takeFiles(pluginFiles)];
         categories.push({ id: "pluginData", ...storageCategoryInfo.pluginData, bytes: pluginDataUsage[0].bytes + pluginDataUsage[1].bytes, records: pluginDataUsage[0].records + pluginDataUsage[1].records });
-        for (const [id, directory] of [["private", "private"], ["pluginPackages", "plugins"]] as const) {
+        for (const [id, directory] of [["videoEditCache", "cache/video-edit"], ["private", "private"], ["pluginPackages", "plugins"]] as const) {
             categories.push({ id, ...storageCategoryInfo[id], ...takeFiles(directory) });
         }
         categories.push({ id: "other", ...storageCategoryInfo.other, bytes: [...files.values()].reduce((sum, size) => sum + size, 0), records: files.size });

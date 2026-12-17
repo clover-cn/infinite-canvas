@@ -14,6 +14,8 @@ import { createHttpStorageInspection } from "../services/storage-inspection/http
 import { initializeLanWorkspace } from "../services/lan-workspace";
 import { getLanSyncStatus, refreshLocalLanState } from "../services/storage/lan-sync";
 import { loadWorkbenchDevice } from "../services/workbench-device";
+import { initializeVideoEditor } from "../services/video-editor/runtime";
+import { createHttpVideoEditor } from "../services/video-editor/http";
 
 export async function startLocal() {
     const [response] = await Promise.all([fetch("/api/storage/projects"), loadWorkbenchDevice(), refreshLocalLanState().catch(() => {})]);
@@ -25,6 +27,7 @@ export async function startLocal() {
     initializeWorkspaceConfig(createHttpWorkspaceConfig());
     await loadWorkspaceConfig();
     initializeNetwork(createLocalNetwork(location.origin));
+    initializeVideoEditor(createHttpVideoEditor());
     initializeChannels(createHttpChannels(storage.subscribeChannels));
     const { loadAppPreferences, loadChannelConfig } = await import("../stores/use-config-store");
     await loadAppPreferences();

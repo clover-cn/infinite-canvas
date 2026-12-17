@@ -12,6 +12,7 @@ import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createBrowserStorageInspection } from "../services/storage-inspection/browser";
 import { isNativeWorkbench, loadWorkbenchDevice } from "../services/workbench-device";
+import { initializeVideoEditor } from "../services/video-editor/runtime";
 import { resumeLanSync, withLanSync } from "../services/storage/lan-sync";
 
 export async function startBrowser() {
@@ -22,11 +23,19 @@ export async function startBrowser() {
     initializeWorkspaceConfig(createBrowserWorkspaceConfig());
     await loadWorkspaceConfig();
     if (isNativeWorkbench()) {
-        const { createMobileNetwork } = await import("../services/network/mobile");
+        const [{ createMobileNetwork }, { createMobileVideoEditor }] = await Promise.all([
+            import("../services/network/mobile"),
+            import("../services/video-editor/mobile"),
+        ]);
         initializeNetwork(createMobileNetwork());
+        initializeVideoEditor(createMobileVideoEditor());
     } else {
-        const { createBrowserNetwork } = await import("../services/network/browser");
+        const [{ createBrowserNetwork }, { createWebVideoEditor }] = await Promise.all([
+            import("../services/network/browser"),
+            import("../services/video-editor/web"),
+        ]);
         initializeNetwork(createBrowserNetwork());
+        initializeVideoEditor(createWebVideoEditor());
     }
     // 模型脚本库在导入时读取存储，必须等存储初始化后再加载。
     const { createBrowserModels } = await import("../services/api/models/browser");

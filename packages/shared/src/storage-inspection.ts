@@ -91,6 +91,7 @@ export const storageCategoryInfo = {
     scripts: { label: "调用脚本", kind: "records" },
     pluginPackages: { label: "已安装插件", kind: "summary" },
     pluginData: { label: "插件数据", kind: "summary" },
+    videoEditCache: { label: "视频剪辑缓存", kind: "summary" },
     private: { label: "私有配置与任务", kind: "summary" },
     other: { label: "其他文件", kind: "summary" },
 } satisfies Record<string, Pick<StorageCategory, "label" | "kind">>;

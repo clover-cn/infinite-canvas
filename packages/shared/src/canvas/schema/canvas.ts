@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { pluginJsonSchema, projectDomainDeclarationSchema, type PluginJsonValue } from "../../plugins.js";
+import { videoEditDraftSchema } from "../../video-editor.js";
 
 export enum CanvasNodeType {
     Image = "image", Text = "text", Video = "video", Audio = "audio", Group = "group",
@@ -91,6 +92,9 @@ export const nodeMetadataSchema = z.object({
     tasks: z.array(z.object({ taskId: z.string(), projectId: z.string(), nodeId: z.string(), slotId: z.string().optional(), sourceId: z.string() })).optional(),
     webVideoSubmissionId: z.string().min(1).optional(),
     webVideoTask: webVideoTaskSchema.optional(),
+    /** 关联的视频剪辑草稿与来源视频节点，支持原节点和成片节点重新编辑。 */
+    videoEditDraftId: z.string().min(1).optional(),
+    videoEditSourceNodeId: z.string().min(1).optional(),
     groupId: z.string().optional(),
     interactive: z.boolean().optional(),
 }).passthrough();
@@ -130,5 +134,6 @@ export type PluginStandaloneWork = z.infer<typeof pluginStandaloneWorkSchema>;
 export const canvasDocumentSchema = canvasGraphSchema.extend({
     schemaVersion: z.literal(1), id: z.string(), title: z.string(), createdAt: z.string(), updatedAt: z.string(),
     pluginDomains: pluginDomainsSchema.optional(),
+    videoEditDrafts: z.array(videoEditDraftSchema).optional(),
 }).passthrough();
 export type CanvasDocument = z.infer<typeof canvasDocumentSchema>;

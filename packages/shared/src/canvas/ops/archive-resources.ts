@@ -39,6 +39,20 @@ export function canvasNodeMedia(nodes: readonly CanvasNodeData[]): NodeMedia[] {
     return resources;
 }
 
+/** 收集画布内所有视频剪辑草稿引用的原始媒体与历史成片资源。 */
+export function canvasVideoDraftMedia(doc: Pick<CanvasDocument, "videoEditDrafts">): NodeMedia[] {
+    const resources: NodeMedia[] = [];
+    for (const draft of doc.videoEditDrafts ?? []) {
+        for (const asset of draft.assets) {
+            if (asset.storageKey) resources.push({ collection: "media", key: asset.storageKey });
+        }
+        for (const exported of draft.exports ?? []) {
+            if (exported.storageKey) resources.push({ collection: "media", key: exported.storageKey });
+        }
+    }
+    return resources;
+}
+
 export function mapCanvasResources<T extends CanvasDocument>(doc: T, map: MapResource, requireFiles = true): T {
     const result = structuredClone(doc);
     for (const node of result.nodes) {
@@ -58,6 +72,17 @@ export function mapCanvasResources<T extends CanvasDocument>(doc: T, map: MapRes
         visitNodeMedia(node, (resource, field) => { field.storageKey = map(resource); });
     }
     if (result.pluginDomains) mapDomainFiles(result.pluginDomains, map);
+    if (result.videoEditDrafts) {
+        for (const draft of result.videoEditDrafts) {
+            for (const asset of draft.assets) {
+                if (asset.storageKey) asset.storageKey = map({ collection: "media", key: asset.storageKey });
+                if (asset.sourceUrl) asset.sourceUrl = withoutTemporaryUrl(asset.sourceUrl, !!asset.storageKey, requireFiles) || undefined;
+            }
+            for (const exported of draft.exports ?? []) {
+                if (exported.storageKey) exported.storageKey = map({ collection: "media", key: exported.storageKey });
+            }
+        }
+    }
     return result;
 }
 
