@@ -14,7 +14,7 @@ export function setupTextModels(names, capability, request) {
         panel.hidden = !models.length;
         list.replaceChildren();
         for (const name of models) {
-            const draft = drafts.get(name) ?? {};
+            const draft = drafts.get(name) ?? { contextWindow: 258000, maxInput: 225232, maxOutput: 32768 };
             drafts.set(name, draft);
             const title = document.createElement("strong");
             title.textContent = name;
@@ -54,7 +54,7 @@ export function setupTextModels(names, capability, request) {
                 row.append(wrapper);
             }
             field("scriptId", "调用协议", "select");
-            field("contextWindow", "上下文窗口", "number");
+            field("contextWindow", "上下文窗口（token）", "number");
             field("maxInput", "最大输入 token", "number");
             field("maxOutput", "最大输出 token", "number");
             field("vision", "图片理解", "checkbox");
