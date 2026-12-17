@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { Play, X } from "lucide-react";
@@ -130,23 +130,45 @@ export function MediaPlayer({ source, read, canvas, className, assetPreview }: {
         } catch (error) { fail(error); }
     };
 
+    const canvasVideo = Boolean(canvas && kind === "video");
+    const togglePlayback = (event: MouseEvent<HTMLButtonElement>) => {
+        event.stopPropagation();
+        if (phase === "loading") current.current?.();
+        else void start();
+    };
+    const playLabel = phase === "loading" ? <><X className="size-4" />取消加载</> : <><Play className="size-4" />{kind === "video" ? "播放视频" : "播放音频"}</>;
+
     return <>
         {kind === "video" ? <video ref={video} controls controlsList={marked ? "nodownload nofullscreen" : undefined} disablePictureInPicture={marked || undefined} onContextMenu={marked ? (event) => event.preventDefault() : undefined} playsInline preload="none" poster={poster} onLoadedMetadata={assetPreview ? ({ currentTarget }) => {
             if (currentTarget.videoWidth && currentTarget.videoHeight) assetPreview.onDimensions(currentTarget.videoWidth, currentTarget.videoHeight);
         } : undefined} className={cn(className, phase !== "ready" && "hidden")} data-canvas-video={canvas?.nodeId} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom /> : <audio ref={audio} controls controlsList={marked ? "nodownload" : undefined} onContextMenu={marked ? (event) => event.preventDefault() : undefined} preload="none" className={cn(className, phase !== "ready" && "hidden")} data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom />}
-        {phase !== "ready" ? <button type="button" data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom className={cn(className, "relative flex min-h-9 items-center justify-center bg-transparent bg-contain bg-center bg-no-repeat text-sm", assetPreview ? "absolute inset-0 bg-stone-900 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white" : "hover:opacity-75")} style={poster && !assetPreview ? { backgroundImage: `url("${poster}")` } : undefined} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => {
-            event.stopPropagation();
-            if (phase === "loading") current.current?.();
-            else void start();
-        }}>
+        {phase !== "ready" ? (canvasVideo ? (
+            // 画布视频节点未播放时仅中间胶囊按钮触发播放，避免点击封面选中或唤起菜单时误播。
+            <div className={cn(className, "relative flex min-h-9 select-none items-center justify-center bg-transparent bg-contain bg-center bg-no-repeat text-sm")} style={poster ? { backgroundImage: `url("${poster}")` } : undefined}>
+                {remotePoster ? <video src={remotePoster} muted playsInline preload="metadata" onLoadedMetadata={(event) => { event.currentTarget.currentTime = Math.min(0.1, event.currentTarget.duration / 2); }} onError={(event) => console.error("[media] poster", event.currentTarget.error)} className="pointer-events-none absolute inset-0 size-full object-contain" /> : null}
+                <button
+                    type="button"
+                    data-canvas-media-player={canvas?.nodeId}
+                    data-canvas-no-zoom
+                    className={cn(
+                        "relative flex cursor-pointer items-center gap-2 rounded-full px-3.5 py-1.5 text-white transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
+                        poster || remotePoster ? "bg-black/55 hover:bg-black/75" : "bg-white/15 ring-1 ring-white/25 hover:bg-white/25",
+                    )}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onClick={togglePlayback}
+                >
+                    {playLabel}
+                </button>
+            </div>
+        ) : <button type="button" data-canvas-media-player={canvas?.nodeId} data-canvas-no-zoom className={cn(className, "relative flex min-h-9 items-center justify-center bg-transparent bg-contain bg-center bg-no-repeat text-sm", assetPreview ? "absolute inset-0 bg-stone-900 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white" : "hover:opacity-75")} style={poster && !assetPreview ? { backgroundImage: `url("${poster}")` } : undefined} onMouseDown={(event) => event.stopPropagation()} onClick={togglePlayback}>
             {assetPreview && poster ? <img src={poster} alt="" draggable={false} onError={() => setFailedPosters((items) => [...items, poster])} className="pointer-events-none absolute inset-0 size-full object-contain" /> : null}
             {remotePoster ? <video src={remotePoster} muted playsInline preload="metadata" onLoadedMetadata={(event) => { event.currentTarget.currentTime = Math.min(0.1, event.currentTarget.duration / 2); }} onError={(event) => console.error("[media] poster", event.currentTarget.error)} className="pointer-events-none absolute inset-0 size-full object-contain" /> : null}
             <span className={cn("relative flex items-center gap-2", assetPreview ? "flex-col" : (poster || remotePoster) && "rounded-full bg-black/55 px-3 py-1.5 text-white")}>
                 {assetPreview && !poster && phase === "idle" ? <span className="text-xs text-stone-300">暂无视频封面</span> : null}
                 <span className={assetPreview ? "flex h-11 items-center gap-2 whitespace-nowrap rounded-full bg-black/75 px-4 font-medium text-white ring-1 ring-white/60" : "contents"}>
-                    {phase === "loading" ? <><X className="size-4" />取消加载</> : <><Play className="size-4" />{kind === "video" ? "播放视频" : "播放音频"}</>}
+                    {playLabel}
                 </span>
             </span>
-        </button> : null}
+        </button>) : null}
     </>;
 }
