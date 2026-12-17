@@ -280,6 +280,7 @@ class MainActivity : Activity() {
         fileSelection = null
         nativeHttp.close()
         downloads.close()
+        videoEditor.cancelAll()
         surface.removeView(workbench)
         workbench.destroy()
         super.onDestroy()

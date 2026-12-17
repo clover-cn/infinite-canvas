@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { webview, WebNetErrorList } from '@kit.ArkWeb';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo, picker, statfs } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { media } from '@kit.MediaKit';
@@ -109,6 +110,10 @@ interface CacheUsageResult {
 interface ClearCacheResult {
   files: number;
   bytes: number;
+}
+
+interface CancelJobResult {
+  cancelled: boolean;
 }
 
 interface CapabilitiesResult {
@@ -409,7 +414,7 @@ export class NativeVideoEditor {
       const durationMs = Number(meta.duration ?? '0') || 0;
       const hasVideo = meta.hasVideo === 'yes' || (width > 0 && height > 0);
       const hasAudio = meta.hasAudio === 'yes' || mimeType.startsWith('audio/');
-      const isHdr = meta.hdrType !== undefined && Number(meta.hdrType) > 0;
+      const isHdr = meta.hdrType !== undefined && meta.hdrType !== media.HdrType.AV_HDR_TYPE_NONE;
       return {
         width,
         height,
@@ -507,10 +512,10 @@ export class NativeVideoEditor {
               { width: thumbW, height: thumbH }
             );
             try {
-              const packed = await packer.packToData(pixelMap, { format: 'image/jpeg', quality: 72 });
               const out = await fileIo.open(filePath, fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
               try {
-                await fileIo.write(out.fd, packed);
+                // 使用 API 11+ 的 packToFile 直写文件，兼容 5.0.0(12) 并避免额外内存拷贝。
+                await packer.packToFile(pixelMap, out.fd, { format: 'image/jpeg', quality: 72 });
               } finally {
                 await fileIo.close(out);
               }
@@ -667,7 +672,7 @@ export class NativeVideoEditor {
     return record.snapshot;
   }
 
-  private async cancelJob(jobId: string): Promise<object> {
+  private async cancelJob(jobId: string): Promise<CancelJobResult> {
     const record = this.jobs.get(jobId);
     if (!record) return { cancelled: false };
     record.cancelled = true;
@@ -755,11 +760,13 @@ export class NativeVideoEditor {
         videoFrameWidth: makeEven(width),
         videoFrameHeight: makeEven(height)
       };
-      await new Promise<void>((resolve, reject) => {
+      await new Promise<void>((resolve: () => void, reject: (reason?: Error) => void) => {
         transcoder.on('progressUpdate', (progress: number) => onProgress?.(progress));
         transcoder.on('complete', () => resolve());
-        transcoder.on('error', (err) => reject(new Error(err?.message ?? 'AVTranscoder 转码失败')));
-        void transcoder.prepare(config).then(() => transcoder.start()).catch(reject);
+        transcoder.on('error', (err: BusinessError) => reject(new Error(err?.message ?? 'AVTranscoder 转码失败')));
+        void transcoder.prepare(config)
+          .then(() => transcoder.start())
+          .catch((err: BusinessError) => reject(new Error(err?.message ?? 'AVTranscoder 转码失败')));
       });
     } finally {
       try { await transcoder.release(); } catch {}
