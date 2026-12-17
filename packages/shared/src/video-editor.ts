@@ -301,6 +301,60 @@ export function createInitialVideoEditDraft(params: {
     };
 }
 
+function parseSrtTimestampMs(raw: string): number | null {
+    const match = /^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$/.exec(raw.trim());
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    const seconds = Number(match[3]);
+    const millis = Number(match[4].padEnd(3, "0"));
+    if (minutes >= 60 || seconds >= 60) return null;
+    return ((hours * 3600 + minutes * 60 + seconds) * 1000) + millis;
+}
+
+/**
+ * 解析标准 .srt 字幕文本为草稿字幕条目：
+ * - 兼容 BOM、CRLF/LF、逗号或小数点毫秒分隔符；
+ * - 清理常见 HTML / ASS 内联样式标记并保留正常多行文本；
+ * - 忽略无效时间段并按开始时间升序返回。
+ */
+export function parseSrtSubtitles(content: string, createId: () => string): VideoEditSubtitle[] {
+    const normalized = content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trim();
+    if (!normalized) return [];
+    const blocks = normalized.split(/\n{2,}/);
+    const results: VideoEditSubtitle[] = [];
+    for (const block of blocks) {
+        const lines = block.split("\n").map((line) => line.trimEnd());
+        const timeLineIndex = lines.findIndex((line) => line.includes("-->"));
+        if (timeLineIndex < 0) continue;
+        const timeMatch = /(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})/.exec(lines[timeLineIndex]);
+        if (!timeMatch) continue;
+        const startMs = parseSrtTimestampMs(timeMatch[1]);
+        const endMs = parseSrtTimestampMs(timeMatch[2]);
+        if (startMs === null || endMs === null || endMs <= startMs) continue;
+        const text = lines
+            .slice(timeLineIndex + 1)
+            .join("\n")
+            .replace(/<[^>]+>/g, "")
+            .replace(/\{\\[^}]+\}/g, "")
+            .trim();
+        if (!text) continue;
+        results.push({
+            id: createId(),
+            text,
+            startMs,
+            endMs: Math.max(startMs + 200, endMs),
+            x: 0.5,
+            y: 0.85,
+            fontSizeRatio: 0.052,
+            color: "#ffffff",
+            strokeColor: "#141414",
+            strokeWidthRatio: 0.08,
+        });
+    }
+    return results.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+}
+
 // ============================================================================
 // VideoEditingAdapter 跨端媒体处理接口契约
 // ============================================================================

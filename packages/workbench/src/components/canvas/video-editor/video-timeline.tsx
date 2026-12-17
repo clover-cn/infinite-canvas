@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
     Copy,
+    FileText,
     Film,
     Magnet,
     Maximize,
@@ -40,6 +41,7 @@ type Props = {
     onAddVideo: () => void;
     onAddAudio: () => void;
     onAddSubtitle: () => void;
+    onImportSrt: () => void;
     onSplit: () => void;
     onDuplicate: () => void;
     onDelete: () => void;
@@ -77,6 +79,7 @@ export function VideoTimeline({
     onAddVideo,
     onAddAudio,
     onAddSubtitle,
+    onImportSrt,
     onSplit,
     onDuplicate,
     onDelete,
@@ -416,6 +419,7 @@ export function VideoTimeline({
                 <div className="flex flex-wrap items-center gap-0.5">
                     <TimelineAction icon={<Plus className="size-3.5" />} label="加视频" onClick={onAddVideo} />
                     <TimelineAction icon={<Type className="size-3.5" />} label="加字幕" onClick={onAddSubtitle} />
+                    <TimelineAction icon={<FileText className="size-3.5" />} label="导入字幕" title="导入 .srt 字幕文件" onClick={onImportSrt} />
                     <TimelineAction icon={<Music className="size-3.5" />} label="加配乐" onClick={onAddAudio} />
                     <span className="mx-1 h-4 w-px opacity-20" style={{ background: theme.node.text }} />
                     <TimelineAction icon={<Scissors className="size-3.5" />} label="分割" title="在播放头位置分割（S）" onClick={onSplit} />

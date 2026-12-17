@@ -16,19 +16,22 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import {
     VIDEO_EDIT_LIMITS,
+    parseSrtSubtitles,
     resolveVideoDraftOutputSize,
     type VideoEditAspectRatio,
     type VideoEditDraft,
     type VideoEditResolution,
+    type VideoEditSubtitle,
     type VideoEditingCapabilities,
     type VideoThumbnailFrame,
 } from "@infinite-canvas/shared/video-editor";
+import { CanvasDialog } from "../canvas-dialog";
 import { CanvasSegments } from "../canvas-segments";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { hasVideoEditor, videoEditor } from "@workbench/services/video-editor/runtime";
-import { extractFallbackThumbnails, formatTimecode, resolvePlayableMediaUrl } from "./format";
+import { createEditorId, extractFallbackThumbnails, formatTimecode, resolvePlayableMediaUrl } from "./format";
 import { useVideoDraftSession, type EditorSelection } from "./use-video-draft-session";
 import { VideoPreviewStage } from "./video-preview-stage";
 import { VideoTimeline } from "./video-timeline";
@@ -91,6 +94,8 @@ export function VideoEditorModal({
     const [pickerKind, setPickerKind] = useState<"video" | "audio" | null>(null);
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [benchmarkOpen, setBenchmarkOpen] = useState(false);
+    const [pendingSrtImport, setPendingSrtImport] = useState<{ fileName: string; items: VideoEditSubtitle[] } | null>(null);
+    const srtInputRef = useRef<HTMLInputElement>(null);
 
     const ownedObjectUrlsRef = useRef<Map<string, string>>(new Map());
     const proxyRequestedRef = useRef<Set<string>>(new Set());
@@ -218,7 +223,7 @@ export function VideoEditorModal({
             const target = event.target as HTMLElement | null;
             const inInput = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
             if (event.key === "Escape") {
-                if (pickerKind) return;
+                if (pickerKind || pendingSrtImport) return;
                 event.preventDefault();
                 event.stopPropagation();
                 void handleClose();
@@ -254,7 +259,37 @@ export function VideoEditorModal({
         };
         window.addEventListener("keydown", onKeyDown, true);
         return () => window.removeEventListener("keydown", onKeyDown, true);
-    }, [handleClose, pickerKind, playheadMs, session]);
+    }, [handleClose, pendingSrtImport, pickerKind, playheadMs, session]);
+
+    /** 读取本地 .srt 文件（优先 UTF-8，遇到 GBK/GB18030 中文编码自动回退解码）。 */
+    const handleSrtFileSelected = useCallback(async (file: File | undefined) => {
+        if (!file) return;
+        try {
+            const buffer = await file.arrayBuffer();
+            let text: string;
+            try {
+                text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+            } catch {
+                text = new TextDecoder("gb18030").decode(buffer);
+            }
+            const items = parseSrtSubtitles(text, () => createEditorId("sub"));
+            if (!items.length) {
+                toast.error("未在文件中识别到有效字幕，请确认文件为标准 .srt 格式。", workbenchMessageOptions.error);
+                return;
+            }
+            if (session.draft.subtitles.length > 0) {
+                setPendingSrtImport({ fileName: file.name, items });
+            } else {
+                session.importSubtitles(items, "replace");
+                setPlayheadMs(items[0].startMs);
+                toast.success(`已导入 ${items.length} 条字幕。`, workbenchMessageOptions.success);
+            }
+        } catch {
+            toast.error("读取 .srt 字幕文件失败，请重试。", workbenchMessageOptions.error);
+        } finally {
+            if (srtInputRef.current) srtInputRef.current.value = "";
+        }
+    }, [session]);
 
     const handlePrerenderTransition = useCallback(async (fromClipId: string, toClipId: string) => {
         if (!hasVideoEditor() || !videoEditor.prerenderTransition) {
@@ -571,6 +606,7 @@ export function VideoEditorModal({
                     session.addSubtitle(playheadMs);
                     if (window.innerWidth < 1024) setMobileDrawerOpen(true);
                 }}
+                onImportSrt={() => srtInputRef.current?.click()}
                 onSplit={() => {
                     const ok = session.splitAtTime(playheadMs);
                     if (!ok) toast.info("请将播放头移至视频片段内部再分割。", workbenchMessageOptions.info);
@@ -631,6 +667,65 @@ export function VideoEditorModal({
 
             {/* 真机性能验证弹窗 */}
             <VideoEditorBenchmarkDialog open={benchmarkOpen} draft={session.draft} onClose={() => setBenchmarkOpen(false)} />
+
+            {/* .srt 字幕本地文件选择与冲突导入确认 */}
+            <input
+                ref={srtInputRef}
+                type="file"
+                className="hidden"
+                accept=".srt,application/x-subrip,text/plain"
+                onChange={(e) => void handleSrtFileSelected(e.target.files?.[0])}
+            />
+            <CanvasDialog
+                title="导入 SRT 字幕"
+                open={Boolean(pendingSrtImport)}
+                onClose={() => setPendingSrtImport(null)}
+                width={440}
+            >
+                {pendingSrtImport ? (
+                    <div className="mt-2 space-y-4 text-sm">
+                        <p className="text-xs leading-relaxed" style={{ color: theme.node.muted }}>
+                            已从「{pendingSrtImport.fileName}」解析出 <span className="font-semibold" style={{ color: theme.node.text }}>{pendingSrtImport.items.length}</span> 条字幕，当前字幕轨已有 {session.draft.subtitles.length} 条字幕。导入后均支持撤销恢复。
+                        </p>
+                        <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: theme.node.stroke }}>
+                            <div className="opacity-55">首条预览（{formatTimecode(pendingSrtImport.items[0].startMs)} - {formatTimecode(pendingSrtImport.items[0].endMs)}）</div>
+                            <div className="mt-1 line-clamp-2 whitespace-pre-wrap">{pendingSrtImport.items[0].text}</div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                            <Button type="button" variant="ghost" size="sm" onClick={() => setPendingSrtImport(null)}>
+                                取消
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                    const { items } = pendingSrtImport;
+                                    session.importSubtitles(items, "append");
+                                    setPlayheadMs(items[0].startMs);
+                                    setPendingSrtImport(null);
+                                    toast.success(`已追加 ${items.length} 条字幕。`, workbenchMessageOptions.success);
+                                }}
+                            >
+                                追加到字幕轨
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => {
+                                    const { items } = pendingSrtImport;
+                                    session.importSubtitles(items, "replace");
+                                    setPlayheadMs(items[0].startMs);
+                                    setPendingSrtImport(null);
+                                    toast.success(`已替换为 ${items.length} 条新字幕。`, workbenchMessageOptions.success);
+                                }}
+                            >
+                                替换现有字幕
+                            </Button>
+                        </div>
+                    </div>
+                ) : null}
+            </CanvasDialog>
         </div>
     );
 }

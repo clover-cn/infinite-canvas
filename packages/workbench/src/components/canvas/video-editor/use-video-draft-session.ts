@@ -363,6 +363,18 @@ export function useVideoDraftSession(
         else commit(apply);
     }, [commit, previewTransient]);
 
+    const importSubtitles = useCallback((items: VideoEditSubtitle[], mode: "replace" | "append") => {
+        if (!items.length) return;
+        commit((cur) => {
+            const merged = mode === "replace" ? items : [...cur.subtitles, ...items];
+            return {
+                ...cur,
+                subtitles: [...merged].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs),
+            };
+        });
+        setSelection({ kind: "subtitle", id: items[0].id });
+    }, [commit]);
+
     const updateAudioClip = useCallback((id: string, patch: Partial<VideoEditAudioClip>, transient = false) => {
         const apply = (cur: VideoEditDraft): VideoEditDraft => ({
             ...cur,
@@ -419,6 +431,7 @@ export function useVideoDraftSession(
         updateVideoClip,
         addSubtitle,
         updateSubtitle,
+        importSubtitles,
         updateAudioClip,
         setTransition,
         updateOutput,
