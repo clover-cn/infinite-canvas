@@ -2,6 +2,7 @@
 out/
 node_modules/
 .pnpm-store/
+.appanalyzer/
 .env*
 !.env*.example
 !apps/web/.env.production.local
