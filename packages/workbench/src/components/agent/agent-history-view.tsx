@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import { useMatch } from "react-router-dom";
-import { Popover as PopoverPrimitive } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { CircleAlert, Trash2 } from "lucide-react";
@@ -67,7 +66,6 @@ export function AgentHistoryView() {
                                     close();
                                 }}>删 除</Button>
                             </div>
-                            <PopoverPrimitive.Arrow width={14} height={7} className="fill-[var(--workbench-elevated-panel)]" />
                         </PopoverContent>
                     </Popover>
                 </div>;

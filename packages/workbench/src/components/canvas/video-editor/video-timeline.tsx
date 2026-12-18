@@ -774,7 +774,7 @@ export function VideoTimeline({
                                                             color: transSelected || hasTransition ? theme.canvas.background : "#ffffff",
                                                         }}
                                                     >
-                                                        <Sparkles className="size-2.5" />
+                                                        <Sparkles aria-hidden="true" className="size-3" />
                                                         <span>{hasTransition ? `${(placement.transitionOut!.durationMs / 1000).toFixed(1)}s` : "转场"}</span>
                                                     </button>
                                                 );

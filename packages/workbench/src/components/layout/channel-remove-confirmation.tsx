@@ -14,7 +14,7 @@ export function ChannelRemoveConfirmation({ question, description, action = "确
         <Popover.Trigger ref={setTrigger} asChild>{children}</Popover.Trigger>
         <Popover.Portal container={trigger?.closest<HTMLElement>('[role="dialog"]')}>
             <Popover.Content side="top" sideOffset={5} role="alertdialog" aria-label={question} aria-describedby={description ? descriptionId : undefined}
-                className={`${styles.channelConfirmation} workbench-dialog generation-workspace-controls settings-network pointer-events-auto z-[1100] max-w-[calc(100vw_-_16px)] rounded-lg bg-(--workbench-elevated-panel) p-3 shadow-lg outline-none`}
+                className={`${styles.channelConfirmation} workbench-dialog generation-workspace-controls settings-network pointer-events-auto z-[1100] max-w-[calc(100vw_-_16px)] rounded-lg border border-border bg-(--workbench-elevated-panel) p-3 shadow-lg outline-none`}
                 onEscapeKeyDown={(event) => event.stopPropagation()} onCloseAutoFocus={(event) => {
                     if ((!trigger?.isConnected || trigger.disabled) && document.activeElement === document.body) {
                         event.preventDefault();
@@ -36,7 +36,6 @@ export function ChannelRemoveConfirmation({ question, description, action = "确
                         if (button.isConnected) setOpen(false);
                     }}>{action === "移除" ? "移 除" : "确 定"}</Button>
                 </div>
-                <Popover.Arrow width={14} height={7} className="fill-(--workbench-elevated-panel)" />
             </Popover.Content>
         </Popover.Portal>
     </Popover.Root>;
