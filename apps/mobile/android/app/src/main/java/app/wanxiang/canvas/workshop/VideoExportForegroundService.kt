@@ -18,20 +18,29 @@ internal class VideoExportForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            active = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "正在导出视频"
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
+        lastTitle = title
+        lastProgress = progress
+        active = true
         ensureChannel()
-        val notification = buildNotification(title, progress)
+        val notification = buildNotification(this, title, progress)
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        active = false
+        super.onDestroy()
     }
 
     private fun ensureChannel() {
@@ -43,20 +52,6 @@ internal class VideoExportForegroundService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(title: String, progress: Int): Notification {
-        val builder = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(title)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-        if (progress in 0..100) {
-            builder.setProgress(100, progress, false).setContentText("已完成 $progress%")
-        } else {
-            builder.setProgress(0, 0, true).setContentText("正在处理原始素材…")
-        }
-        return builder.build()
-    }
-
     companion object {
         private const val CHANNEL_ID = "canvas_video_export"
         private const val NOTIFICATION_ID = 3901
@@ -64,6 +59,37 @@ internal class VideoExportForegroundService : Service() {
         private const val ACTION_STOP = "stop"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_PROGRESS = "progress"
+        private const val BACKGROUND_TITLE = "请保持前台，避免任务中断"
+        @Volatile private var active = false
+        @Volatile private var inBackground = false
+        @Volatile private var lastTitle = "正在导出视频"
+        @Volatile private var lastProgress = -1
+
+        private fun buildNotification(context: Context, title: String, progress: Int): Notification {
+            val detail = if (progress in 0..100) "已完成 $progress%" else "正在处理原始素材…"
+            val builder = Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(if (inBackground) BACKGROUND_TITLE else title)
+                .setContentText(if (inBackground) "$title · $detail" else detail)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+            if (progress in 0..100) builder.setProgress(100, progress, false)
+            else builder.setProgress(0, 0, true)
+            return builder.build()
+        }
+
+        /** 仅在存在进行中视频导出任务时，随前后台切换更新通知标题提醒。 */
+        fun setBackground(context: Context, background: Boolean) {
+            if (inBackground == background) return
+            inBackground = background
+            if (!active) return
+            try {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.notify(NOTIFICATION_ID, buildNotification(context, lastTitle, lastProgress))
+            } catch (_: Exception) {
+                // 通知未就绪或无权限时忽略。
+            }
+        }
 
         fun update(context: Context, title: String, progress: Int) {
             val intent = Intent(context, VideoExportForegroundService::class.java).apply {
@@ -79,6 +105,7 @@ internal class VideoExportForegroundService : Service() {
         }
 
         fun stop(context: Context) {
+            active = false
             val intent = Intent(context, VideoExportForegroundService::class.java).apply {
                 action = ACTION_STOP
             }

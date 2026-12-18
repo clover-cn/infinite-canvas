@@ -229,6 +229,18 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        GenerationService.setBackground(this, false)
+        VideoExportForegroundService.setBackground(this, false)
+    }
+
+    override fun onStop() {
+        GenerationService.setBackground(this, true)
+        VideoExportForegroundService.setBackground(this, true)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         capture.receive(intent)

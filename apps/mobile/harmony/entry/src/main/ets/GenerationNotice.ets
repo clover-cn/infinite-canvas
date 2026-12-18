@@ -97,7 +97,7 @@ class GenerationNotice {
       await notificationManager.publish({
         id: NOTICE_ID, wantAgent: agent, isAlertOnce: true, autoDeletedTime: this.expiresAt,
         content: { notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
-          normal: { title: 'AI 生成任务进行中', text: this.text } }
+          normal: { title: '请保持前台，避免任务中断', text: this.text } }
       });
     }).catch(() => { console.warn('未能更新生成任务通知'); });
   }

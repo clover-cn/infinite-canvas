@@ -24,7 +24,7 @@ internal class GenerationService : Service() {
             val open = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             val builder = Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("AI 生成任务进行中")
+                .setContentTitle(noticeTitle())
                 .setContentText(summary)
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
                 .setOngoing(true)
@@ -52,8 +52,27 @@ internal class GenerationService : Service() {
 
     companion object {
         private const val CHANNEL = "canvas_generation"
+        private const val FOREGROUND_TITLE = "AI 生成任务进行中"
+        private const val BACKGROUND_TITLE = "请保持前台，避免任务中断"
         private var summary = ""
+        private var inBackground = false
         private var current: Notification.Builder? = null
+
+        private fun noticeTitle() = if (inBackground) BACKGROUND_TITLE else FOREGROUND_TITLE
+
+        /** 仅在存在进行中生成任务时，随前后台切换更新通知标题提醒。 */
+        fun setBackground(activity: Activity, background: Boolean) {
+            if (inBackground == background) return
+            inBackground = background
+            val builder = current ?: return
+            if (summary.isEmpty()) return
+            try {
+                activity.getSystemService(NotificationManager::class.java)
+                    .notify(3902, builder.setContentTitle(noticeTitle()).setContentText(summary).build())
+            } catch (error: Exception) {
+                Log.w(CHANNEL, "未能更新后台生成提醒", error)
+            }
+        }
 
         fun update(activity: Activity, images: Int, videos: Int) {
             val text = listOfNotNull(
@@ -70,7 +89,8 @@ internal class GenerationService : Service() {
                     return
                 }
                 current?.let {
-                    activity.getSystemService(NotificationManager::class.java).notify(3902, it.setContentText(text).build())
+                    activity.getSystemService(NotificationManager::class.java)
+                        .notify(3902, it.setContentTitle(noticeTitle()).setContentText(text).build())
                     return
                 }
                 activity.startForegroundService(intent)
