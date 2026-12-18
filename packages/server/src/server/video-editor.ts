@@ -345,7 +345,7 @@ export function mountVideoEditor(app: Express, storage: FsStorage) {
             const durationMs = Math.max(1000, probe.durationMs || 1000);
             const intervalMs = Math.max(500, Number(req.body?.intervalMs) || (durationMs > 300_000 ? 3000 : 1000));
             const thumbW = Math.min(320, Math.max(64, Number(req.body?.width) || 160));
-            const prefix = `thumb_${shortHash(key)}_${intervalMs}_${thumbW}`;
+            const prefix = `thumb2_${shortHash(key)}_${intervalMs}_${thumbW}`;
             const startedAt = Date.now();
             const frames: Array<{ timeMs: number; url: string; cacheFile: string }> = [];
             const existingNames = new Set((await listCacheEntries()).map((r) => r.name));
@@ -354,7 +354,8 @@ export function mountVideoEditor(app: Express, storage: FsStorage) {
                 const fpsExpr = (1000 / intervalMs).toFixed(4);
                 await runCommand(tc.ffmpegPath, [
                     "-y", "-i", asset.filePath,
-                    "-vf", `fps=${fpsExpr},scale=${thumbW}:-2`,
+                    // 显式从 0s 向下对齐抽帧，避免 FFmpeg fps 滤镜默认半个周期（0.5s~1.5s）偏移。
+                    "-vf", `fps=${fpsExpr}:start_time=0:round=down,scale=${thumbW}:-2`,
                     "-q:v", "6", pattern,
                 ]);
             }

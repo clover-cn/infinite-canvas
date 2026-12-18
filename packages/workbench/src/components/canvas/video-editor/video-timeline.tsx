@@ -685,7 +685,7 @@ export function VideoTimeline({
                                     const selected = selection?.kind === "video" && selection.id === clip.id;
                                     const isReordering = clipReorder?.fromIndex === index;
                                     const frames = asset?.storageKey ? thumbnails[asset.storageKey] ?? [] : [];
-                                    const tileW = 64;
+                                    const tileW = 48;
                                     const tileCount = Math.max(1, Math.ceil(width / tileW));
                                     return (
                                         <div
@@ -708,10 +708,10 @@ export function VideoTimeline({
                                                         if (tileLeftPx + tileW < scrollLeft - 120 || tileLeftPx > scrollLeft + viewportW + 120) {
                                                             return <div key={idx} style={{ width: tileW, flexShrink: 0 }} />;
                                                         }
-                                                        // 按当前瓦片中心点对应的时间线像素精确换算源素材时间，避免尾部错位。
-                                                        const tileCenterOffsetMs = (((idx + 0.5) * tileW) / pxPerSec) * 1000;
-                                                        const sourceTime = Math.min(clip.trimEndMs, clip.trimStartMs + tileCenterOffsetMs);
-                                                        const nearest = pickNearestFrame(frames, sourceTime);
+                                                        // 按当前瓦片左边缘起始时刻取帧，避免后一镜头画面提前半个瓦片“抢跑”。
+                                                        const tileStartOffsetMs = ((idx * tileW) / pxPerSec) * 1000;
+                                                        const sourceTime = Math.min(clip.trimEndMs, clip.trimStartMs + tileStartOffsetMs);
+                                                        const nearest = pickFrameAtOrBefore(frames, sourceTime);
                                                         return nearest ? (
                                                             <img
                                                                 key={idx}
@@ -932,21 +932,22 @@ function TimelineAction({
     );
 }
 
-function pickNearestFrame(frames: VideoThumbnailFrame[], timeMs: number): VideoThumbnailFrame | undefined {
+/** 选取不晚于目标时刻的最近关键帧（找不到时回退首帧），保证时间线画面绝不提前抢跑。 */
+function pickFrameAtOrBefore(frames: VideoThumbnailFrame[], timeMs: number): VideoThumbnailFrame | undefined {
     if (!frames.length) return undefined;
     let lo = 0;
     let hi = frames.length - 1;
-    while (lo < hi) {
+    let ans = 0;
+    while (lo <= hi) {
         const mid = (lo + hi) >> 1;
-        if (frames[mid].timeMs < timeMs) lo = mid + 1;
-        else hi = mid;
+        if (frames[mid].timeMs <= timeMs) {
+            ans = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
     }
-    const right = frames[lo];
-    const left = lo > 0 ? frames[lo - 1] : undefined;
-    if (left && right) {
-        return Math.abs(left.timeMs - timeMs) <= Math.abs(right.timeMs - timeMs) ? left : right;
-    }
-    return right ?? frames[frames.length - 1];
+    return frames[ans] ?? frames[0];
 }
 
 /** 轻量波形条，基于代理阶段提取的 100ms 峰值数组渲染。 */

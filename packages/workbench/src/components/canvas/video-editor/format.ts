@@ -78,8 +78,9 @@ export async function extractFallbackThumbnails(
         });
         if (signal?.aborted) return [];
         const realDurationMs = Math.max(1000, Math.round((video.duration || 0) * 1000) || durationMs || 1000);
-        const intervalMs = realDurationMs > 300_000 ? 3000 : realDurationMs > 60_000 ? 2000 : 1000;
-        const maxFrames = 32;
+        // 5 分钟内默认 1 秒 1 帧，超 5 分钟按 3 秒 1 帧，上限 120 帧兼顾精度与速度。
+        const intervalMs = realDurationMs > 300_000 ? 3000 : 1000;
+        const maxFrames = 120;
         const stepMs = Math.max(intervalMs, Math.ceil(realDurationMs / maxFrames));
         const thumbW = 160;
         const ratio = (video.videoHeight || 9) / Math.max(1, video.videoWidth || 16);
@@ -107,7 +108,8 @@ export async function extractFallbackThumbnails(
             });
             if (signal?.aborted) break;
             ctx.drawImage(video, 0, 0, thumbW, thumbH);
-            frames.push({ timeMs: t, url: canvas.toDataURL("image/jpeg", 0.68) });
+            const actualMs = t === 0 ? 0 : Math.round((video.currentTime || targetSec) * 1000);
+            frames.push({ timeMs: actualMs, url: canvas.toDataURL("image/jpeg", 0.68) });
             if (t === realDurationMs) break;
         }
         return frames;
