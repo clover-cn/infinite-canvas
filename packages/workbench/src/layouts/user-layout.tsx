@@ -3,6 +3,7 @@ import { refreshTrial, setTrialAccount } from "@workbench/stores/use-trial-store
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useMatch } from "react-router-dom";
+import { motion } from "motion/react";
 import { Puzzle } from "lucide-react";
 import type { PluginLayout, PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { layouts, pages } from "@infinite-canvas/plugin-sdk/builtin";
@@ -28,6 +29,9 @@ import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
 import { MobileCapture } from "@workbench/components/layout/mobile-capture";
 import { isNativeWorkbench, canOpenWorkbenchPath } from "@workbench/services/workbench-device";
 import { finishStartup } from "@workbench/startup/screen";
+
+// 路由与首屏转场统一采用近临界阻尼弹簧淡入，避免单帧硬切且不产生位移干扰。
+const PAGE_TRANSITION = { type: "spring", stiffness: 260, damping: 28, mass: 0.8 } as const;
 
 const brand = <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
     <span className="size-5 shrink-0"><img src={`${import.meta.env.BASE_URL}favicon.png`} alt="" width={20} height={20} className="size-full object-contain" /></span>星序画布
@@ -138,7 +142,18 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                 </PluginBoundary> : standard}
             </div>
             {isNativeWorkbench() && <MobileCapture/>}
-            {createPortal(children, pageRoot)}
+            {createPortal(
+                <motion.div
+                    key={pathname}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={PAGE_TRANSITION}
+                    className="h-full min-h-0 min-w-0"
+                >
+                    {children}
+                </motion.div>,
+                pageRoot,
+            )}
             <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} />}</StorageNotice>
             {!mobileWeb ? <><CanvasMcpBridge /><AgentPanel /></> : null}
         </div>

@@ -1,4 +1,5 @@
 import { History, Plus } from "lucide-react";
+import { motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { aiMediaMetadata } from "@workbench/services/ai-media-provenance";
 import { saveMediaDownload, generatedExportMessage } from "@workbench/services/save-download";
@@ -46,6 +47,8 @@ import { isNativeWorkbench, requiresGeneratedExport } from "@workbench/services/
 import { getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
 
 const COMPACT_CREATE_QUERY = "(max-width: 63.99rem)";
+// 空白欢迎页与会话流切换使用弹簧淡入，避免整屏内容单帧跳变。
+const CREATE_VIEW_TRANSITION = { type: "spring", stiffness: 260, damping: 28, mass: 0.8 } as const;
 
 function useNarrowCreateViewport() {
     const [narrow, setNarrow] = useState(() => (
@@ -547,6 +550,10 @@ export default function CreatePage() {
 
     const session = sessions.find((item) => item.id === activeSessionId);
     const blank = !agentThread && !entries.length;
+    const viewKey = blank ? "blank" : `session:${activeSessionId}`;
+    // 首屏淡入由外层路由容器承担，挂载后再由页内响应空白态与会话切换。
+    const hasMounted = useRef(false);
+    useEffect(() => { hasMounted.current = true; }, []);
     const composerProps = {
         type,
         onTypeChange: setType,
@@ -581,46 +588,54 @@ export default function CreatePage() {
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">
             <section className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)]">
-                {blank ? (compactCreate ? (
-                    <div className="relative flex min-h-0 flex-1 flex-col">
-                        <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-4 pb-4 pt-12 sm:px-6">
-                            <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-3 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
-                            <h2 className="text-balance text-center text-2xl font-semibold tracking-tight sm:text-3xl">{greeting()}，今天想要创作什么？</h2>
-                            <CreatePromptMarquee onSelect={setPrompt} />
-                        </div>
-                        <div className="shrink-0 px-3 pb-2.5 pt-1 sm:px-6 sm:pb-4">
-                            <div className="mx-auto w-full max-w-[1000px]"><CreateComposer {...composerProps} inline compact /></div>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-6 pb-10 pt-16 lg:pt-0">
-                        <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
-                        <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
-                        <CreatePromptMarquee onSelect={setPrompt} />
-                        <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
-                    </div>
-                )) : <>
-                    <div ref={feed} className={cn("thin-scrollbar min-h-0 flex-1 overflow-y-auto", compactCreate ? "px-4 pb-44 pt-5 sm:px-6 sm:pb-48" : "px-6 pb-72 pt-8 lg:px-10 lg:pt-10")}>
-                        <div className="mx-auto w-full max-w-[1000px]">
-                            <div className={cn("flex items-center justify-between gap-4", compactCreate ? "mb-6" : "mb-10")}>
-                                <h2 className="min-w-0 truncate text-[26px] font-semibold tracking-[-0.03em]">{session?.title || "新对话"}</h2>
-                                <div className="flex shrink-0 items-center gap-2">
-                                    <Button variant="outline" size="sm" onClick={createSession}><Plus data-icon="inline-start" />新建对话</Button>
-                                    <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
-                                </div>
+                <motion.div
+                    key={viewKey}
+                    initial={hasMounted.current ? { opacity: 0 } : false}
+                    animate={{ opacity: 1 }}
+                    transition={CREATE_VIEW_TRANSITION}
+                    className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+                >
+                    {blank ? (compactCreate ? (
+                        <div className="relative flex min-h-0 flex-1 flex-col">
+                            <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-4 pb-4 pt-12 sm:px-6">
+                                <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-3 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
+                                <h2 className="text-balance text-center text-2xl font-semibold tracking-tight sm:text-3xl">{greeting()}，今天想要创作什么？</h2>
+                                <CreatePromptMarquee onSelect={setPrompt} />
                             </div>
-                            {(remoteTurn || activeMediaRun) && <p role="status" className="mb-4 text-sm text-muted-foreground">{remoteTurn ? "该对话正在其他设备上生成。" : "生成中，结果会自动更新。"}</p>}
-                            {agentThread ? (
-                                <CreateAgentConversation thread={agentThread} logs={entries} actions={actions} running={agentRunning || remoteTurn} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
-                            ) : (
-                                <div className="flex flex-col gap-10">
-                                    {entries.map((log) => <CreateEntry key={log.id} log={log} actions={actions} />)}
-                                </div>
-                            )}
+                            <div className="shrink-0 px-3 pb-2.5 pt-1 sm:px-6 sm:pb-4">
+                                <div className="mx-auto w-full max-w-[1000px]"><CreateComposer {...composerProps} inline compact /></div>
+                            </div>
                         </div>
-                    </div>
-                    {composer}
-                </>}
+                    ) : (
+                        <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-6 pb-10 pt-16 lg:pt-0">
+                            <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
+                            <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
+                            <CreatePromptMarquee onSelect={setPrompt} />
+                            <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
+                        </div>
+                    )) : <>
+                        <div ref={feed} className={cn("thin-scrollbar min-h-0 flex-1 overflow-y-auto", compactCreate ? "px-4 pb-44 pt-5 sm:px-6 sm:pb-48" : "px-6 pb-72 pt-8 lg:px-10 lg:pt-10")}>
+                            <div className="mx-auto w-full max-w-[1000px]">
+                                <div className={cn("flex items-center justify-between gap-4", compactCreate ? "mb-6" : "mb-10")}>
+                                    <h2 className="min-w-0 truncate text-[26px] font-semibold tracking-[-0.03em]">{session?.title || "新对话"}</h2>
+                                    <div className="flex shrink-0 items-center gap-2">
+                                        <Button variant="outline" size="sm" onClick={createSession}><Plus data-icon="inline-start" />新建对话</Button>
+                                        <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
+                                    </div>
+                                </div>
+                                {(remoteTurn || activeMediaRun) && <p role="status" className="mb-4 text-sm text-muted-foreground">{remoteTurn ? "该对话正在其他设备上生成。" : "生成中，结果会自动更新。"}</p>}
+                                {agentThread ? (
+                                    <CreateAgentConversation thread={agentThread} logs={entries} actions={actions} running={agentRunning || remoteTurn} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
+                                ) : (
+                                    <div className="flex flex-col gap-10">
+                                        {entries.map((log) => <CreateEntry key={log.id} log={log} actions={actions} />)}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                        {composer}
+                    </>}
+                </motion.div>
             </section>
             <GenerationWorkspaceSheet
                 side="right"

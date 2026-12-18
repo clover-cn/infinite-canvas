@@ -42,7 +42,6 @@ const allTabs: SettingsTab[] = [
 function AppConfigPanel() {
     const configInputRef = useRef<HTMLInputElement>(null);
     const [view, setView] = useState<{ tabId: string; scope: PluginScope } | null>(null);
-    const open = useConfigStore((state) => state.isConfigOpen);
     const selection = useConfigStore((state) => state.configSelection);
     const config = useConfigStore((state) => state.config);
     const configModel = useConfigStore((state) => state.configModel);
@@ -52,7 +51,6 @@ function AppConfigPanel() {
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
-        if (!open) return;
         if (useConfigStore.getState().configSelection.tab !== activeId) useConfigStore.setState({ configSelection: { tab: activeId } });
         const scope = new PluginScope();
         setView({ tabId: activeId, scope });
@@ -60,7 +58,7 @@ function AppConfigPanel() {
             scope.cancel();
             void scope.close().catch((error) => console.error("[settings] view cleanup failed", error));
         };
-    }, [open, activeId]);
+    }, [activeId]);
     const scripts = useCallScriptStore((state) => state.scripts);
     const removedBuiltinIds = useCallScriptStore((state) => state.removedBuiltinIds);
     const pluginScripts = useCallScriptStore((state) => state.pluginScripts);
@@ -114,7 +112,7 @@ function AppConfigPanel() {
                 <p className="m-0 hidden pt-2 text-center text-xs leading-5 whitespace-nowrap text-(--channel-tertiary) sm:block">含密钥，请妥善保管</p>
             </div>
         </div>
-        <Tabs.Content key={activeId} value={activeId} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <Tabs.Content key={activeId} value={activeId} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200">
             {current.page ? <>
                 {configNotice ? <div className="shrink-0 px-4 pt-4">{configNotice}</div> : null}
                 {content}
@@ -168,7 +166,7 @@ export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
                         <Dialog.Title className="m-0 text-base leading-6 font-semibold">设置</Dialog.Title>
                         <Dialog.Close aria-label="关闭" className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-(--channel-tertiary) hover:bg-muted hover:text-foreground"><X aria-hidden className="size-4" /></Dialog.Close>
                     </header>
-                    {isConfigOpen && <AppConfigPanel />}
+                    <AppConfigPanel />
                 </Dialog.Content>
             </Dialog.Overlay>
         </Dialog.Portal>
