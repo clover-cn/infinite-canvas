@@ -39,13 +39,21 @@ if (syncMobile || syncDesktop) {
 
     if (syncMobile) {
         tasks.push((async () => {
-            const [launcherIcon, startIcon] = await Promise.all([
+            const backgroundSource = sharp(fileURLToPath(new URL("assets/background.png", root)));
+            const foregroundSource = sharp(fileURLToPath(new URL("assets/foreground.png", root)));
+            const [launcherIcon, startIcon, harmonyAppIcon, harmonyBackground, harmonyForeground] = await Promise.all([
                 source.clone().resize(512, 512, resizeOptions).png().toBuffer(),
                 source.clone().resize(128, 128, resizeOptions).png().toBuffer(),
+                // 鸿蒙单层图与分层背景图要求 1024×1024 方角无透明像素；前景图保持 1024×1024 透明通道。
+                source.clone().resize(1024, 1024, { fit: "cover" }).removeAlpha().png().toBuffer(),
+                backgroundSource.resize(1024, 1024, { fit: "cover" }).removeAlpha().png().toBuffer(),
+                foregroundSource.resize(1024, 1024, resizeOptions).png().toBuffer(),
             ]);
             await Promise.all([
                 writeFile(new URL("apps/mobile/android/app/src/main/res/mipmap-nodpi/app_logo.png", root), launcherIcon),
-                writeFile(new URL("apps/mobile/harmony/AppScope/resources/base/media/app_logo.png", root), launcherIcon),
+                writeFile(new URL("apps/mobile/harmony/AppScope/resources/base/media/app_icon.png", root), harmonyAppIcon),
+                writeFile(new URL("apps/mobile/harmony/AppScope/resources/base/media/background.png", root), harmonyBackground),
+                writeFile(new URL("apps/mobile/harmony/AppScope/resources/base/media/foreground.png", root), harmonyForeground),
                 writeFile(new URL("apps/mobile/harmony/entry/src/main/resources/base/media/app_start_icon.png", root), startIcon),
             ]);
         })());
