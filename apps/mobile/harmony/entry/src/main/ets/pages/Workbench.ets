@@ -4,6 +4,7 @@ import { KeyboardAvoidMode, window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { webview, WebNetErrorList } from '@kit.ArkWeb';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { HuaweiLoginSheet } from '../HuaweiLoginSheet';
 import { nativeCapture } from '../NativeCapture';
 import { generationNotice } from '../GenerationNotice';
 import { NativeHttp } from '../NativeHttp';
@@ -43,6 +44,28 @@ class MarketUpdate {
   market(action: string, id: string): void { this.run(action, id); }
 }
 
+class HuaweiAuthBridge {
+  private readonly run: (id: string, optionsJson: string) => void;
+  constructor(run: (id: string, optionsJson: string) => void) { this.run = run; }
+  login(id: string, optionsJson?: string): void { this.run(id, optionsJson ?? ''); }
+}
+
+interface HuaweiLoginOptions {
+  inviteRequired?: boolean;
+  inviteCode?: string;
+  hint?: string;
+}
+
+interface HuaweiLoginResult {
+  id: string;
+  ok: boolean;
+  code?: string;
+  inviteCode?: string;
+  switchToEmail?: boolean;
+  cancelled?: boolean;
+  error?: string;
+}
+
 interface WorkbenchDevice {
   formFactor: string;
   platform: string;
@@ -76,11 +99,18 @@ const contentTypes = new Map<string, string>()
 @Component
 struct Workbench {
   @State private barBackground: string = '#0a0a0a';
-  private darkBars: boolean = true;
+  @State private darkBars: boolean = true;
+  @State private huaweiLoginRequestId: string = '';
+  @State private huaweiInviteRequired: boolean = false;
+  @State private huaweiInviteCode: string = '';
+  @State private huaweiLoginHint: string = '';
   private mainWindow: window.Window | undefined = undefined;
   private appearance: NativeAppearance = new NativeAppearance((value: string) => this.updateAppearance(value));
   private lanScanner: LanScanner = new LanScanner(() => { void this.scanLanPairing(); });
   private marketUpdate: MarketUpdate = new MarketUpdate((action: string, id: string) => { void this.runMarketUpdate(action, id); });
+  private huaweiAuth: HuaweiAuthBridge = new HuaweiAuthBridge((id: string, optionsJson: string) => {
+    this.openHuaweiLoginSheet(id, optionsJson);
+  });
   private marketAvailable: boolean = false;
   private appInfo: bundleManager.BundleInfo | undefined = undefined;
   private scanning: boolean = false;
@@ -179,6 +209,49 @@ struct Workbench {
   private attachMarketUpdate(): void {
     try { this.controller.registerJavaScriptProxy(this.marketUpdate, 'CanvasNativeUpdate', ['market'], [], APPEARANCE_PERMISSION); }
     catch (_) { console.error('应用市场更新入口初始化失败'); }
+  }
+
+  private async dispatchHuaweiLoginResult(result: HuaweiLoginResult): Promise<void> {
+    try {
+      if (this.controller.getUrl().startsWith(PREVIEW_ORIGIN)) {
+        await this.controller.runJavaScript(
+          "window.dispatchEvent(new CustomEvent('canvas-huawei-login',{detail:" + JSON.stringify(JSON.stringify(result)) + '}))'
+        );
+      }
+    } catch (_) {
+      // 页面关闭后丢弃登录结果。
+    }
+  }
+
+  private openHuaweiLoginSheet(id: string, optionsJson: string): void {
+    if (!/^[0-9a-f-]{36}$/.test(id)) return;
+    if (this.huaweiLoginRequestId) {
+      const previousId = this.huaweiLoginRequestId;
+      void this.dispatchHuaweiLoginResult({ id: previousId, ok: false, cancelled: true });
+    }
+    let options: HuaweiLoginOptions = {};
+    if (optionsJson) {
+      try {
+        options = JSON.parse(optionsJson) as HuaweiLoginOptions;
+      } catch (_) {
+        options = {};
+      }
+    }
+    this.huaweiInviteRequired = Boolean(options.inviteRequired);
+    this.huaweiInviteCode = typeof options.inviteCode === 'string' ? options.inviteCode : '';
+    this.huaweiLoginHint = typeof options.hint === 'string' ? options.hint : '';
+    this.huaweiLoginRequestId = id;
+  }
+
+  private finishHuaweiLoginSheet(result: HuaweiLoginResult): void {
+    this.huaweiLoginRequestId = '';
+    this.huaweiLoginHint = '';
+    void this.dispatchHuaweiLoginResult(result);
+  }
+
+  private attachHuaweiAuth(): void {
+    try { this.controller.registerJavaScriptProxy(this.huaweiAuth, 'CanvasNativeHuaweiAuth', ['login'], [], APPEARANCE_PERMISSION); }
+    catch (_) { console.error('华为账号登录入口初始化失败'); }
   }
 
   private attachDownloads(): void {
@@ -325,6 +398,10 @@ struct Workbench {
   }
 
   onBackPress(): boolean {
+    if (this.huaweiLoginRequestId) {
+      this.finishHuaweiLoginSheet({ id: this.huaweiLoginRequestId, ok: false, cancelled: true });
+      return true;
+    }
     try {
       if (!this.controller.accessBackward()) return false;
       this.controller.backward();
@@ -348,7 +425,7 @@ struct Workbench {
     }
     this.mainWindow = undefined;
     nativeCapture.connect();
-    for (const name of ['CanvasCapture', 'CanvasGeneration', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate', 'CanvasNativeVideoEditor']) {
+    for (const name of ['CanvasCapture', 'CanvasGeneration', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate', 'CanvasNativeHuaweiAuth', 'CanvasNativeVideoEditor']) {
       try { this.controller.deleteJavaScriptRegister(name); } catch {
         // Web 组件可能已释放。
       }
@@ -384,6 +461,7 @@ struct Workbench {
           this.attachAppearance();
           this.attachLanScanner();
           this.attachMarketUpdate();
+          this.attachHuaweiAuth();
           this.attachPluginWorker();
           this.attachDownloads();
           this.attachVideoEditor();
@@ -411,6 +489,24 @@ struct Workbench {
         .width('100%')
         .height('100%')
         .backgroundColor(this.barBackground)
+
+      if (this.huaweiLoginRequestId) {
+        HuaweiLoginSheet({
+          darkMode: this.darkBars,
+          showInviteInput: this.huaweiInviteRequired,
+          initialInviteCode: this.huaweiInviteCode,
+          hintMessage: this.huaweiLoginHint,
+          onSuccess: (code: string, inviteCode: string) => {
+            this.finishHuaweiLoginSheet({ id: this.huaweiLoginRequestId, ok: true, code, inviteCode });
+          },
+          onSwitchToEmail: () => {
+            this.finishHuaweiLoginSheet({ id: this.huaweiLoginRequestId, ok: false, switchToEmail: true });
+          },
+          onCancel: () => {
+            this.finishHuaweiLoginSheet({ id: this.huaweiLoginRequestId, ok: false, cancelled: true });
+          }
+        })
+      }
     }
     .width('100%')
     .height('100%')

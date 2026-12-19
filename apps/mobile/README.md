@@ -54,3 +54,21 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=de
 ```
 
 在鸿蒙工程目录运行上述命令。构建产物位于 `entry/build/default/outputs/default/`。
+
+### 华为账号登录配置
+
+鸿蒙端按华为账号开放登录 UX 规范，在原生层提供基于 `@kit.AccountKit` 官方 `LoginWithHuaweiIDButton`（`LoginType.ID`，个人开发者可用、无需手机号权限）的登录面板，并内置《华为账号用户认证协议》勾选校验与浅深色协议页查看，下方支持切换邮箱密码登录。打包前需完成以下两项配置：
+
+1. 在华为 AppGallery Connect 控制台为应用开通「华为账号服务（Account Kit）」并配置对应调试/发布证书指纹；
+2. 在 `apps/mobile/harmony/entry/src/main/module.json5` 的 `module` 字段下添加 `metadata`（将 `client_id` 替换为 AGC 控制台中的实际应用 Client ID）：
+
+```json5
+"metadata": [
+  {
+    "name": "client_id",
+    "value": "你的_AGC_Client_ID"
+  }
+]
+```
+
+同时在云服务 `.env` 中填写相同的 `CLOUD_HUAWEI_CLIENT_ID` 与 `CLOUD_HUAWEI_CLIENT_SECRET`。

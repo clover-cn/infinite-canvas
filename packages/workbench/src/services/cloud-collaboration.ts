@@ -6,15 +6,17 @@ import { PeerMesh } from "./peer-mesh";
 import { lanMediaReferences, lanSyncCollectionSchema } from "@infinite-canvas/shared/lan-sync";
 import {
     cloudCipherBytes,
+    cloudEmailCodeSchema,
+    cloudEmailSchema,
+    cloudPasswordSchema,
     cloudResetGeneration,
     cloudResetMessage,
-    cloudPasswordSchema,
-    cloudUsernameSchema,
     formatCloudInviteCode,
-    normalizeCloudUsername,
+    normalizeCloudEmail,
     parseCloudInviteCode,
     type CloudAccountInfo,
     type CloudAvailability,
+    type CloudEmailCodePurpose,
     type CloudLimits,
     type CloudWorkspaceKind,
     type CloudWorkspaceStatus,
@@ -25,23 +27,17 @@ import { cloudServerAddress } from "./cloud-runtime";
 import {
     aesGcmDecrypt,
     aesGcmEncrypt,
-    computeRecoveryVerifier,
     decryptAccountPrivateKey,
     decryptInviteBundle,
     deriveEpochDataKeys,
     deriveWorkspaceSlotKey,
     encryptInviteBundle,
-    ensureOpaqueReady,
     fromBase64Url,
-    generateAccountKeyMaterial,
+    fromHex,
     importAccountPrivateKey,
-    normalizeRecoveryKey,
     randomBytesWeb,
-    rewrapAccountKeyForRecovery,
     toBase64Url,
     toHex,
-    unwrapAccountKeyWithExportKey,
-    unwrapAccountKeyWithRecovery,
     unwrapWorkspaceKey,
     wrapWorkspaceKeyForMember,
 } from "./cloud-crypto";
@@ -70,7 +66,7 @@ type AuthResponse = {
     accessExpiresAt: string;
     refreshToken: string;
     sessionExpiresAt: string;
-    encryptedAccountKey: string;
+    accountKeyHex: string;
     encryptedPrivateKey: string;
 };
 
@@ -122,78 +118,19 @@ export async function checkCloudAvailability(signal?: AbortSignal) {
     return (await readCloudAvailability(signal)).enabled;
 }
 
-export async function registerCloudAccountDirect(username: string, password: string, inviteCode?: string): Promise<{ session: CloudAccountSession; recoveryKey: string }> {
+export async function sendEmailCodeDirect(email: string, purpose: CloudEmailCodePurpose, inviteCode?: string): Promise<{ expiresInSeconds: number; cooldownSeconds: number }> {
     const address = cloudServerAddress();
     if (!address) throw new Error("此版本未配置云服务地址。");
-    const validName = cloudUsernameSchema.parse(username);
-    cloudPasswordSchema.parse(password);
-    const opaque = await ensureOpaqueReady();
-    const started = opaque.client.startRegistration({ password });
-    const step1 = await callPublic<{ challengeId: string; registrationResponse: string }>(
-        address,
-        "/auth/register/start",
-        "POST",
-        {
-            username: validName,
-            registrationRequest: started.registrationRequest,
-            ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
-        },
-    );
-    const finished = opaque.client.finishRegistration({
-        password,
-        registrationResponse: step1.registrationResponse,
-        clientRegistrationState: started.clientRegistrationState,
+    const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+    return callPublic<{ expiresInSeconds: number; cooldownSeconds: number }>(address, "/auth/email/send", "POST", {
+        email: normalized,
+        purpose,
+        ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
     });
-    const material = await generateAccountKeyMaterial(finished.exportKey);
-    const auth = await callPublic<AuthResponse>(address, "/auth/register/finish", "POST", {
-        challengeId: step1.challengeId,
-        registrationRecord: finished.registrationRecord,
-        encryptedAccountKey: material.encryptedAccountKey,
-        recoveryEncryptedAccountKey: material.recoveryEncryptedAccountKey,
-        recoveryVerifier: material.recoveryVerifier,
-        publicKey: material.publicKey,
-        encryptedPrivateKey: material.encryptedPrivateKey,
-    });
-    return {
-        recoveryKey: material.recoveryKey,
-        session: {
-            address,
-            account: auth.account,
-            accessToken: auth.accessToken,
-            accessExpiresAt: auth.accessExpiresAt,
-            refreshToken: auth.refreshToken,
-            sessionExpiresAt: auth.sessionExpiresAt,
-            accountKeyHex: material.accountKeyHex,
-            privateKeyPkcs8B64: material.privateKeyPkcs8B64,
-        },
-    };
 }
 
-export async function loginCloudAccountDirect(username: string, password: string): Promise<CloudAccountSession> {
-    const address = cloudServerAddress();
-    if (!address) throw new Error("此版本未配置云服务地址。");
-    const validName = cloudUsernameSchema.parse(username);
-    cloudPasswordSchema.parse(password);
-    const opaque = await ensureOpaqueReady();
-    const started = opaque.client.startLogin({ password });
-    const step1 = await callPublic<{ challengeId: string; loginResponse: string }>(
-        address,
-        "/auth/login/start",
-        "POST",
-        { username: validName, startLoginRequest: started.startLoginRequest },
-    );
-    const finished = opaque.client.finishLogin({
-        clientLoginState: started.clientLoginState,
-        loginResponse: step1.loginResponse,
-        password,
-    });
-    if (!finished) throw new Error("用户名或密码不正确。");
-    const auth = await callPublic<AuthResponse>(address, "/auth/login/finish", "POST", {
-        challengeId: step1.challengeId,
-        finishLoginRequest: finished.finishLoginRequest,
-    });
-    const accountKey = await unwrapAccountKeyWithExportKey(finished.exportKey, auth.encryptedAccountKey);
-    const privateKeyPkcs8B64 = await decryptAccountPrivateKey(accountKey, auth.encryptedPrivateKey);
+async function toAccountSession(address: string, auth: AuthResponse): Promise<CloudAccountSession> {
+    const privateKeyPkcs8B64 = await decryptAccountPrivateKey(fromHex(auth.accountKeyHex), auth.encryptedPrivateKey);
     return {
         address,
         account: auth.account,
@@ -201,59 +138,74 @@ export async function loginCloudAccountDirect(username: string, password: string
         accessExpiresAt: auth.accessExpiresAt,
         refreshToken: auth.refreshToken,
         sessionExpiresAt: auth.sessionExpiresAt,
-        accountKeyHex: toHex(accountKey),
+        accountKeyHex: auth.accountKeyHex,
         privateKeyPkcs8B64,
     };
 }
 
-export async function recoverCloudPasswordDirect(username: string, recoveryKeyInput: string, newPassword: string): Promise<{ session: CloudAccountSession; recoveryKey: string }> {
+export async function registerCloudAccountDirect(email: string, code: string, password: string, inviteCode?: string): Promise<CloudAccountSession> {
     const address = cloudServerAddress();
     if (!address) throw new Error("此版本未配置云服务地址。");
-    const validName = cloudUsernameSchema.parse(username);
-    const cleanRecovery = normalizeRecoveryKey(recoveryKeyInput);
+    const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+    const validCode = cloudEmailCodeSchema.parse(code);
+    cloudPasswordSchema.parse(password);
+    const auth = await callPublic<AuthResponse>(address, "/auth/register", "POST", {
+        email: normalized,
+        code: validCode,
+        password,
+        ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
+    });
+    return toAccountSession(address, auth);
+}
+
+export async function loginCloudAccountDirect(email: string, password: string): Promise<CloudAccountSession> {
+    const address = cloudServerAddress();
+    if (!address) throw new Error("此版本未配置云服务地址。");
+    const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+    cloudPasswordSchema.parse(password);
+    const auth = await callPublic<AuthResponse>(address, "/auth/login", "POST", {
+        email: normalized,
+        password,
+    });
+    return toAccountSession(address, auth);
+}
+
+export async function resetCloudPasswordDirect(email: string, code: string, newPassword: string): Promise<CloudAccountSession> {
+    const address = cloudServerAddress();
+    if (!address) throw new Error("此版本未配置云服务地址。");
+    const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+    const validCode = cloudEmailCodeSchema.parse(code);
     cloudPasswordSchema.parse(newPassword);
-    const opaque = await ensureOpaqueReady();
-    const started = opaque.client.startRegistration({ password: newPassword });
-    const verifier = await computeRecoveryVerifier(cleanRecovery);
-    const step1 = await callPublic<{
-        challengeId: string;
-        registrationResponse: string;
-        recoveryEncryptedAccountKey: string;
-        publicKey: string;
-        encryptedPrivateKey: string;
-    }>(address, "/auth/recover/start", "POST", {
-        username: normalizeCloudUsername(validName),
-        recoveryVerifier: verifier,
-        registrationRequest: started.registrationRequest,
+    const auth = await callPublic<AuthResponse>(address, "/auth/password/reset", "POST", {
+        email: normalized,
+        code: validCode,
+        newPassword,
     });
-    const accountKey = await unwrapAccountKeyWithRecovery(cleanRecovery, step1.recoveryEncryptedAccountKey);
-    const privateKeyPkcs8B64 = await decryptAccountPrivateKey(accountKey, step1.encryptedPrivateKey);
-    const finished = opaque.client.finishRegistration({
-        password: newPassword,
-        registrationResponse: step1.registrationResponse,
-        clientRegistrationState: started.clientRegistrationState,
+    return toAccountSession(address, auth);
+}
+
+export async function loginWithHuaweiDirect(authorizationCode: string, inviteCode?: string): Promise<CloudAccountSession> {
+    const address = cloudServerAddress();
+    if (!address) throw new Error("此版本未配置云服务地址。");
+    const trimmed = authorizationCode.trim();
+    if (!trimmed) throw new Error("未获取到华为账号授权码。");
+    const auth = await callPublic<AuthResponse>(address, "/auth/huawei/login", "POST", {
+        authorizationCode: trimmed,
+        ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
     });
-    const rewrapped = await rewrapAccountKeyForRecovery(finished.exportKey, accountKey);
-    const auth = await callPublic<AuthResponse>(address, "/auth/recover/finish", "POST", {
-        challengeId: step1.challengeId,
-        registrationRecord: finished.registrationRecord,
-        encryptedAccountKey: rewrapped.encryptedAccountKey,
-        recoveryEncryptedAccountKey: rewrapped.recoveryEncryptedAccountKey,
-        recoveryVerifier: rewrapped.recoveryVerifier,
-    });
-    return {
-        recoveryKey: rewrapped.recoveryKey,
-        session: {
-            address,
-            account: auth.account,
-            accessToken: auth.accessToken,
-            accessExpiresAt: auth.accessExpiresAt,
-            refreshToken: auth.refreshToken,
-            sessionExpiresAt: auth.sessionExpiresAt,
-            accountKeyHex: toHex(accountKey),
-            privateKeyPkcs8B64,
-        },
-    };
+    return toAccountSession(address, auth);
+}
+
+export async function sendBindEmailCodeDirect(bridge: CloudAuthBridge, email: string): Promise<{ expiresInSeconds: number; cooldownSeconds: number }> {
+    const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+    return callCloudAuth<{ expiresInSeconds: number; cooldownSeconds: number }>(bridge, "/auth/email/bind/send", "POST", { email: normalized });
+}
+
+export async function verifyBindEmailCodeDirect(bridge: CloudAuthBridge, email: string, code: string, password: string): Promise<{ account: CloudAccountInfo }> {
+    const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+    const validCode = cloudEmailCodeSchema.parse(code);
+    cloudPasswordSchema.parse(password);
+    return callCloudAuth<{ account: CloudAccountInfo }>(bridge, "/auth/email/bind/verify", "POST", { email: normalized, code: validCode, password });
 }
 
 export async function logoutCloudAccountDirect(session: CloudAccountSession) {

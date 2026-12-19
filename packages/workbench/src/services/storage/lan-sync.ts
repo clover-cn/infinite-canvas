@@ -11,6 +11,7 @@ import {
     cloudResetMessage,
     type CloudAccountInfo,
     type CloudAvailability,
+    type CloudEmailCodePurpose,
     type CloudPhase,
     type CloudSyncStage,
     type CloudWorkspaceKind,
@@ -63,11 +64,15 @@ import {
     leaveCloudWorkspaceDirect,
     listCloudWorkspacesDirect,
     loginCloudAccountDirect,
+    loginWithHuaweiDirect,
     logoutCloudAccountDirect,
-    recoverCloudPasswordDirect,
     redeemCloudInviteDirect,
     registerCloudAccountDirect,
+    resetCloudPasswordDirect,
     revokeCloudMemberDirect,
+    sendBindEmailCodeDirect,
+    sendEmailCodeDirect,
+    verifyBindEmailCodeDirect,
     type CloudAccountSession,
     type CloudAuthBridge,
 } from "../cloud-collaboration";
@@ -366,8 +371,13 @@ export function receiveLocalLanState(state: LocalLanState) {
 
 async function requestLocalApi<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
-    const data = await response.json().catch(() => null) as (T & { message?: string }) | null;
-    if (!response.ok) throw new Error(data?.message || "操作失败，请重试。");
+    const data = await response.json().catch(() => null) as (T & { message?: string; code?: string; retryAfterMs?: number }) | null;
+    if (!response.ok) {
+        if (data?.code || data?.retryAfterMs !== undefined) {
+            throw new CloudSyncError(response.status, data.message || "操作失败，请重试。", data.code, data.retryAfterMs);
+        }
+        throw new Error(data?.message || "操作失败，请重试。");
+    }
     return data as T;
 }
 
@@ -558,38 +568,19 @@ async function applyBrowserAccountSession(session: CloudAccountSession) {
         cloudAccountSession = { ...session, loginId: crypto.randomUUID() };
         await directory.setItem(cloudAccountStorageKey, cloudAccountSession);
     });
-    cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    try {
+        cloudWorkspaces = await listCloudWorkspacesDirect(authBridge);
+    } catch (error) {
+        // 云端协同关闭（503）时不阻断账号登录与注册，工作区列表保持为空。
+        if (error instanceof CloudSyncError && error.status === 503) cloudWorkspaces = [];
+        else throw error;
+    }
     cloudWorkspaceDetail = undefined;
     cloudWorkspaceClient = undefined;
     publish(current ? status.phase : "idle");
 }
 
-export async function registerCloudAccount(username: string, password: string, inviteCode?: string) {
-    if (localMode) {
-        const result = await requestLocalApi<{ recoveryKey: string; state: LocalLanState }>("/api/lan/cloud/register", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ username, password, ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}) }),
-        });
-        receiveLocalLanState(result.state);
-        return { recoveryKey: result.recoveryKey };
-    }
-    const { session, recoveryKey } = await registerCloudAccountDirect(username, password, inviteCode);
-    await applyBrowserAccountSession(session);
-    return { recoveryKey };
-}
-
-export async function loginCloudAccount(username: string, password: string) {
-    if (localMode) {
-        await requestLocalCloud("/login", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ username, password }),
-        });
-        return;
-    }
-    const session = await loginCloudAccountDirect(username, password);
-    await applyBrowserAccountSession(session);
+async function autoConnectPersonalWorkspace() {
     const personal = cloudWorkspaces.find((item) => item.kind === "personal");
     if (personal && !cloudHasLegacyPairing && current?.kind !== "lan") {
         await connectCloudWorkspace(personal.id).catch((error) => {
@@ -598,19 +589,92 @@ export async function loginCloudAccount(username: string, password: string) {
     }
 }
 
-export async function recoverCloudPassword(username: string, recoveryKey: string, newPassword: string) {
+export async function sendCloudEmailCode(email: string, purpose: CloudEmailCodePurpose, inviteCode?: string) {
     if (localMode) {
-        const result = await requestLocalApi<{ recoveryKey: string; state: LocalLanState }>("/api/lan/cloud/recover", {
+        return requestLocalApi<{ expiresInSeconds: number; cooldownSeconds: number }>("/api/lan/cloud/email/send", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ username, recoveryKey, newPassword }),
+            body: JSON.stringify({ email, purpose, ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}) }),
         });
-        receiveLocalLanState(result.state);
-        return { recoveryKey: result.recoveryKey };
     }
-    const { session, recoveryKey: nextRecoveryKey } = await recoverCloudPasswordDirect(username, recoveryKey, newPassword);
+    return sendEmailCodeDirect(email, purpose, inviteCode);
+}
+
+export async function registerCloudAccount(email: string, code: string, password: string, inviteCode?: string) {
+    if (localMode) {
+        await requestLocalCloud("/register", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email, code, password, ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}) }),
+        });
+        return;
+    }
+    const session = await registerCloudAccountDirect(email, code, password, inviteCode);
     await applyBrowserAccountSession(session);
-    return { recoveryKey: nextRecoveryKey };
+}
+
+export async function loginCloudAccount(email: string, password: string) {
+    if (localMode) {
+        await requestLocalCloud("/login", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email, password }),
+        });
+        return;
+    }
+    const session = await loginCloudAccountDirect(email, password);
+    await applyBrowserAccountSession(session);
+    await autoConnectPersonalWorkspace();
+}
+
+export async function resetCloudPassword(email: string, code: string, newPassword: string) {
+    if (localMode) {
+        await requestLocalCloud("/password/reset", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email, code, newPassword }),
+        });
+        return;
+    }
+    const session = await resetCloudPasswordDirect(email, code, newPassword);
+    await applyBrowserAccountSession(session);
+    await autoConnectPersonalWorkspace();
+}
+
+export async function loginCloudWithHuawei(authorizationCode: string, inviteCode?: string) {
+    if (localMode) {
+        throw new Error("当前端不支持华为账号登录，请使用邮箱密码登录。");
+    }
+    const session = await loginWithHuaweiDirect(authorizationCode, inviteCode);
+    await applyBrowserAccountSession(session);
+    await autoConnectPersonalWorkspace();
+}
+
+export async function sendCloudBindEmailCode(email: string) {
+    if (localMode) {
+        return requestLocalApi<{ expiresInSeconds: number; cooldownSeconds: number }>("/api/lan/cloud/email/bind/send", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email }),
+        });
+    }
+    return sendBindEmailCodeDirect(authBridge, email);
+}
+
+export async function verifyCloudBindEmailCode(email: string, code: string, password: string) {
+    if (localMode) {
+        await requestLocalCloud("/email/bind/verify", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email, code, password }),
+        });
+        return;
+    }
+    const { account } = await verifyBindEmailCodeDirect(authBridge, email, code, password);
+    if (cloudAccountSession) {
+        await authBridge.updateSession({ ...cloudAccountSession, account });
+        publish(status.phase);
+    }
 }
 
 export async function logoutCloudAccount() {

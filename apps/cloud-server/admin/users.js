@@ -30,6 +30,7 @@ export function setupUsersAdmin(request, getSession) {
     const searchInput = $("user-search-input");
     const inviteForm = $("reg-invite-form");
     const inviteNote = $("reg-invite-note");
+    const registrationToggle = $("users-registration-enabled");
     const quotaPanel = $("user-quota-panel");
     const quotaForm = $("user-quota-form");
     const quotaMiB = $("user-quota-mib");
@@ -77,6 +78,7 @@ export function setupUsersAdmin(request, getSession) {
             card.append(element("h2", title), element("strong", value), element("small", note));
             return card;
         }));
+        registrationToggle.checked = Boolean(registrationEnabled);
 
         // 有效一次性注册码列表
         const inviteList = $("reg-invite-list");
@@ -107,7 +109,11 @@ export function setupUsersAdmin(request, getSession) {
         for (const user of users) {
             const tr = document.createElement("tr");
             const nameCell = document.createElement("td");
-            nameCell.append(element("strong", user.username), document.createElement("br"), element("small", `注册于 ${formatTime(user.createdAt)}`, "hint"));
+            const metaParts = [];
+            if (user.email && user.email !== user.username) metaParts.push(user.email);
+            if (user.huaweiLinked) metaParts.push("华为账号");
+            metaParts.push(`注册于 ${formatTime(user.createdAt)}`);
+            nameCell.append(element("strong", user.username), document.createElement("br"), element("small", metaParts.join(" · "), "hint"));
 
             const statusBadge = element("span", user.disabled ? "已禁用" : "正常", user.disabled ? "badge badge-danger" : "badge badge-ok");
             const statusCell = document.createElement("td");
@@ -246,6 +252,22 @@ export function setupUsersAdmin(request, getSession) {
         void load(searchInput.value.trim());
     });
 
+    registrationToggle.addEventListener("change", async () => {
+        const next = registrationToggle.checked;
+        registrationToggle.disabled = true;
+        const result = await mutate(
+            () => request("users/registration", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ registrationEnabled: next }),
+            }),
+            "reg-invite-message",
+            next ? "已开放公开账号注册。" : "已关闭公开账号注册，新用户需使用一次性注册码。",
+        );
+        registrationToggle.disabled = false;
+        if (!result) registrationToggle.checked = !next;
+    });
+
     inviteForm.addEventListener("submit", async (event) => {
         event.preventDefault();
         const result = await mutate(
@@ -259,6 +281,8 @@ export function setupUsersAdmin(request, getSession) {
         );
         if (result?.invite?.code) {
             inviteNote.value = "";
+            registrationToggle.checked = false;
+            registrationToggle.disabled = false;
             $("reg-invite-issued").hidden = false;
             $("reg-invite-code").value = result.invite.code;
         }
@@ -402,6 +426,8 @@ export function setupUsersAdmin(request, getSession) {
             latestData = null;
             searchInput.value = "";
             inviteNote.value = "";
+            registrationToggle.checked = false;
+            registrationToggle.disabled = false;
             $("reg-invite-issued").hidden = true;
             $("reg-invite-code").value = "";
             closeQuotaEditor();

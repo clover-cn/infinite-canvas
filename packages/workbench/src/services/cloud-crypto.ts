@@ -1,13 +1,5 @@
-import * as opaqueModule from "@serenity-kit/opaque";
-
-const opaque = (opaqueModule as unknown as { default?: typeof opaqueModule }).default ?? opaqueModule;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-export async function ensureOpaqueReady() {
-    await opaque.ready;
-    return opaque;
-}
 
 export function toHex(data: ArrayBuffer | Uint8Array): string {
     const view = data instanceof Uint8Array ? data : new Uint8Array(data);
@@ -41,21 +33,6 @@ export function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
 
 export function randomBytesWeb(length: number): Uint8Array<ArrayBuffer> {
     return crypto.getRandomValues(new Uint8Array(new ArrayBuffer(length)));
-}
-
-export function normalizeRecoveryKey(input: string): string {
-    const clean = input.replace(/[\s-]+/g, "").toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(clean)) throw new Error("请输入完整的 64 位紧急恢复密钥。");
-    return clean;
-}
-
-export function formatRecoveryKey(hex64: string): string {
-    return hex64.match(/.{1,8}/g)?.join("-") ?? hex64;
-}
-
-async function sha256Hex(text: string): Promise<string> {
-    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(text));
-    return toHex(digest);
 }
 
 export async function hkdf32(ikm: Uint8Array<ArrayBuffer>, salt: string, info: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -92,79 +69,6 @@ export async function aesGcmDecrypt(keyBytes: Uint8Array<ArrayBuffer>, encoded: 
     const out = new Uint8Array(new ArrayBuffer(plain.byteLength));
     out.set(new Uint8Array(plain));
     return out;
-}
-
-export async function computeRecoveryVerifier(recoveryKeyHex: string): Promise<string> {
-    return sha256Hex(`infinite-canvas:recovery-verifier:v1:${normalizeRecoveryKey(recoveryKeyHex)}`);
-}
-
-async function wrapAccountKeyWithExportKey(exportKey: string, accountKey: Uint8Array<ArrayBuffer>) {
-    const encoded = encoder.encode(exportKey);
-    const ikm = new Uint8Array(new ArrayBuffer(encoded.byteLength));
-    ikm.set(encoded);
-    const wrapKey = await hkdf32(ikm, "infinite-canvas:export-key:v1", "account-key-wrap");
-    return aesGcmEncrypt(wrapKey, accountKey, "account-key:password");
-}
-
-export async function unwrapAccountKeyWithExportKey(exportKey: string, encryptedAccountKey: string): Promise<Uint8Array<ArrayBuffer>> {
-    const encoded = encoder.encode(exportKey);
-    const ikm = new Uint8Array(new ArrayBuffer(encoded.byteLength));
-    ikm.set(encoded);
-    const wrapKey = await hkdf32(ikm, "infinite-canvas:export-key:v1", "account-key-wrap");
-    return aesGcmDecrypt(wrapKey, encryptedAccountKey, "account-key:password");
-}
-
-async function wrapAccountKeyWithRecovery(recoveryKeyHex: string, accountKey: Uint8Array<ArrayBuffer>) {
-    const wrapKey = await hkdf32(fromHex(normalizeRecoveryKey(recoveryKeyHex)), "infinite-canvas:recovery-wrap:v1", "account-key-wrap");
-    return aesGcmEncrypt(wrapKey, accountKey, "account-key:recovery");
-}
-
-export async function unwrapAccountKeyWithRecovery(recoveryKeyHex: string, encryptedAccountKey: string): Promise<Uint8Array<ArrayBuffer>> {
-    const wrapKey = await hkdf32(fromHex(normalizeRecoveryKey(recoveryKeyHex)), "infinite-canvas:recovery-wrap:v1", "account-key-wrap");
-    return aesGcmDecrypt(wrapKey, encryptedAccountKey, "account-key:recovery");
-}
-
-/** 为新注册账号生成账户主密钥、紧急恢复密钥与 ECDH P-256 密钥对并完成封套。 */
-export async function generateAccountKeyMaterial(exportKey: string) {
-    const accountKey = randomBytesWeb(32);
-    const recoveryKeyHex = toHex(randomBytesWeb(32));
-    const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
-    const spki = new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey));
-    const pkcs8Raw = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
-    const pkcs8 = new Uint8Array(new ArrayBuffer(pkcs8Raw.byteLength));
-    pkcs8.set(pkcs8Raw);
-    const [encryptedAccountKey, recoveryEncryptedAccountKey, recoveryVerifier, encryptedPrivateKey] = await Promise.all([
-        wrapAccountKeyWithExportKey(exportKey, accountKey),
-        wrapAccountKeyWithRecovery(recoveryKeyHex, accountKey),
-        computeRecoveryVerifier(recoveryKeyHex),
-        aesGcmEncrypt(accountKey, pkcs8, "account-private-key:v1"),
-    ]);
-    return {
-        accountKeyHex: toHex(accountKey),
-        recoveryKey: formatRecoveryKey(recoveryKeyHex),
-        publicKey: toBase64Url(spki),
-        privateKeyPkcs8B64: toBase64Url(pkcs8),
-        encryptedAccountKey,
-        recoveryEncryptedAccountKey,
-        recoveryVerifier,
-        encryptedPrivateKey,
-    };
-}
-
-/** 密码恢复时保留原 accountKey，用新密码的 exportKey 和新恢复密钥重新封套。 */
-export async function rewrapAccountKeyForRecovery(exportKey: string, accountKey: Uint8Array<ArrayBuffer>) {
-    const nextRecoveryHex = toHex(randomBytesWeb(32));
-    const [encryptedAccountKey, recoveryEncryptedAccountKey, recoveryVerifier] = await Promise.all([
-        wrapAccountKeyWithExportKey(exportKey, accountKey),
-        wrapAccountKeyWithRecovery(nextRecoveryHex, accountKey),
-        computeRecoveryVerifier(nextRecoveryHex),
-    ]);
-    return {
-        recoveryKey: formatRecoveryKey(nextRecoveryHex),
-        encryptedAccountKey,
-        recoveryEncryptedAccountKey,
-        recoveryVerifier,
-    };
 }
 
 export async function decryptAccountPrivateKey(accountKey: Uint8Array<ArrayBuffer>, encryptedPrivateKey: string): Promise<string> {

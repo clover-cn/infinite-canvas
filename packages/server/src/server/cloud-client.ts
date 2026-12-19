@@ -17,16 +17,18 @@ import {
     cloudCipherBytes,
     cloudCipherHeaderBytes,
     cloudCipherTagBytes,
+    cloudEmailCodeSchema,
+    cloudEmailSchema,
     cloudPasswordSchema,
     cloudResetGeneration,
     cloudResetMessage,
     cloudSharedSyncCollections,
-    cloudUsernameSchema,
     formatCloudInviteCode,
-    normalizeCloudUsername,
+    normalizeCloudEmail,
     parseCloudInviteCode,
     type CloudAccountInfo,
     type CloudAvailability,
+    type CloudEmailCodePurpose,
     type CloudPhase,
     type CloudSyncStage,
     type CloudWorkspaceKind,
@@ -49,23 +51,15 @@ import { logger } from "../utils/logger.js";
 import {
     aesGcmDecrypt,
     aesGcmEncrypt,
-    computeRecoveryVerifier,
     decryptAccountPrivateKey,
     decryptInviteBundle,
     deriveEpochDataKeys,
     deriveWorkspaceSlotKey,
     encryptInviteBundle,
-    ensureOpaqueReady,
     fromHex,
-    generateAccountKeyMaterial,
     importAccountPrivateKey,
-    normalizeRecoveryKey,
     randomBytesWeb,
-    rewrapAccountKeyForRecovery,
     toBase64Url,
-    toHex,
-    unwrapAccountKeyWithExportKey,
-    unwrapAccountKeyWithRecovery,
     unwrapWorkspaceKey,
     wrapWorkspaceKeyForMember,
 } from "./cloud-crypto.js";
@@ -109,7 +103,7 @@ type AuthResponse = {
     accessExpiresAt: string;
     refreshToken: string;
     sessionExpiresAt: string;
-    encryptedAccountKey: string;
+    accountKeyHex: string;
     encryptedPrivateKey: string;
 };
 
@@ -150,7 +144,7 @@ const reconnectDelayMs = 3000;
 const fallbackPollMs = 30_000;
 const refreshMarginMs = 60_000;
 
-class CloudSyncError extends Error {
+export class CloudSyncError extends Error {
     constructor(readonly status: number, message: string, readonly code?: string, readonly retryAfterMs?: number, readonly resetGeneration?: number) {
         super(message);
     }
@@ -627,69 +621,52 @@ export class CloudSyncClient {
             privateKeyPkcs8B64,
         };
         await this.storage.save("privateConfig", accountStorageKey, this.session, syncClientId);
-        this.workspaces = await this.callAuth<CloudWorkspaceSummary[]>("/workspaces", "GET");
+        try {
+            this.workspaces = await this.callAuth<CloudWorkspaceSummary[]>("/workspaces", "GET");
+        } catch (error) {
+            // 云端协同关闭（503）时不阻断账号登录与注册，工作区列表保持为空。
+            if (error instanceof CloudSyncError && error.status === 503) this.workspaces = [];
+            else throw error;
+        }
         this.activeWorkspaceId = undefined;
         this.activeWorkspace = undefined;
         this.keyRing = undefined;
         this.publish("idle");
     }
 
-    async register(username: string, password: string, inviteCode?: string) {
-        const validName = cloudUsernameSchema.parse(username);
-        cloudPasswordSchema.parse(password);
-        const opaque = await ensureOpaqueReady();
-        const started = opaque.client.startRegistration({ password });
-        const step1 = await this.callPublic<{ challengeId: string; registrationResponse: string }>(
-            "/auth/register/start",
+    async sendEmailCode(email: string, purpose: CloudEmailCodePurpose, inviteCode?: string) {
+        const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+        return this.callPublic<{ expiresInSeconds: number; cooldownSeconds: number }>(
+            "/auth/email/send",
             "POST",
-            {
-                username: validName,
-                registrationRequest: started.registrationRequest,
-                ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
-            },
+            { email: normalized, purpose, ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}) },
         );
-        const finished = opaque.client.finishRegistration({
-            password,
-            registrationResponse: step1.registrationResponse,
-            clientRegistrationState: started.clientRegistrationState,
-        });
-        const material = await generateAccountKeyMaterial(finished.exportKey);
-        const auth = await this.callPublic<AuthResponse>("/auth/register/finish", "POST", {
-            challengeId: step1.challengeId,
-            registrationRecord: finished.registrationRecord,
-            encryptedAccountKey: material.encryptedAccountKey,
-            recoveryEncryptedAccountKey: material.recoveryEncryptedAccountKey,
-            recoveryVerifier: material.recoveryVerifier,
-            publicKey: material.publicKey,
-            encryptedPrivateKey: material.encryptedPrivateKey,
-        });
-        await this.applyAuthSession(auth, material.accountKeyHex, material.privateKeyPkcs8B64);
-        return { recoveryKey: material.recoveryKey, status: this.status() };
     }
 
-    async login(username: string, password: string, autoConnectPersonal = true) {
-        const validName = cloudUsernameSchema.parse(username);
+    async register(email: string, code: string, password: string, inviteCode?: string) {
+        const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+        const validCode = cloudEmailCodeSchema.parse(code);
         cloudPasswordSchema.parse(password);
-        const opaque = await ensureOpaqueReady();
-        const started = opaque.client.startLogin({ password });
-        const step1 = await this.callPublic<{ challengeId: string; loginResponse: string }>(
-            "/auth/login/start",
-            "POST",
-            { username: validName, startLoginRequest: started.startLoginRequest },
-        );
-        const finished = opaque.client.finishLogin({
-            clientLoginState: started.clientLoginState,
-            loginResponse: step1.loginResponse,
+        const auth = await this.callPublic<AuthResponse>("/auth/register", "POST", {
+            email: normalized,
+            code: validCode,
+            password,
+            ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
+        });
+        const privateKeyPkcs8B64 = await decryptAccountPrivateKey(fromHex(auth.accountKeyHex), auth.encryptedPrivateKey);
+        await this.applyAuthSession(auth, auth.accountKeyHex, privateKeyPkcs8B64);
+        return this.status();
+    }
+
+    async login(email: string, password: string, autoConnectPersonal = true) {
+        const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+        cloudPasswordSchema.parse(password);
+        const auth = await this.callPublic<AuthResponse>("/auth/login", "POST", {
+            email: normalized,
             password,
         });
-        if (!finished) throw new Error("用户名或密码不正确。");
-        const auth = await this.callPublic<AuthResponse>("/auth/login/finish", "POST", {
-            challengeId: step1.challengeId,
-            finishLoginRequest: finished.finishLoginRequest,
-        });
-        const accountKey = await unwrapAccountKeyWithExportKey(finished.exportKey, auth.encryptedAccountKey);
-        const privateKeyPkcs8B64 = await decryptAccountPrivateKey(accountKey, auth.encryptedPrivateKey);
-        await this.applyAuthSession(auth, toHex(accountKey), privateKeyPkcs8B64);
+        const privateKeyPkcs8B64 = await decryptAccountPrivateKey(fromHex(auth.accountKeyHex), auth.encryptedPrivateKey);
+        await this.applyAuthSession(auth, auth.accountKeyHex, privateKeyPkcs8B64);
         // 账号已有个人工作区且无旧配对迁移确认阻断时，自动接续个人工作区同步。
         const personal = this.workspaces.find((item) => item.kind === "personal");
         if (autoConnectPersonal && personal && !this.hasLegacyPairing) {
@@ -698,41 +675,48 @@ export class CloudSyncClient {
         return this.status();
     }
 
-    async recoverPassword(username: string, recoveryKeyInput: string, newPassword: string) {
-        const validName = cloudUsernameSchema.parse(username);
-        const cleanRecovery = normalizeRecoveryKey(recoveryKeyInput);
+    async resetPassword(email: string, code: string, newPassword: string, autoConnectPersonal = true) {
+        const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+        const validCode = cloudEmailCodeSchema.parse(code);
         cloudPasswordSchema.parse(newPassword);
-        const opaque = await ensureOpaqueReady();
-        const started = opaque.client.startRegistration({ password: newPassword });
-        const verifier = await computeRecoveryVerifier(cleanRecovery);
-        const step1 = await this.callPublic<{
-            challengeId: string;
-            registrationResponse: string;
-            recoveryEncryptedAccountKey: string;
-            publicKey: string;
-            encryptedPrivateKey: string;
-        }>("/auth/recover/start", "POST", {
-            username: normalizeCloudUsername(validName),
-            recoveryVerifier: verifier,
-            registrationRequest: started.registrationRequest,
+        const auth = await this.callPublic<AuthResponse>("/auth/password/reset", "POST", {
+            email: normalized,
+            code: validCode,
+            newPassword,
         });
-        const accountKey = await unwrapAccountKeyWithRecovery(cleanRecovery, step1.recoveryEncryptedAccountKey);
-        const privateKeyPkcs8B64 = await decryptAccountPrivateKey(accountKey, step1.encryptedPrivateKey);
-        const finished = opaque.client.finishRegistration({
-            password: newPassword,
-            registrationResponse: step1.registrationResponse,
-            clientRegistrationState: started.clientRegistrationState,
-        });
-        const rewrapped = await rewrapAccountKeyForRecovery(finished.exportKey, accountKey);
-        const auth = await this.callPublic<AuthResponse>("/auth/recover/finish", "POST", {
-            challengeId: step1.challengeId,
-            registrationRecord: finished.registrationRecord,
-            encryptedAccountKey: rewrapped.encryptedAccountKey,
-            recoveryEncryptedAccountKey: rewrapped.recoveryEncryptedAccountKey,
-            recoveryVerifier: rewrapped.recoveryVerifier,
-        });
-        await this.applyAuthSession(auth, toHex(accountKey), privateKeyPkcs8B64);
-        return { recoveryKey: rewrapped.recoveryKey, status: this.status() };
+        const privateKeyPkcs8B64 = await decryptAccountPrivateKey(fromHex(auth.accountKeyHex), auth.encryptedPrivateKey);
+        await this.applyAuthSession(auth, auth.accountKeyHex, privateKeyPkcs8B64);
+        const personal = this.workspaces.find((item) => item.kind === "personal");
+        if (autoConnectPersonal && personal && !this.hasLegacyPairing) {
+            await this.openWorkspace(personal.id, { automatic: true });
+        }
+        return this.status();
+    }
+
+    async sendBindEmailCode(email: string) {
+        const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+        return this.callAuth<{ expiresInSeconds: number; cooldownSeconds: number }>(
+            "/auth/email/bind/send",
+            "POST",
+            { email: normalized },
+        );
+    }
+
+    async verifyBindEmailCode(email: string, code: string, password: string) {
+        const normalized = normalizeCloudEmail(cloudEmailSchema.parse(email));
+        const validCode = cloudEmailCodeSchema.parse(code);
+        cloudPasswordSchema.parse(password);
+        const result = await this.callAuth<{ account: CloudAccountInfo }>(
+            "/auth/email/bind/verify",
+            "POST",
+            { email: normalized, code: validCode, password },
+        );
+        if (this.session) {
+            this.session = { ...this.session, account: result.account };
+            await this.storage.save("privateConfig", accountStorageKey, this.session, syncClientId);
+            this.publish(this.phase);
+        }
+        return this.status();
     }
 
     async logout() {

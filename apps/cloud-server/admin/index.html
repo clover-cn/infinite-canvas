@@ -136,7 +136,7 @@
             </section>
             <section id="sync" aria-labelledby="sync-title" hidden>
                 <header class="section-head">
-                    <div><h1 id="sync-title" tabindex="-1">云端协同</h1><p>实时开关云端协同与账号注册，并调整工作区配额、成员上限、限时链接与清理参数。</p></div>
+                    <div><h1 id="sync-title" tabindex="-1">云端协同</h1><p>实时开关云端协同，并调整工作区配额、成员上限、限时链接与清理参数。</p></div>
                     <button id="sync-refresh" class="secondary" type="button">刷新状态</button>
                 </header>
                 <div id="sync-summary" class="platforms" aria-live="polite"></div>
@@ -145,10 +145,6 @@
                     <label class="toggle">
                         <input type="checkbox" name="enabled">
                         <span>开启云端协同（关闭后会暂停同步并断开在线长连接，已登录设备的本机数据不会丢失）</span>
-                    </label>
-                    <label class="toggle">
-                        <input type="checkbox" name="registrationEnabled">
-                        <span>开放账号注册（默认关闭，仅在需要允许新用户注册时开启）</span>
                     </label>
                     <p id="sync-storage-info" class="hint"></p>
                     <div class="pair">
@@ -231,7 +227,7 @@
             </section>
             <section id="users" aria-labelledby="users-title" hidden>
                 <header class="section-head">
-                    <div><h1 id="users-title" tabindex="-1">用户管理</h1><p>查看云端协同账号、调整单用户云空间上限、管控会话与发放一次性注册码。</p></div>
+                    <div><h1 id="users-title" tabindex="-1">用户管理</h1><p>管理账号注册开关、一次性注册码、官方额度、单用户云空间上限与在线会话。</p></div>
                     <button id="users-refresh" class="secondary" type="button">刷新列表</button>
                 </header>
                 <div id="users-summary" class="platforms" aria-live="polite"></div>
@@ -263,8 +259,12 @@
                     </div>
                 </div>
                 <div class="panel user-invite-panel">
-                    <h2>一次性注册码</h2>
-                    <p class="hint">关闭公开注册时，可生成 24 小时有效、仅可注册一次的注册码定向发放给同事（密码与密钥仍在用户本机生成）。</p>
+                    <h2>注册控制与一次性注册码</h2>
+                    <label class="toggle">
+                        <input id="users-registration-enabled" type="checkbox">
+                        <span>开放账号注册（默认关闭，仅在需要允许新用户自主注册时开启）</span>
+                    </label>
+                    <p class="hint">关闭公开注册时，可生成 24 小时有效、仅可注册一次的注册码定向发放给新用户。</p>
                     <form id="reg-invite-form" class="date-form">
                         <label>备注（可选）<input id="reg-invite-note" placeholder="例如：发给设计师小王" maxlength="80"></label>
                         <button class="primary" type="submit">生成一次性注册码</button>
@@ -290,7 +290,7 @@
                     <div class="prompt-heading">
                         <h2>账号列表</h2>
                         <form id="user-search-form" class="date-form">
-                            <input id="user-search-input" type="search" placeholder="按用户名搜索" aria-label="按用户名搜索">
+                            <input id="user-search-input" type="search" placeholder="按邮箱或账号搜索" aria-label="按邮箱或账号搜索">
                             <button class="secondary" type="submit">搜索</button>
                         </form>
                     </div>
@@ -300,7 +300,7 @@
                         <table>
                             <thead>
                                 <tr>
-                                    <th scope="col">用户名</th>
+                                    <th scope="col">账号 / 邮箱</th>
                                     <th scope="col">状态</th>
                                     <th scope="col">工作区</th>
                                     <th scope="col">云空间（已用 / 上限）</th>

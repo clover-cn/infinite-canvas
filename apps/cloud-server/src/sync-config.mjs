@@ -161,7 +161,10 @@ export class SyncSettingsStore {
     }
 
     async update(input) {
-        const next = validateSyncSettings(input);
+        const merged = input && typeof input === "object" && input.registrationEnabled === undefined
+            ? { ...input, registrationEnabled: this.#current.registrationEnabled }
+            : input;
+        const next = validateSyncSettings(merged);
         const previous = this.#current;
         const { rows } = await this.#pool.query(
             `UPDATE cloud_sync_settings
@@ -171,6 +174,21 @@ export class SyncSettingsStore {
             WHERE singleton = true
             RETURNING *, pg_notify('cloud_sync_events', '{"type":"settings"}')`,
             [next.enabled, next.registrationEnabled, next.workspaceBytes, next.totalBytes, next.assetBytes, next.recordBytes, next.members, next.sharedWorkspaces, next.linkSeconds, next.requestsPerMinute, next.sweepSeconds],
+        );
+        this.#current = rowToSettings(rows[0]);
+        for (const listener of this.#listeners) listener(this.#current, previous);
+        return this.#current;
+    }
+
+    async updateRegistration(registrationEnabled) {
+        if (typeof registrationEnabled !== "boolean") throw new Error("开放账号注册开关必须为布尔值。");
+        const previous = this.#current;
+        const { rows } = await this.#pool.query(
+            `UPDATE cloud_sync_settings
+            SET registration_enabled = $1, updated_at = clock_timestamp()
+            WHERE singleton = true
+            RETURNING *, pg_notify('cloud_sync_events', '{"type":"settings"}')`,
+            [registrationEnabled],
         );
         this.#current = rowToSettings(rows[0]);
         for (const listener of this.#listeners) listener(this.#current, previous);

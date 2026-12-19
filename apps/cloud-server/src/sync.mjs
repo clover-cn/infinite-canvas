@@ -316,8 +316,8 @@ export class SyncEventHub {
     }
 }
 
-export async function initializeSync(pool, { secret, configuredSetup }) {
-    const serverSetup = await initializeAuth(pool, { secret, configuredSetup });
+export async function initializeSync(pool) {
+    await initializeAuth(pool);
     await pool.query(`
         CREATE TABLE IF NOT EXISTS cloud_workspaces (
             id uuid PRIMARY KEY,
@@ -403,7 +403,6 @@ export async function initializeSync(pool, { secret, configuredSetup }) {
             count integer NOT NULL
         );
     `);
-    return { serverSetup };
 }
 
 async function adjust(db, limits, workspaceId, amount) {
@@ -543,7 +542,7 @@ export async function readSyncStats(pool, hub) {
     };
 }
 
-export function serveSync(app, { pool, settings, storage, hub, secret, serverSetup }) {
+export function serveSync(app, { pool, settings, storage, hub, secret, authProviders }) {
     storage.mountRoutes(app, { pool, settings, transact });
 
     const router = express.Router();
@@ -554,6 +553,8 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         res.json({
             enabled: cfg.enabled,
             registrationEnabled: cfg.registrationEnabled,
+            emailLoginEnabled: authProviders.emailEnabled,
+            huaweiLoginEnabled: authProviders.huaweiEnabled,
             limits: {
                 workspaceBytes: cfg.workspaceBytes,
                 assetBytes: cfg.assetBytes,
@@ -564,16 +565,8 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         });
     });
 
-    const gate = express.Router();
-    gate.use((_req, res, next) => {
-        if (!settings.get().enabled) {
-            res.locals.cloudRequestDetails = { reason: "云端协同已暂停" };
-            return void res.status(503).json({ error: "云端协同已暂停，修改已保存到本机。" });
-        }
-        next();
-    });
-
-    gate.use(async (req, res, next) => {
+    const rateLimit = express.Router();
+    rateLimit.use(async (req, res, next) => {
         // 已认证的工作区请求按稳定会话分桶，登录/无效凭据继续共享来源 IP 防护。
         // 不能信任客户端声明的设备或令牌：只有数据库中当前有效的会话才有独立额度。
         const ipBucket = createHmac("sha256", secret).update(`sync:${req.ip}`).digest("hex");
@@ -604,13 +597,22 @@ export function serveSync(app, { pool, settings, storage, hub, secret, serverSet
         next();
     });
 
-    router.use(gate);
-    app.use("/v1/trial", gate, trialRouter(pool, settings, secret, transact));
-    mountAuthRoutes(router, { pool, settings, hub, secret, serverSetup, transact });
+    router.use(rateLimit);
+    app.use("/v1/trial", rateLimit, trialRouter(pool, settings, secret, transact));
+    mountAuthRoutes(router, { pool, settings, hub, secret, providers: authProviders, transact });
 
     const jsonBytes = 256 * 1024;
     const json = express.json({ limit: jsonBytes });
     mountCaptureRelay(router, pool, json, sseHeartbeatMs);
+
+    // 仅云端工作区同步与协作区受「开启云端协同」开关控制，账号登录、注册、官方体验额度与手机采集不受其阻断。
+    router.use((_req, res, next) => {
+        if (!settings.get().enabled) {
+            res.locals.cloudRequestDetails = { reason: "云端协同已暂停" };
+            return void res.status(503).json({ error: "云端协同已暂停，修改已保存到本机。" });
+        }
+        next();
+    });
 
     // 旧版无账号配对接口明确返回 410，引导客户端升级并通过账号从本机重建。
     router.post(["/devices", "/restore", "/devices/:id/revoke"], (_req, res) => {
@@ -1394,7 +1396,7 @@ export async function listAdminUsers(pool, settings, query = "") {
     const keyword = typeof query === "string" ? query.trim().toLowerCase() : "";
     const [usersResult, invitesResult] = await Promise.all([
         pool.query(
-            `SELECT a.id, a.display_name, a.disabled, a.workspace_bytes_override, a.created_at,
+            `SELECT a.id, a.display_name, a.email, a.huawei_union_id, a.disabled, a.workspace_bytes_override, a.created_at,
                     c.available,c.spent,c.frozen,c.token_balance,c.token_spent,
                     COALESCE((SELECT count(*)::int FROM cloud_workspaces w WHERE w.owner_id = a.id AND w.kind = 'personal'), 0) AS personal_workspaces,
                     COALESCE((SELECT count(*)::int FROM cloud_workspaces w WHERE w.owner_id = a.id AND w.kind = 'shared'), 0) AS owned_shared_workspaces,
@@ -1404,7 +1406,7 @@ export async function listAdminUsers(pool, settings, query = "") {
                     (SELECT max(s.last_used_at) FROM cloud_account_sessions s WHERE s.account_id = a.id) AS last_active_at
              FROM cloud_accounts a
              LEFT JOIN trial_accounts c ON c.account_id=a.id
-             WHERE ($1 = '' OR a.username LIKE '%' || $1 || '%' OR lower(a.display_name) LIKE '%' || $1 || '%')
+             WHERE ($1 = '' OR a.username LIKE '%' || $1 || '%' OR lower(a.display_name) LIKE '%' || $1 || '%' OR coalesce(a.email, '') LIKE '%' || $1 || '%')
              ORDER BY a.created_at DESC`,
             [keyword],
         ),
@@ -1422,6 +1424,8 @@ export async function listAdminUsers(pool, settings, query = "") {
         return {
             id: row.id,
             username: row.display_name,
+            email: row.email ?? null,
+            huaweiLinked: Boolean(row.huawei_union_id),
             disabled: Boolean(row.disabled),
             workspaceBytesOverride: override,
             credits: { available: Number(row.available), spent: Number(row.spent), tokenBalance: Number(row.token_balance), tokenSpent: Number(row.token_spent), frozen: Number(row.frozen) },

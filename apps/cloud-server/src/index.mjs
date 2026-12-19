@@ -3,6 +3,7 @@ import express from "express";
 import pg from "pg";
 import { CLOUD_ANNOUNCEMENT_PATH, cloudPlatformSchema, cloudUsageDay, cloudUsageSchema, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { serveAdmin } from "./admin.mjs";
+import { createAuthProviders } from "./auth.mjs";
 import { initializeCredits, recoverCredits } from "./credits.mjs";
 import { initializeAnnouncement, readAnnouncement } from "./announcement.mjs";
 import { createCallScriptsService } from "./call-scripts.mjs";
@@ -27,11 +28,12 @@ pool.on("error", (error) => cloudLog("error", "云服务数据库连接中断", 
 const syncStorage = createSyncStorage(process.env, CLOUD_USAGE_SECRET);
 const syncSettings = new SyncSettingsStore(pool, seedSyncSettings(process.env));
 const syncHub = new SyncEventHub(pool, () => syncSettings.reload(true));
+const authProviders = createAuthProviders(process.env);
 
-const [, , syncAuth] = await Promise.all([
+await Promise.all([
     initializeUsage(pool),
     initializeReleases(pool, CLOUD_RELEASES_FILE),
-    initializeSync(pool, { secret: CLOUD_USAGE_SECRET, configuredSetup: process.env.CLOUD_OPAQUE_SERVER_SETUP }),
+    initializeSync(pool),
     syncStorage.initialize(),
     initializeAnnouncement(pool),
 ]);
@@ -101,7 +103,7 @@ serveSync(app, {
     storage: syncStorage,
     hub: syncHub,
     secret: CLOUD_USAGE_SECRET,
-    serverSetup: syncAuth.serverSetup,
+    authProviders,
 });
 
 let minute = 0;
@@ -190,6 +192,8 @@ server.once("listening", () => {
     cloudLog("info", "云服务已启动", {
         address, port, adminUrl: `http://localhost:${port}/admin/`,
         syncEnabled: syncSettings.get().enabled,
+        emailLoginEnabled: authProviders.emailEnabled,
+        huaweiLoginEnabled: authProviders.huaweiEnabled,
         syncStorage: syncStorage.type,
         syncRequestsPerMinute: syncSettings.get().requestsPerMinute,
     });

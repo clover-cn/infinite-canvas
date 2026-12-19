@@ -15,7 +15,7 @@ import { logger } from "./utils/logger.js";
 import { captureAdmin, CaptureHost } from "./server/capture.js";
 import { LanAccess, lanAddresses, lanCertificate, lanInterfaces } from "./server/lan.js";
 import { LanSyncClient } from "./server/lan-client.js";
-import { CloudSyncClient } from "./server/cloud-client.js";
+import { CloudSyncClient, CloudSyncError } from "./server/cloud-client.js";
 import { WorkspaceRuns } from "./server/workspace-runs.js";
 import { createLanSyncApp } from "./server/lan-sync.js";
 
@@ -282,43 +282,92 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                     res.status(400).json({ message: error instanceof Error ? error.message : "无法连接云服务，请检查网络后重新打开。" });
                 }
             });
-            app.post("/api/lan/cloud/register", async (req, res) => {
-                const { username, password, inviteCode } = req.body ?? {};
-                if (typeof username !== "string" || typeof password !== "string" || (inviteCode !== undefined && typeof inviteCode !== "string")) {
-                    return void res.status(400).json({ message: "请输入用户名和密码。" });
+            const sendCloudError = (res: import("express").Response, error: unknown, fallback: string) => {
+                if (error instanceof CloudSyncError) {
+                    return void res.status(error.status).json({
+                        message: error.message || fallback,
+                        code: error.code,
+                        retryAfterMs: error.retryAfterMs,
+                    });
+                }
+                res.status(400).json({ message: error instanceof Error ? error.message : fallback });
+            };
+            app.post("/api/lan/cloud/email/send", async (req, res) => {
+                const { email, purpose, inviteCode } = req.body ?? {};
+                if (typeof email !== "string" || (purpose !== "register" && purpose !== "reset") || (inviteCode !== undefined && typeof inviteCode !== "string")) {
+                    return void res.status(400).json({ message: "请输入有效的邮箱地址。" });
                 }
                 try {
-                    const result = await queueLan(() => cloudClient.register(username, password, inviteCode));
-                    res.json({ recoveryKey: result.recoveryKey, state: lanSnapshot() });
+                    const result = await cloudClient.sendEmailCode(email, purpose, inviteCode);
+                    res.json(result);
                 } catch (error) {
-                    res.status(400).json({ message: error instanceof Error ? error.message : "注册账号失败。" });
+                    sendCloudError(res, error, "发送验证码失败。");
+                }
+            });
+            app.post("/api/lan/cloud/register", async (req, res) => {
+                const { email, code, password, inviteCode } = req.body ?? {};
+                if (typeof email !== "string" || typeof code !== "string" || typeof password !== "string" || (inviteCode !== undefined && typeof inviteCode !== "string")) {
+                    return void res.status(400).json({ message: "请完整填写邮箱、验证码和密码。" });
+                }
+                try {
+                    await queueLan(() => cloudClient.register(email, code, password, inviteCode));
+                    res.json(lanSnapshot());
+                } catch (error) {
+                    sendCloudError(res, error, "注册账号失败。");
                 }
             });
             app.post("/api/lan/cloud/login", async (req, res) => {
-                const { username, password } = req.body ?? {};
-                if (typeof username !== "string" || typeof password !== "string") {
-                    return void res.status(400).json({ message: "请输入用户名和密码。" });
+                const { email, password } = req.body ?? {};
+                if (typeof email !== "string" || typeof password !== "string") {
+                    return void res.status(400).json({ message: "请输入邮箱和密码。" });
                 }
                 try {
                     await queueLan(async () => {
                         const autoConnect = !sharing && !lanClient.active();
-                        await cloudClient.login(username, password, autoConnect);
+                        await cloudClient.login(email, password, autoConnect);
                     });
                     res.json(lanSnapshot());
                 } catch (error) {
-                    res.status(400).json({ message: error instanceof Error ? error.message : "登录失败。" });
+                    sendCloudError(res, error, "登录失败。");
                 }
             });
-            app.post("/api/lan/cloud/recover", async (req, res) => {
-                const { username, recoveryKey, newPassword } = req.body ?? {};
-                if (typeof username !== "string" || typeof recoveryKey !== "string" || typeof newPassword !== "string") {
-                    return void res.status(400).json({ message: "请完整填写用户名、紧急恢复密钥和新密码。" });
+            app.post("/api/lan/cloud/password/reset", async (req, res) => {
+                const { email, code, newPassword } = req.body ?? {};
+                if (typeof email !== "string" || typeof code !== "string" || typeof newPassword !== "string") {
+                    return void res.status(400).json({ message: "请完整填写邮箱、验证码和新密码。" });
                 }
                 try {
-                    const result = await queueLan(() => cloudClient.recoverPassword(username, recoveryKey, newPassword));
-                    res.json({ recoveryKey: result.recoveryKey, state: lanSnapshot() });
+                    await queueLan(async () => {
+                        const autoConnect = !sharing && !lanClient.active();
+                        await cloudClient.resetPassword(email, code, newPassword, autoConnect);
+                    });
+                    res.json(lanSnapshot());
                 } catch (error) {
-                    res.status(400).json({ message: error instanceof Error ? error.message : "密码恢复失败。" });
+                    sendCloudError(res, error, "重置密码失败。");
+                }
+            });
+            app.post("/api/lan/cloud/email/bind/send", async (req, res) => {
+                const { email } = req.body ?? {};
+                if (typeof email !== "string") {
+                    return void res.status(400).json({ message: "请输入有效的邮箱地址。" });
+                }
+                try {
+                    const result = await cloudClient.sendBindEmailCode(email);
+                    res.json(result);
+                } catch (error) {
+                    sendCloudError(res, error, "发送绑定验证码失败。");
+                }
+            });
+            app.post("/api/lan/cloud/email/bind/verify", async (req, res) => {
+                const { email, code, password } = req.body ?? {};
+                if (typeof email !== "string" || typeof code !== "string" || typeof password !== "string") {
+                    return void res.status(400).json({ message: "请完整填写邮箱、验证码和登录密码。" });
+                }
+                try {
+                    await queueLan(() => cloudClient.verifyBindEmailCode(email, code, password));
+                    res.json(lanSnapshot());
+                } catch (error) {
+                    sendCloudError(res, error, "绑定邮箱失败。");
                 }
             });
             app.post("/api/lan/cloud/logout", async (_req, res) => {

@@ -87,3 +87,81 @@ export function canUseCanvas() {
 export function canOpenWorkbenchPath(path: string) {
     return canUseCanvas() || !/^\/canvas(?:[/?#]|$)/i.test(path);
 }
+
+type HuaweiAuthBridge = {
+    login?: (id: string, optionsJson?: string) => void;
+};
+
+type HuaweiAuthEventPayload = {
+    id?: string;
+    ok?: boolean;
+    code?: string;
+    inviteCode?: string;
+    switchToEmail?: boolean;
+    cancelled?: boolean;
+    error?: string;
+};
+
+export type HarmonyHuaweiLoginOptions = {
+    inviteRequired?: boolean;
+    inviteCode?: string;
+    hint?: string;
+};
+
+export type HarmonyHuaweiLoginOutcome =
+    | { action: "authorized"; authorizationCode: string; inviteCode?: string }
+    | { action: "email" }
+    | { action: "cancelled" };
+
+/** 判断当前是否运行在支持华为账号原生登录面板的鸿蒙包内工作台。 */
+export function isHarmonyWorkbench(): boolean {
+    if (!isNativeWorkbench()) return false;
+    if (nativeAppVersion) return nativeAppVersion.platform === "harmony";
+    return "CanvasNativeHuaweiAuth" in window;
+}
+
+/** 调起鸿蒙原生华为账号登录面板（使用官方 LoginWithHuaweiIDButton）并等待操作结果。 */
+export function requestHarmonyHuaweiLogin(options?: HarmonyHuaweiLoginOptions): Promise<HarmonyHuaweiLoginOutcome> {
+    const bridge = (window as Window & { CanvasNativeHuaweiAuth?: HuaweiAuthBridge }).CanvasNativeHuaweiAuth;
+    if (!isHarmonyWorkbench() || !bridge?.login) {
+        return Promise.reject(new Error("当前版本暂不支持华为账号登录，请更新鸿蒙客户端或使用邮箱验证码登录。"));
+    }
+    const id = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+        const onEvent = (event: Event) => {
+            const raw = (event as CustomEvent<string>).detail;
+            let payload: HuaweiAuthEventPayload | null = null;
+            try {
+                payload = typeof raw === "string" ? JSON.parse(raw) as HuaweiAuthEventPayload : raw as HuaweiAuthEventPayload;
+            } catch {
+                return;
+            }
+            if (!payload || payload.id !== id) return;
+            window.removeEventListener("canvas-huawei-login", onEvent);
+            if (payload.ok && typeof payload.code === "string" && payload.code.trim()) {
+                resolve({
+                    action: "authorized",
+                    authorizationCode: payload.code.trim(),
+                    inviteCode: typeof payload.inviteCode === "string" && payload.inviteCode.trim() ? payload.inviteCode.trim() : undefined,
+                });
+                return;
+            }
+            if (payload.switchToEmail) {
+                resolve({ action: "email" });
+                return;
+            }
+            if (payload.cancelled) {
+                resolve({ action: "cancelled" });
+                return;
+            }
+            reject(new Error(payload.error || "华为账号登录失败，请稍后重试。"));
+        };
+        window.addEventListener("canvas-huawei-login", onEvent);
+        try {
+            bridge.login!(id, options ? JSON.stringify(options) : "");
+        } catch {
+            window.removeEventListener("canvas-huawei-login", onEvent);
+            reject(new Error("无法拉起华为账号登录面板，请稍后重试。"));
+        }
+    });
+}

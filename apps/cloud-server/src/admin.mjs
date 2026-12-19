@@ -117,6 +117,14 @@ export function serveAdmin(app, { pool, token, secret, releasesFile, syncSetting
         const q = typeof req.query.q === "string" ? req.query.q : "";
         res.json(await listAdminUsers(pool, syncSettings, q));
     });
+    admin.put("/users/registration", express.json(), async (req, res) => {
+        try {
+            await syncSettings.updateRegistration(req.body?.registrationEnabled);
+            res.json(await listAdminUsers(pool, syncSettings));
+        } catch (error) {
+            adminSyncError(res, error, "更新账号注册开关失败。");
+        }
+    });
     admin.put("/users/:id/quota", express.json(), async (req, res) => {
         try {
             await updateAdminUserQuota(pool, syncSettings, req.params.id, req.body?.workspaceBytes ?? null);

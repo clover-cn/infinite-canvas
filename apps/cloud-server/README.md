@@ -23,6 +23,8 @@
 | `CLOUD_FEEDBACK_MEDIA_DIR` | 客户端意见反馈附件图片的持久目录，默认 `data/feedback` |
 | `CLOUD_FEEDBACK_MEDIA_MAX_BYTES` | 意见反馈图片总预算，默认 1073741824 字节（1 GiB） |
 | `CLOUD_FEEDBACK_REQUESTS_PER_MINUTE` | 意见反馈公开提交入口单来源每分钟上限，默认 `5`，超额返回 429 |
+| `CLOUD_SMTP_HOST` / `CLOUD_SMTP_PORT` / `CLOUD_SMTP_SECURE` / `CLOUD_SMTP_USER` / `CLOUD_SMTP_PASS` / `CLOUD_SMTP_FROM` | 邮箱验证码登录发信所用的标准 SMTP 配置，配置主机与发件人后启用邮箱登录（超时 15 秒，不自动重试） |
+| `CLOUD_HUAWEI_CLIENT_ID` / `CLOUD_HUAWEI_CLIENT_SECRET` / `CLOUD_HUAWEI_REDIRECT_URI` | 鸿蒙端华为账号登录所用的 AGC OAuth 凭据，填写 ID 与密钥后启用（接口超时 15 秒，不自动重试） |
 
 `GET /health` 检查数据库连通性。`POST /v1/usage` 只接收平台、版本、当日安装标识和云同步状态。统计按上海自然日划分，同一安装归入该日最后上报的平台版本和云同步状态。服务保存当日标识的 HMAC，跨天将去重记录归并为计数并删除标识。反向代理也应限制匿名入口的全局流量，并避免记录统计请求正文和管理令牌。服务内的来源限流按进程计数，多实例部署时由入口代理执行全站限流。
 
@@ -156,15 +158,15 @@ Vite Web 和移动端包内工作台读取 `VITE_CLOUD_SERVICE_URL` 和 `VITE_CL
 
 工作台和管理后台的容量标签使用 MB 和 GB。配额按 1024 进位，分别对应 1,048,576 和 1,073,741,824 字节。
 
-工作台顶部可分别打开「局域网同步」和「云端同步」。云端协同采用账号登录（基于 `@serenity-kit/opaque` 的 OPAQUE 协议），未登录设备无法开启云同步。用户用用户名和密码登录后，首次确认开启个人工作区同步，此后在 Web、Android、鸿蒙、CLI 和桌面端登录同一账号即可直接接续同步，无需配对码。注册时生成一次性紧急恢复密钥，用于在忘记密码时恢复账号和已加密数据；登录挑战有效期 5 分钟、访问令牌 15 分钟、登录最长可续期 30 天，同一账号与来源组合 5 分钟内失败 5 次时暂缓 5 分钟。
+工作台顶部可分别打开「局域网同步」和「云端同步」。云端协同在 Web、Desktop（含 CLI）与 Android 端采用邮箱 + 密码登录、邮箱 6 位验证码注册及邮箱验证码重置密码，在鸿蒙端同时支持原生华为账号登录（官方 `LoginWithHuaweiIDButton` / `LoginType.ID`）与邮箱密码登录，未登录设备无法开启云同步。账号密码使用 Node 原生 `scrypt` 加盐存储，加密账号主密钥由 `CLOUD_USAGE_SECRET` 派生密钥托管保存，重置密码后原有云端加密数据可继续直接解密；华为账号登录后可在账号弹窗内验证绑定邮箱并设置密码，绑定后即可在其余各端通过该邮箱与密码登录同一账号并接续同步。邮箱验证码仅在注册、重置密码与绑定邮箱时发送，有效期 5 分钟、同邮箱 60 秒冷却、每小时最多发送 5 次、同来源 IP 每分钟最多 10 次、单次验证码最多输错 5 次即作废；访问令牌有效期 15 分钟、会话最长可续期 30 天，同一账号与来源组合 5 分钟内失败 5 次时暂缓 5 分钟。
 
 需要与同事协作时，可创建独立的协作工作区，将要共享的画布复制为独立副本加入协作区，再生成 24 小时有效、仅可兑换一次的协同码。同事登录自己的账号后兑换加入，协作区仅同步共享画布及其引用素材，个人原画布、素材库、创作记录、模型渠道、API Key 和自定义脚本留在个人空间。所有者可提前取消协同码或撤销成员；撤销成员后服务端立即断开其连接并拒绝新读写与素材请求，同时为后续写入轮换工作区密钥，成员已下载到本机的副本仍保留。
 
-云端协同默认使用云服务的本地磁盘存储（目录为 `CLOUD_SYNC_STORAGE_DIR`，默认 `data/sync`），不强行依赖私有 S3；反向代理部署时可设置 `CLOUD_PUBLIC_URL` 指定对外访问地址，多实例部署可通过 `CLOUD_OPAQUE_SERVER_SETUP` 共享 OPAQUE 服务端密钥（未配置时自动生成并加密存入 PostgreSQL）。后台默认关闭账号注册（`CLOUD_SYNC_REGISTRATION_ENABLED=false`），管理员可在「云端协同」随时开关公开注册，也可在「用户管理」页面搜索账号、单独调整单个用户的云空间上限（或恢复全局默认）、强制下线、禁用/启用账号、清理云副本、删除账号，以及在关闭公开注册时生成 24 小时有效的一次性注册码（`reg1.…`）定向发放给新用户。首次初始化默认配置为每工作区 1 GiB、全站 20 GiB、单素材明文 200 MiB、单条加密记录 16 MiB、单协作工作区 10 人、单账号 10 个协作工作区、限时链接 15 分钟（900 秒）、每分钟限流 120 次与 300 秒巡检间隔，均可在后台实时热更新。
+云端协同默认使用云服务的本地磁盘存储（目录为 `CLOUD_SYNC_STORAGE_DIR`，默认 `data/sync`），不强行依赖私有 S3；反向代理部署时可设置 `CLOUD_PUBLIC_URL` 指定对外访问地址。后台默认关闭账号注册（`CLOUD_SYNC_REGISTRATION_ENABLED=false`），管理员可在「用户管理」随时开关公开注册，也可按邮箱或账号搜索、单独调整单个用户的云空间上限（或恢复全局默认）、强制下线、禁用/启用账号、清理云副本、删除账号，以及在关闭公开注册时生成 24 小时有效的一次性注册码（`reg1.…`）定向发放给新用户。首次初始化默认配置为每工作区 1 GiB、全站 20 GiB、单素材明文 200 MiB、单条加密记录 16 MiB、单协作工作区 10 人、单账号 10 个协作工作区、限时链接 15 分钟（900 秒）、每分钟限流 120 次与 300 秒巡检间隔，均可在后台实时热更新。
 
 - 素材采用 Tink AES-GCM-HKDF Streaming 格式，特定参数为 32 字节派生密钥、SHA-256、1 MiB 密文块。本地存储模式下由云服务签发 HMAC 限时上传/下载链接；如显式配置 `CLOUD_SYNC_S3_*` 则切换为私有 S3 条件写入与预签名链接。
 - 客户端优先通过 `GET /v1/sync/workspaces/:workspaceId/events` 建立 SSE 长连接即时接收远端记录、素材、成员、密钥轮换与开关事件；服务端每 25 秒发送心跳保活，长连接不可用或断线时自动降级为 30 秒轮询兜底。
 - 账号工作区在配额内长期保留，取消 72 小时闲置自动清理规则，由所有者主动清理云副本或解散协作工作区。空间或单素材超额，或后台关闭云端协同时，客户端保留本机修改并提示清理空间或等待服务恢复。
 - Android 自更新由原生核对 APK SHA-256、签名、包名和版本代码后才调起安装。鸿蒙继续走华为应用市场。
 
-[OPAQUE RFC 9807](https://www.rfc-editor.org/rfc/rfc9807.html) · [Tink 流式加密格式](https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming) · [Amazon S3 条件写入](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+[Tink 流式加密格式](https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming) · [Amazon S3 条件写入](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)

@@ -362,7 +362,6 @@ function renderSync(data) {
         ? `当前素材目录：${storage.location}（下载与上传通过云服务自签限时链接传输，账号工作区长期保留直至所有者主动清理）`
         : `当前 S3 存储位置：${storage.location}`;
     syncFields.enabled.checked = Boolean(config.enabled);
-    syncFields.registrationEnabled.checked = Boolean(config.registrationEnabled);
     syncFields.workspaceMiB.value = Math.max(1, Math.round(config.workspaceBytes / MiB));
     syncFields.totalGiB.value = Math.max(1, Math.round(config.totalBytes / GiB));
     syncFields.assetMiB.value = Math.max(1, Math.round(config.assetBytes / MiB));
@@ -603,7 +602,6 @@ syncForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const payload = {
         enabled: syncFields.enabled.checked,
-        registrationEnabled: syncFields.registrationEnabled.checked,
         workspaceBytes: Number(syncFields.workspaceMiB.value) * MiB,
         totalBytes: Number(syncFields.totalGiB.value) * GiB,
         assetBytes: Number(syncFields.assetMiB.value) * MiB,
