@@ -66,6 +66,7 @@ androidComponents {
 
 dependencies {
     implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.core:core-splashscreen:1.0.1'
     implementation 'androidx.webkit:webkit:1.13.0'
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     // 视频剪辑原生硬件编解码与多轨合成（Jetpack Media3）

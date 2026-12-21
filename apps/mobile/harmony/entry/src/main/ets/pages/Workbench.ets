@@ -1,10 +1,11 @@
-import { bundleManager, common } from '@kit.AbilityKit';
+import { bundleManager, common, ConfigurationConstant } from '@kit.AbilityKit';
 import { updateManager } from '@kit.AppGalleryKit';
 import { KeyboardAvoidMode, window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { webview, WebNetErrorList } from '@kit.ArkWeb';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { HuaweiLoginSheet } from '../HuaweiLoginSheet';
+import { dismissStartingWindow } from '../WorkbenchAbility';
 import { nativeCapture } from '../NativeCapture';
 import { generationNotice } from '../GenerationNotice';
 import { NativeHttp } from '../NativeHttp';
@@ -29,6 +30,18 @@ class NativeAppearance {
 
   setAppearance(value: string): void {
     this.update(value);
+  }
+}
+
+class NativeSplash {
+  private readonly run: () => void;
+
+  constructor(run: () => void) {
+    this.run = run;
+  }
+
+  dismiss(): void {
+    this.run();
   }
 }
 
@@ -98,14 +111,15 @@ const contentTypes = new Map<string, string>()
 @Entry
 @Component
 struct Workbench {
-  @State private barBackground: string = '#0a0a0a';
-  @State private darkBars: boolean = true;
+  @State private barBackground: string = '#FFFFFF';
+  @State private darkBars: boolean = false;
   @State private huaweiLoginRequestId: string = '';
   @State private huaweiInviteRequired: boolean = false;
   @State private huaweiInviteCode: string = '';
   @State private huaweiLoginHint: string = '';
   private mainWindow: window.Window | undefined = undefined;
   private appearance: NativeAppearance = new NativeAppearance((value: string) => this.updateAppearance(value));
+  private nativeSplash: NativeSplash = new NativeSplash(() => dismissStartingWindow());
   private lanScanner: LanScanner = new LanScanner(() => { void this.scanLanPairing(); });
   private marketUpdate: MarketUpdate = new MarketUpdate((action: string, id: string) => { void this.runMarketUpdate(action, id); });
   private huaweiAuth: HuaweiAuthBridge = new HuaweiAuthBridge((id: string, optionsJson: string) => {
@@ -125,13 +139,25 @@ struct Workbench {
     try { this.appInfo = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT); }
     catch (_) { console.error('无法读取应用版本'); }
     const ui = this.getUIContext();
-    const context = ui.getHostContext();
+    const context = ui.getHostContext() as common.UIAbilityContext | undefined;
+    // 启动初始外观与系统启动窗（base/dark color.json）保持同色，避免低版本撤窗后闪烁。
+    const systemDark = context?.config?.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    this.darkBars = systemDark;
+    this.barBackground = systemDark ? '#0A0A0A' : '#FFFFFF';
     ui.setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
     if (!context) return;
     window.getLastWindow(context).then((mainWindow: window.Window) => {
       this.mainWindow = mainWindow;
       this.applySystemBars();
     }).catch(() => console.error('获取工作台窗口失败'));
+  }
+
+  private attachSplash(): void {
+    try {
+      this.controller.registerJavaScriptProxy(this.nativeSplash, 'CanvasNativeSplash', ['dismiss'], [], APPEARANCE_PERMISSION);
+    } catch (error) {
+      console.error('注册启动页关闭处理器失败', error);
+    }
   }
 
   private updateAppearance(value: string): void {
@@ -425,7 +451,7 @@ struct Workbench {
     }
     this.mainWindow = undefined;
     nativeCapture.connect();
-    for (const name of ['CanvasCapture', 'CanvasGeneration', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasLanScan', 'CanvasNativeUpdate', 'CanvasNativeHuaweiAuth', 'CanvasNativeVideoEditor']) {
+    for (const name of ['CanvasCapture', 'CanvasGeneration', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasNativeSplash', 'CanvasLanScan', 'CanvasNativeUpdate', 'CanvasNativeHuaweiAuth', 'CanvasNativeVideoEditor']) {
       try { this.controller.deleteJavaScriptRegister(name); } catch {
         // Web 组件可能已释放。
       }
@@ -459,6 +485,7 @@ struct Workbench {
           this.controller.registerJavaScriptProxy(nativeCapture, 'CanvasCapture', ['postMessage'], [], APPEARANCE_PERMISSION);
           this.controller.registerJavaScriptProxy(generationNotice, 'CanvasGeneration', ['postMessage'], [], APPEARANCE_PERMISSION);
           this.attachAppearance();
+          this.attachSplash();
           this.attachLanScanner();
           this.attachMarketUpdate();
           this.attachHuaweiAuth();

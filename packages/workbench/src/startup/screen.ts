@@ -1,5 +1,11 @@
+import { dismissNativeSplash } from "@workbench/services/workbench-device";
+
 export function finishStartup() {
-    if (import.meta.env.MODE === "mobile-preview") return;
+    if (import.meta.env.MODE === "mobile-preview") {
+        // 等待两帧绘制完成后再通知原生壳揭幕，避免工作台首帧未上屏时出现闪屏。
+        requestAnimationFrame(() => requestAnimationFrame(dismissNativeSplash));
+        return;
+    }
     const screen = document.getElementById("web-startup");
     if (screen?.dataset.state !== "loading") return;
 
@@ -16,7 +22,10 @@ export function finishStartup() {
 }
 
 export function showStartupError(message?: string) {
-    if (import.meta.env.MODE === "mobile-preview") return false;
+    if (import.meta.env.MODE === "mobile-preview") {
+        dismissNativeSplash();
+        return false;
+    }
     const screen = document.getElementById("web-startup");
     if (screen?.dataset.state !== "loading") return false;
     if (message) screen.querySelector('[role="alert"]')!.textContent = message;

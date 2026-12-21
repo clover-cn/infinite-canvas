@@ -20,9 +20,16 @@
         "srcEntry": "./ets/WorkbenchAbility.ets",
         "icon": "$media:layered_image",
         "label": "$string:app_name",
+        "startWindow": "$profile:start_window",
         "startWindowIcon": "$media:app_start_icon",
         "startWindowBackground": "$color:launch_background",
         "exported": true,
+        "metadata": [
+          {
+            "name": "enable.remove.starting.window",
+            "value": "true"
+          }
+        ],
         "skills": [
           {
             "actions": ["ohos.want.action.sendData", "ohos.want.action.sendMultipleData"],

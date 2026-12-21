@@ -1,0 +1,5 @@
+{
+  "startWindowIllustration": "$media:start_window_illustration",
+  "startWindowBrandingImage": "$media:start_window_branding",
+  "startWindowBackgroundColor": "$color:launch_background"
+}

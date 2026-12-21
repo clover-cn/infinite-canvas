@@ -3,17 +3,22 @@ package app.wanxiang.canvas.workshop
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Insets
 import android.graphics.Point
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.net.Uri
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.ValueCallback
@@ -22,6 +27,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewAssetLoader
@@ -38,6 +44,11 @@ class MainActivity : Activity() {
     private var lanScanReply: JavaScriptReplyProxy? = null
     private lateinit var surface: FrameLayout
     private lateinit var workbench: WebView
+    private val splashHandler = Handler(Looper.getMainLooper())
+    private var keepSplashOnScreen = false
+    private var splashShownAt = 0L
+    private var splashReleaseRunnable: Runnable? = null
+    private val splashTimeoutRunnable = Runnable { keepSplashOnScreen = false }
     private lateinit var downloads: NativeDownloads
     private lateinit var media: NativeMedia
     private lateinit var formFactor: String
@@ -47,7 +58,23 @@ class MainActivity : Activity() {
     private var fileSelection: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            // 冷启动时保持系统启动窗直到工作台首帧就绪，只展示这一个启动页。
+            keepSplashOnScreen = true
+            splashShownAt = SystemClock.uptimeMillis()
+            splashScreen.setKeepOnScreenCondition { keepSplashOnScreen }
+            splashScreen.setOnExitAnimationListener { provider ->
+                provider.view.animate()
+                    .alpha(0f)
+                    .setDuration(SPLASH_FADE_DURATION_MS)
+                    .setInterpolator(DecelerateInterpolator())
+                    .withEndAction { provider.remove() }
+                    .start()
+            }
+            splashHandler.postDelayed(splashTimeoutRunnable, SPLASH_MAX_TIMEOUT_MS)
+        }
         formFactor = savedInstanceState?.getString("formFactor") ?: detectFormFactor()
         workbench = WebView(this)
         media = NativeMedia.get(applicationContext)
@@ -125,6 +152,11 @@ class MainActivity : Activity() {
                     updateSystemBars(Color.parseColor(value.substringAfter(':')), value.startsWith("dark:"))
                 }
             }
+            WebViewCompat.addWebMessageListener(workbench, "CanvasNativeSplash", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, _ ->
+                if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING) {
+                    markSplashReady()
+                }
+            }
             WebViewCompat.addWebMessageListener(workbench, "CanvasNativeDownload", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
                 if (isMainFrame) downloads.receive(message, reply)
             }
@@ -181,7 +213,8 @@ class MainActivity : Activity() {
         }
         surface = FrameLayout(this)
         configureSystemInsets()
-        updateSystemBars(Color.rgb(10, 10, 10), dark = true)
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        updateSystemBars(getColor(R.color.splash_background), dark = systemDark)
         surface.addView(workbench, FrameLayout.LayoutParams(-1, -1))
         setContentView(surface)
         if (savedInstanceState == null || workbench.restoreState(savedInstanceState) == null) {
@@ -292,7 +325,26 @@ class MainActivity : Activity() {
         if (workbench.canGoBack()) workbench.goBack() else finish()
     }
 
+    private fun markSplashReady() {
+        splashHandler.post {
+            if (!keepSplashOnScreen || splashReleaseRunnable != null) return@post
+            val elapsed = SystemClock.uptimeMillis() - splashShownAt
+            val delay = (SPLASH_MIN_DURATION_MS - elapsed).coerceAtLeast(0L)
+            val task = Runnable {
+                splashHandler.removeCallbacks(splashTimeoutRunnable)
+                splashReleaseRunnable = null
+                keepSplashOnScreen = false
+            }
+            splashReleaseRunnable = task
+            if (delay == 0L) task.run() else splashHandler.postDelayed(task, delay)
+        }
+    }
+
     override fun onDestroy() {
+        splashHandler.removeCallbacks(splashTimeoutRunnable)
+        splashReleaseRunnable?.let(splashHandler::removeCallbacks)
+        splashReleaseRunnable = null
+        keepSplashOnScreen = false
         GenerationService.update(this, 0, 0)
         nativeUpdate.close()
         fileSelection?.onReceiveValue(null)
@@ -308,6 +360,9 @@ class MainActivity : Activity() {
     private companion object {
         const val PREVIEW_HOST = "canvas-preview.invalid"
         const val PICK_WEB_FILES = 1
+        const val SPLASH_MIN_DURATION_MS = 400L
+        const val SPLASH_MAX_TIMEOUT_MS = 5000L
+        const val SPLASH_FADE_DURATION_MS = 240L
         val SYSTEM_BAR_APPEARANCE = Regex("(light|dark):#[0-9a-fA-F]{6}")
     }
 }

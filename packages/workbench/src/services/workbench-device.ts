@@ -53,6 +53,26 @@ export function syncNativeSystemBars(theme: "light" | "dark", background?: strin
     }
 }
 
+let nativeSplashDismissed = false;
+
+/** 通知 Android / 鸿蒙原生壳首屏工作台已就绪，触发原生启动页平滑淡出。 */
+export function dismissNativeSplash() {
+    if (nativeSplashDismissed || !isNativeWorkbench()) return;
+    nativeSplashDismissed = true;
+    const bridge = (window as Window & {
+        CanvasNativeSplash?: {
+            postMessage?: (value: string) => void;
+            dismiss?: () => void;
+        };
+    }).CanvasNativeSplash;
+    try {
+        if (bridge?.postMessage) bridge.postMessage("ready");
+        else bridge?.dismiss?.();
+    } catch (error) {
+        console.warn("通知原生关闭启动页失败", error);
+    }
+}
+
 export async function loadWorkbenchDevice() {
     if (!isNativeWorkbench()) return;
     device = "phone";
