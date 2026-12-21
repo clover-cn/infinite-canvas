@@ -163,13 +163,25 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             // 仅本机管理端可用，配对凭据留在工作区私有配置中。
             app.get("/api/lan/admin/trial/:action", async (req, res) => {
                 const action = req.params.action;
-                if (!["models", "balance", "transactions"].includes(action)) return void res.sendStatus(404);
+                if (!["models", "balance", "transactions", "referral"].includes(action)) return void res.sendStatus(404);
                 try {
                     const query = typeof req.query.request === "string" ? "?request=" + encodeURIComponent(req.query.request) : "";
                     const response = await cloudClient.trial(req.get("x-trial-account") ?? "", "/v1/trial/" + action + query, {});
                     res.status(response.status).set("Cache-Control", "no-store").type("json").send(await response.text());
                 } catch {
                     res.status(502).json({ error: "无法获取官方体验信息，请检查账号和网络。" });
+                }
+            });
+            app.post("/api/lan/admin/trial/referral/redeem", async (req, res) => {
+                try {
+                    const response = await cloudClient.trial(req.get("x-trial-account") ?? "", "/v1/trial/referral/redeem", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ code: typeof req.body?.code === "string" ? req.body.code : "" }),
+                    });
+                    res.status(response.status).set("Cache-Control", "no-store").type("json").send(await response.text());
+                } catch {
+                    res.status(502).json({ error: "无法提交邀请码，请检查账号和网络。" });
                 }
             });
             app.post("/api/lan/admin/cloud-capture/state", async (req, res) => {

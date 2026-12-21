@@ -16,6 +16,7 @@ import { AppSidebar } from "@workbench/components/layout/app-sidebar";
 import { AppTopBar } from "@workbench/components/layout/app-top-bar";
 import { AppTopNav } from "@workbench/components/layout/app-top-nav";
 import { StorageNotice } from "@workbench/components/layout/storage-notice";
+import { captureReferralCodeFromUrl } from "@workbench/components/layout/referral-dialog";
 import { UserStatusActions } from "@workbench/components/layout/user-status-actions";
 import { PluginBoundary } from "@workbench/components/plugins/plugin-contributions";
 import { NavigationCatalogContext, NavigationContext } from "@workbench/constant/navigation-tools";
@@ -97,6 +98,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         return next;
     });
     useEffect(finishStartup, []);
+    useEffect(captureReferralCodeFromUrl, []);
     useEffect(() => {
         const sync = () => {
             const state = getLanSyncStatus();

@@ -59,7 +59,7 @@ export async function grantRegistration(db, account) {
     if (settings.token_gifting && Number(settings.token_gift)) await adjust(db, account, settings.token_gift, "注册赠送", "token", "gift");
 }
 
-async function adjust(db, account, delta, reason, unit, kind = "admin") {
+export async function adjust(db, account, delta, reason, unit, kind = "admin") {
     await db.query("INSERT INTO trial_accounts(account_id) VALUES($1) ON CONFLICT DO NOTHING", [account]);
     const balance = unit === "token" ? "token_balance" : "available";
     const result = await db.query(`UPDATE trial_accounts SET ${balance}=${balance}+$2

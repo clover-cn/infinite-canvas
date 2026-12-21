@@ -244,6 +244,21 @@
                     <p class="hint">每张图片扣 1 点。文本只扣输出 token（含推理和工具参数），音频只扣朗读文案 token。并发请求按发起时的余额限制，结算时扣到零，超出部分由平台承担。修改赠送量仅影响后续注册，暂停服务不影响已受理请求。</p>
                     <p id="trial-message" class="message" role="status"></p>
                 </div>
+                <div class="panel">
+                    <h2>好友邀请奖励</h2>
+                    <form id="referral-settings" class="date-form">
+                        <label><input type="checkbox" name="enabled"> 开启好友邀请奖励</label>
+                        <label>双方各得体验点<input type="number" name="points" min="0" step="1" required></label>
+                        <label>双方各得 token 数<input type="number" name="tokens" min="0" step="1" required></label>
+                        <label>每人邀请总次数上限<input type="number" name="maxUses" min="1" max="100000" step="1" required></label>
+                        <label>新用户可填时限（小时）<input type="number" name="windowHours" min="1" max="8760" step="1" required></label>
+                        <label>推荐链接基础地址（可选）<input type="url" name="shareUrl" placeholder="https://example.com（留空则 Web 端用当前域名）"></label>
+                        <button type="submit" disabled>保存邀请设置</button>
+                    </form>
+                    <p id="referral-stats" class="hint"></p>
+                    <p class="hint">关闭开关后前台自动隐藏全部邀请入口并停止兑现。调低总次数上限不会回收已发放奖励，仅限制后续新增邀请。同一账号 15 分钟内连续输错 5 次邀请码将锁定 15 分钟。</p>
+                    <p id="referral-message" class="message" role="status"></p>
+                </div>
                 <div class="panel" id="credit-panel" hidden>
                     <div class="prompt-heading"><h2 id="credit-name"></h2><button id="credit-close" type="button" class="secondary">关闭</button></div>
                     <form class="date-form" id="credit-change">

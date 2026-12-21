@@ -5,6 +5,7 @@ import { CLOUD_ANNOUNCEMENT_PATH, cloudPlatformSchema, cloudUsageDay, cloudUsage
 import { serveAdmin } from "./admin.mjs";
 import { createAuthProviders } from "./auth.mjs";
 import { initializeCredits, recoverCredits } from "./credits.mjs";
+import { initializeReferral, sweepReferralFailures } from "./referral.mjs";
 import { initializeAnnouncement, readAnnouncement } from "./announcement.mjs";
 import { createCallScriptsService } from "./call-scripts.mjs";
 import { createFeedbackService } from "./feedback.mjs";
@@ -39,6 +40,7 @@ await Promise.all([
 ]);
 await syncSettings.initialize();
 await initializeCredits(pool);
+await initializeReferral(pool);
 await recoverCredits(pool, transact);
 await syncHub.start();
 await archiveUsage(pool);
@@ -170,6 +172,7 @@ async function runSweep() {
     sweeping = true;
     try {
         await recoverCredits(pool, transact);
+        await sweepReferralFailures(pool);
         await sweepSync(pool, syncSettings, syncStorage);
     }
     catch (error) { cloudLog("error", "云端协同过期清理失败，将在后续重试", cloudErrorFields(error)); }

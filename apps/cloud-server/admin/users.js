@@ -342,6 +342,7 @@ export function setupUsersAdmin(request, getSession) {
     $("user-quota-cancel").addEventListener("click", () => closeQuotaEditor());
 
     const settings = $("trial-settings");
+    const referralForm = $("referral-settings");
     const change = $("credit-change");
     const json = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     let target;
@@ -411,16 +412,55 @@ export function setupUsersAdmin(request, getSession) {
     }
     settings.onsubmit = event => { event.preventDefault(); void trialSettings(true); };
 
+    async function referralSettings(save = false) {
+        const active = getSession();
+        const button = referralForm.querySelector("button");
+        button.disabled = true;
+        const { enabled, points, tokens, maxUses, windowHours, shareUrl } = referralForm.elements;
+        try {
+            const values = save
+                ? await request("trial/referral", json("PUT", {
+                    enabled: enabled.checked,
+                    points: points.valueAsNumber,
+                    tokens: tokens.valueAsNumber,
+                    maxUses: maxUses.valueAsNumber,
+                    windowHours: windowHours.valueAsNumber,
+                    shareUrl: shareUrl.value.trim(),
+                }))
+                : await request("trial/referral");
+            if (getSession() !== active) return;
+            enabled.checked = values.enabled;
+            points.value = values.points;
+            tokens.value = values.tokens;
+            maxUses.value = values.maxUses;
+            windowHours.value = values.windowHours;
+            shareUrl.value = values.shareUrl || "";
+            $("referral-stats").textContent = `累计已成功邀请 ${numbers.format(values.totalReferrals)} 次，双边共发放 ${numbers.format(values.totalPointsGranted)} 体验点、${numbers.format(values.totalTokensGranted)} token。`;
+            setMessage("referral-message", save ? "已保存邀请配置" : "");
+            button.disabled = false;
+        } catch (error) {
+            if (getSession() === active) {
+                setMessage("referral-message", error.message, true);
+                button.disabled = false;
+            }
+        }
+    }
+    referralForm.onsubmit = event => { event.preventDefault(); void referralSettings(true); };
+
     return {
         open() {
             void load();
             void trialSettings();
+            void referralSettings();
         },
         reset() {
             target = undefined;
             $("credit-panel").hidden = true;
             $("credit-history").replaceChildren();
             settings.reset();
+            referralForm.reset();
+            $("referral-stats").textContent = "";
+            setMessage("referral-message", "");
             change.reset();
             latestQuery = "";
             latestData = null;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { refreshTrial, useTrialStore } from "@workbench/stores/use-trial-store";
 import type { TrialEntry } from "@infinite-canvas/shared/trial";
-import { ChevronDown, Cloud, LogOut, Mail, Monitor, RefreshCw, ShieldCheck, Smartphone, User, X } from "lucide-react";
+import { ChevronDown, Cloud, Gift, LogOut, Mail, Monitor, RefreshCw, ShieldCheck, Smartphone, User, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -40,6 +40,7 @@ type CloudAccountDialogProps = {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onOpenCloudSync?: () => void;
+    onOpenReferral?: () => void;
 };
 
 function useCountdown() {
@@ -155,7 +156,7 @@ function TrialCredits({ account }: { account: string }) {
 }
 
 /** 顶栏最右侧独立的云端账号弹窗，支持邮箱密码登录、邮箱验证码注册与忘记密码重置、鸿蒙原生华为账号登录面板联动、绑定邮箱与退出登录。 */
-export function CloudAccountDialog({ className, style, open, onOpenChange, onOpenCloudSync }: CloudAccountDialogProps) {
+export function CloudAccountDialog({ className, style, open, onOpenChange, onOpenCloudSync, onOpenReferral }: CloudAccountDialogProps) {
     const status = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const serverMode = storage.kind === "server";
     const harmony = isHarmonyWorkbench();
@@ -443,6 +444,24 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                         )}
 
                         <TrialCredits key={account!.id} account={account!.id} />
+                        {onOpenReferral && (
+                            <section className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/20 px-3.5 py-2.5">
+                                <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                                    <Gift className="size-3.5 shrink-0" />邀请好友共享体验点与 token
+                                </span>
+                                <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="ghost"
+                                    onClick={() => {
+                                        onOpenChange(false);
+                                        onOpenReferral();
+                                    }}
+                                >
+                                    去邀请
+                                </Button>
+                            </section>
+                        )}
                         {syncingToDevice && (
                             <div className="space-y-2 rounded-lg bg-muted/30 p-3 text-center text-xs text-muted-foreground">
                                 <div aria-hidden="true" className="mx-auto flex max-w-48 items-center gap-3">

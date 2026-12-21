@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { mountCreditsAdmin, TrialError } from "./credits.mjs";
+import { mountReferralAdmin } from "./referral.mjs";
 import { mountPoolAdmin } from "./trial.mjs";
 import { cloudAnnouncementSchema, cloudPlatformSchema, cloudReleaseSchema, cloudUsageDay, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
 import { PLUGIN_PACKAGE_MAX_BYTES, PluginError } from "@infinite-canvas/shared/plugins";
@@ -217,6 +218,7 @@ export function serveAdmin(app, { pool, token, secret, releasesFile, syncSetting
     const trial = express.Router();
     trial.use(["/trial", "/users/:id/credits"], express.json());
     mountCreditsAdmin(trial, pool, transact);
+    mountReferralAdmin(trial, pool);
     mountPoolAdmin(trial, pool, transact, secret);
     trial.use((error, _req, res, next) => {
         if (error instanceof TrialError) return res.status(error.status).json({ error: error.message });

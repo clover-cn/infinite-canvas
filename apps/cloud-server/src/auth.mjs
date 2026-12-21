@@ -19,6 +19,7 @@ import {
     normalizeCloudEmail,
 } from "@infinite-canvas/shared/cloud-sync";
 import { grantRegistration } from "./credits.mjs";
+import { ensureReferralCode } from "./referral.mjs";
 import { cloudErrorFields, cloudLog } from "./logger.mjs";
 
 const hex64Pattern = /^[0-9a-f]{64}$/;
@@ -741,6 +742,7 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, providers
                 [accountId, email, email, email, passwordHash, material.serverWrappedAccountKey, material.publicKey, material.encryptedPrivateKey],
             );
             await grantRegistration(db, accountId);
+            await ensureReferralCode(db, accountId);
             await redeemRegistrationInvite(db, inviteId, accountId);
             const session = await createSession(db, accountId);
             return { accountRow: inserted.rows[0], session, accountKeyHex: material.accountKeyHex };
@@ -890,6 +892,7 @@ export function mountAuthRoutes(router, { pool, settings, hub, secret, providers
                 accountKeyHex = material.accountKeyHex;
                 created = true;
                 await grantRegistration(db, accountId);
+                await ensureReferralCode(db, accountId);
                 await redeemRegistrationInvite(db, inviteId, accountId);
             }
             const session = await createSession(db, accountRow.id);

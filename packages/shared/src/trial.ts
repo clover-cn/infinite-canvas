@@ -4,7 +4,28 @@ export type TrialVoices = { defaultVoice: string; options: { label: string; valu
 export type TrialTextModel = { scriptId: string; contextWindow: number; maxInput: number; maxOutput: number; vision: boolean; tools: boolean };
 export type TrialChannel = ModelChannel & { textModels?: Record<string, TrialTextModel>; voices?: Record<string, TrialVoices> };
 export type TrialPool = { textModels?: Record<string, TrialTextModel>; voices?: Record<string, TrialVoices>; capability: "audio" | "image" | "text"; id: string; name: string; models: string[]; defaultModel: string | null };
-export type TrialBalance = { tokenBalance: number; tokenSpent: number; available: number; frozen: number; spent: number; receipt?: { tokens: number; paid: number } };
+export type TrialBalance = { tokenBalance: number; tokenSpent: number; available: number; frozen: number; spent: number; referralEnabled?: boolean; referralCampaign?: number; receipt?: { tokens: number; paid: number } };
+export type TrialReferral = {
+    enabled: boolean;
+    code?: string;
+    usedCount?: number;
+    maxUses?: number;
+    remainingUses?: number;
+    pointsReward?: number;
+    tokensReward?: number;
+    windowHours?: number;
+    shareBaseUrl?: string;
+    earnedPoints?: number;
+    earnedTokens?: number;
+    canRedeem?: boolean;
+    redeemDeadlineAt?: string | null;
+    redeemed?: boolean;
+};
+export type TrialReferralRedeemResult = {
+    pointsGranted: number;
+    tokensGranted: number;
+    referral: TrialReferral;
+};
 export type TrialEntry = {
     unit: "point" | "token";
     textUsage?: { input: number; output: number; estimated: boolean; inputEstimated: boolean } | null;
@@ -12,7 +33,12 @@ export type TrialEntry = {
     tokens: number | null;
     reserved: number; delta: number; reason: string;
 };
-export type TrialQuery = "models" | "balance" | "transactions";
+export type TrialQuery = "models" | "balance" | "transactions" | "referral";
+
+/** 规范化用户输入或链接中的好友邀请码：去除空白与连字符并转为大写。 */
+export function normalizeReferralCode(raw: string) {
+    return typeof raw === "string" ? raw.replace(/[\s-]+/g, "").toUpperCase() : "";
+}
 
 export function resolveTrialVoice(catalog: TrialVoices | undefined, selected: string) {
     return catalog && !catalog.options.some(item => item.value === selected) ? catalog.defaultVoice : selected;

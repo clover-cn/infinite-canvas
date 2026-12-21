@@ -4,6 +4,7 @@ import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { authenticateSession, AuthError } from "./auth.mjs";
 import { history, reserve, startTokens, settle, settleTokens, TrialError } from "./credits.mjs";
+import { mountReferralRoutes } from "./referral.mjs";
 
 const timeout = 600000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -165,15 +166,21 @@ export function trialRouter(pool, settings, secret, transact) {
     router.get("/balance", async (req, res) => {
         const id = req.query.request;
         if (id !== undefined && (typeof id !== "string" || !uuid.test(id))) throw new TrialError(400, "请求标识无效。");
-        const { rows: [row] } = await pool.query(`SELECT a.available,a.frozen,a.spent,a.token_balance,a.token_spent,e.tokens,e.delta
-            FROM trial_accounts a LEFT JOIN trial_entries e ON e.account_id=a.account_id AND e.id=$2 AND e.kind='audio' AND e.unit='token' AND e.state='done'
-            WHERE a.account_id=$1`, [res.locals.account, id]);
-        if (!row) return res.json({ available: 0, frozen: 0, spent: 0, tokenBalance: 0, tokenSpent: 0 });
+        const [{ rows: [row] }, { rows: [setting] }] = await Promise.all([
+            pool.query(`SELECT a.available,a.frozen,a.spent,a.token_balance,a.token_spent,e.tokens,e.delta
+                FROM trial_accounts a LEFT JOIN trial_entries e ON e.account_id=a.account_id AND e.id=$2 AND e.kind='audio' AND e.unit='token' AND e.state='done'
+                WHERE a.account_id=$1`, [res.locals.account, id]),
+            pool.query("SELECT referral_enabled, referral_campaign FROM trial_settings"),
+        ]);
+        const referralEnabled = Boolean(setting?.referral_enabled);
+        const referralCampaign = Number(setting?.referral_campaign ?? 1);
+        if (!row) return res.json({ available: 0, frozen: 0, spent: 0, tokenBalance: 0, tokenSpent: 0, referralEnabled, referralCampaign });
         res.json({ available: Number(row.available), frozen: Number(row.frozen), spent: Number(row.spent),
-            tokenBalance: Number(row.token_balance), tokenSpent: Number(row.token_spent),
+            tokenBalance: Number(row.token_balance), tokenSpent: Number(row.token_spent), referralEnabled, referralCampaign,
             ...(row.tokens && { receipt: { tokens: row.tokens, paid: -Number(row.delta) } }) });
     });
     router.get("/transactions", async (_req, res) => res.json(await history(pool, res.locals.account)));
+    mountReferralRoutes(router, pool, transact);
     router.post("/pools/:poolId/text", (req, res, next) =>
         express.json({ limit: settings.get().recordBytes })(req, res, next), async (req, res) => {
         const { poolId } = req.params;

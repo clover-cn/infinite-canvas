@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { Ellipsis, Info, MessageSquarePlus, Moon, Network, Puzzle, Sun } from "lucide-react";
+import { Ellipsis, Gift, Info, MessageSquarePlus, Moon, Network, Puzzle, Sun } from "lucide-react";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
@@ -19,6 +19,7 @@ import { CaptureButton } from "./mobile-capture";
 import { LanSyncDialog } from "./lan-sync-dialog";
 import { CloudSyncDialog } from "./cloud-sync-dialog";
 import { CloudAccountDialog } from "./cloud-account-dialog";
+import { ReferralDialog } from "./referral-dialog";
 import { FeedbackDialog } from "./feedback-dialog";
 import { VersionReleaseModal } from "./version-release-modal";
 import { hasCloudService } from "@workbench/services/cloud-service";
@@ -27,6 +28,7 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { resolveApplicationActions } from "@workbench/lib/plugins/application-actions";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { useTrialStore } from "@workbench/stores/use-trial-store";
 import { applicationActionClassName, registerBuiltinApplicationActions } from "./builtin-application-actions";
 import { registerBuiltinCanvasLeadingActions } from "./builtin-canvas-leading-actions";
 
@@ -37,6 +39,25 @@ registerBuiltinCanvasLeadingActions();
 const COMPACT_STATUS_QUERY = "(max-width: 39.99rem)";
 const COMPACT_DEDICATED_ACTION_IDS = new Set(["builtin:config", "builtin:theme", "builtin:docs", "builtin:feedback", "builtin:version"]);
 const compactMenuItemClassName = "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0";
+const SEEN_REFERRAL_KEY_PREFIX = "infinite-canvas:seen-referral:";
+
+function readSeenReferralCampaign(accountId?: string) {
+    if (!accountId || typeof window === "undefined") return "";
+    try {
+        return localStorage.getItem(SEEN_REFERRAL_KEY_PREFIX + accountId) ?? "";
+    } catch {
+        return "";
+    }
+}
+
+function saveSeenReferralCampaign(accountId: string, campaign: string) {
+    if (typeof window === "undefined") return;
+    try {
+        localStorage.setItem(SEEN_REFERRAL_KEY_PREFIX + accountId, campaign);
+    } catch {
+        // 本地存储不可写时仅保留当前会话的已读状态
+    }
+}
 
 function useCompactStatusBar() {
     const [compact, setCompact] = useState(() => (
@@ -287,11 +308,54 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     const compactStatusBar = useCompactStatusBar();
     const [cloudSyncOpen, setCloudSyncOpen] = useState(false);
     const [cloudAccountOpen, setCloudAccountOpen] = useState(false);
+    const [referralOpen, setReferralOpen] = useState(false);
+    const trialAccount = useTrialStore((state) => state.account);
+    const referralEnabled = useTrialStore((state) => state.balance?.referralEnabled === true);
+    const referralCampaign = useTrialStore((state) => state.balance?.referralCampaign ?? 1);
     const style = variant === "canvas" ? { color: canvasThemes[theme].node.text } : undefined;
     const actions = binding ? resolveApplicationActions({ variant, region, showConfig, canvasScope }, binding) : [];
     const showCloudSync = storage.kind === "server" ? Boolean(lanSyncStatus.cloudServiceUrl) : hasCloudService();
+    const loggedInAccountId = lanSyncStatus.cloudAccount && lanSyncStatus.phase !== "unauthorized" ? lanSyncStatus.cloudAccount.id : undefined;
+    const showReferral = Boolean(region === "status" && showCloudSync && loggedInAccountId && trialAccount === loggedInAccountId && referralEnabled);
+    const [seenReferralCampaign, setSeenReferralCampaign] = useState(() => readSeenReferralCampaign(loggedInAccountId));
     const visibleActions = actions.filter(({ item }) => (!mobileWeb || item.id !== "builtin:agent") && (item.type !== "route" || canOpenWorkbenchPath(item.to)));
     const useCompactOverflow = region === "status" && compactStatusBar;
+
+    useEffect(() => {
+        setSeenReferralCampaign(readSeenReferralCampaign(loggedInAccountId));
+    }, [loggedInAccountId]);
+
+    useEffect(() => {
+        if (!showReferral && referralOpen) setReferralOpen(false);
+    }, [showReferral, referralOpen]);
+
+    const currentCampaignKey = String(referralCampaign);
+    const referralUnread = showReferral && seenReferralCampaign !== currentCampaignKey;
+    const handleOpenReferral = () => {
+        if (loggedInAccountId && seenReferralCampaign !== currentCampaignKey) {
+            setSeenReferralCampaign(currentCampaignKey);
+            saveSeenReferralCampaign(loggedInAccountId, currentCampaignKey);
+        }
+        setReferralOpen(true);
+    };
+
+    const referralButtonNode = showReferral ? (
+        <button
+            type="button"
+            className={cn(applicationActionClassName, "relative")}
+            style={style}
+            title={referralUnread ? "邀请好友（新活动）" : "邀请好友"}
+            aria-label={referralUnread ? "邀请好友（新活动）" : "邀请好友"}
+            onClick={handleOpenReferral}
+        >
+            <Gift className="size-4" />
+            {referralUnread ? <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-emerald-500" /> : null}
+        </button>
+    ) : null;
+
+    const referralDialogNode = showReferral && loggedInAccountId ? (
+        <ReferralDialog open={referralOpen} onOpenChange={setReferralOpen} accountId={loggedInAccountId} />
+    ) : null;
 
     const accountDialogNode = region === "status" && showCloudSync ? (
         <CloudAccountDialog
@@ -300,6 +364,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
             open={cloudAccountOpen}
             onOpenChange={setCloudAccountOpen}
             onOpenCloudSync={() => setCloudSyncOpen(true)}
+            onOpenReferral={showReferral ? handleOpenReferral : undefined}
         />
     ) : null;
 
@@ -315,6 +380,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
         return <div data-slot="user-status-actions" data-region={region} className="inline-flex shrink-0 items-center gap-1">
             {announcementNode}
             {captureButtonNode}
+            {referralButtonNode}
             {!showCloudSync && <LanSyncDialog className={applicationActionClassName} style={style} />}
             {showCloudSync && (
                 <CloudSyncDialog
@@ -326,6 +392,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
                 />
             )}
             {accountDialogNode}
+            {referralDialogNode}
             <CompactStatusOverflow
                 style={style}
                 showCloudSync={showCloudSync}
@@ -340,6 +407,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     return <div data-slot="user-status-actions" data-region={region} className={region === "canvas-leading" ? "flex min-w-0 items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
         {announcementNode}
         {captureButtonNode}
+        {referralButtonNode}
         {region === "status" && showCloudSync && (
             <CloudSyncDialog
                 className={applicationActionClassName}
@@ -350,6 +418,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
             />
         )}
         {accountDialogNode}
+        {referralDialogNode}
         {region === "status" && <LanSyncDialog className={applicationActionClassName} style={style} />}
         {visibleActions.map(({ item, ctx, entry, assertActive }) => {
             const failed = (error: unknown) => {

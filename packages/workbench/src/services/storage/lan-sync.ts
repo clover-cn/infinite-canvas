@@ -1,5 +1,5 @@
 import localforage from "localforage";
-import type { TrialQuery } from "@infinite-canvas/shared/trial";
+import type { TrialQuery, TrialReferralRedeemResult } from "@infinite-canvas/shared/trial";
 import { createParser } from "eventsource-parser";
 import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
@@ -321,6 +321,31 @@ export async function trialInfo<T>(account: string, action: TrialQuery, requestI
         : await trialFetch(account, "/v1/trial/" + path, {});
     if (!response.ok || account !== status.cloudAccount?.id) throw new Error("无法读取官方体验信息");
     return response.json();
+}
+
+/** 兑现好友邀请码（兼容纯 Web/移动直连与本地服务代理两种运行模式）。 */
+export async function redeemTrialReferral(account: string, code: string): Promise<TrialReferralRedeemResult> {
+    const body = JSON.stringify({ code });
+    const response = localMode
+        ? await fetch("/api/lan/admin/trial/referral/redeem", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-trial-account": account },
+            body,
+            cache: "no-store",
+        })
+        : await trialFetch(account, "/v1/trial/referral/redeem", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+        });
+    const payload = await response.json().catch(() => null) as (TrialReferralRedeemResult & { error?: string }) | null;
+    if (!response.ok) {
+        throw new Error(typeof payload?.error === "string" && payload.error ? payload.error : "兑现邀请码失败，请稍后重试。");
+    }
+    if (!payload || account !== status.cloudAccount?.id) {
+        throw new Error("云账号状态已变化，请重新打开查看。");
+    }
+    return payload;
 }
 export function subscribeLanSyncStatus(listener: () => void) {
     observers.add(listener);
