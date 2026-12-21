@@ -65,10 +65,11 @@ function loadVideoElement(url: string): Promise<HTMLVideoElement> {
         video.preload = "auto";
         video.crossOrigin = "anonymous";
         const cleanup = () => {
-            video.onloadedmetadata = null;
+            video.onloadeddata = null;
             video.onerror = null;
         };
-        video.onloadedmetadata = () => { cleanup(); resolve(video); };
+        // 等待首帧像素解码完成（HAVE_CURRENT_DATA），避免 t=0 绘制出空白黑帧。
+        video.onloadeddata = () => { cleanup(); resolve(video); };
         video.onerror = () => { cleanup(); reject(new Error("浏览器无法解码该媒体文件")); };
         video.src = url;
     });
@@ -77,15 +78,21 @@ function loadVideoElement(url: string): Promise<HTMLVideoElement> {
 function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
     return new Promise((resolve) => {
         const target = Math.max(0, Math.min(Math.max(0, (video.duration || 0) - 0.05), timeSec));
-        if (Math.abs(video.currentTime - target) < 0.02) {
+        if (Math.abs(video.currentTime - target) < 0.02 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
             resolve();
             return;
         }
         const finish = () => {
             video.removeEventListener("seeked", finish);
+            video.removeEventListener("loadeddata", finish);
             video.removeEventListener("error", finish);
             resolve();
         };
+        if (Math.abs(video.currentTime - target) < 0.02) {
+            video.addEventListener("loadeddata", finish, { once: true });
+            video.addEventListener("error", finish, { once: true });
+            return;
+        }
         video.addEventListener("seeked", finish, { once: true });
         video.addEventListener("error", finish, { once: true });
         video.currentTime = target;
@@ -240,14 +247,16 @@ export function createWebVideoEditor(): VideoEditingAdapter {
                 const frames: VideoThumbnailFrame[] = [];
                 if (ctx) {
                     for (let t = 0; t <= durationMs; t += intervalMs) {
-                        const cacheKey = `thumb_${storageKey}_${intervalMs}_${thumbW}_${t}`;
+                        // 升级缓存前缀版本，避免命中旧版未等待首帧解码而写入的黑帧缓存。
+                        const cacheKey = `thumb2_${storageKey}_${intervalMs}_${thumbW}_${t}`;
                         const existing = await cacheStore.getItem<CachedEntry>(cacheKey);
                         if (existing?.blob) {
                             existing.updatedAt = Date.now();
                             void cacheStore.setItem(cacheKey, existing);
                             frames.push({ timeMs: t, url: rememberUrl(cacheKey, existing.blob), cacheFile: cacheKey });
                         } else {
-                            await seekVideo(video, t / 1000);
+                            const sampleSec = t === 0 ? Math.min(0.05, (video.duration || 0) / 2) : t / 1000;
+                            await seekVideo(video, sampleSec);
                             ctx.drawImage(video, 0, 0, thumbW, thumbH);
                             const frameBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.72));
                             if (frameBlob) {

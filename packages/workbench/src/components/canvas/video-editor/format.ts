@@ -15,14 +15,17 @@ export function formatTimecode(ms: number): string {
     return hours > 0 ? `${pad(hours)}:${pad(minutes)}:${pad(seconds)}.${pad(centi)}` : `${pad(minutes)}:${pad(seconds)}.${pad(centi)}`;
 }
 
-/** 格式化刻度尺主刻度标签（MM:SS）。 */
+/** 格式化刻度尺主刻度标签（MM:SS；半秒刻度补 .5 避免相邻标签重复）。 */
 export function formatRulerLabel(ms: number): string {
-    const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+    const clamped = Math.max(0, Math.round(ms));
+    const totalSeconds = Math.floor(clamped / 1000);
     const hours = Math.floor(totalSeconds / 3600);
     const minutes = Math.floor((totalSeconds % 3600) / 60);
     const seconds = totalSeconds % 60;
+    const tenths = Math.floor((clamped % 1000) / 100);
     const pad = (n: number) => String(n).padStart(2, "0");
-    return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+    const base = hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+    return tenths > 0 ? `${base}.${tenths}` : base;
 }
 
 /** 生成草稿内条目的稳定短 ID。 */
@@ -72,7 +75,8 @@ export async function extractFallbackThumbnails(
         await new Promise<void>((resolve, reject) => {
             const onAbort = () => reject(new Error("aborted"));
             signal?.addEventListener("abort", onAbort, { once: true });
-            video.onloadedmetadata = () => { signal?.removeEventListener("abort", onAbort); resolve(); };
+            // 等待首帧像素解码完成再开始抽帧，防止第 0 帧绘成纯黑。
+            video.onloadeddata = () => { signal?.removeEventListener("abort", onAbort); resolve(); };
             video.onerror = () => { signal?.removeEventListener("abort", onAbort); reject(new Error("decode failed")); };
             video.src = url;
         });
