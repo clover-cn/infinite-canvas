@@ -2,11 +2,10 @@
     (() => {
         const root = document.documentElement;
         const mobilePreview = root.dataset.buildMode === "mobile-preview";
-        let theme = "dark";
+        let theme = "light";
         try {
-            const key = mobilePreview ? "infinite-canvas:theme_store" : "infinite-canvas-v1:theme_store";
-            const state = JSON.parse(localStorage.getItem(key) || "{}").state;
-            if ((mobilePreview ? state?.theme : state?.baseTheme) === "light") theme = "light";
+            const state = JSON.parse(localStorage.getItem("infinite-canvas-v1:theme_store") || "{}").state;
+            if (state?.baseTheme === "dark") theme = "dark";
         } catch {
             if (mobilePreview) return;
         }

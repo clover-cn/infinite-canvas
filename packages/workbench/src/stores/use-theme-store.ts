@@ -15,8 +15,8 @@ type ThemeStore = {
 export const useThemeStore = create<ThemeStore>()(
     persist(
         (set) => ({
-            baseTheme: "dark",
-            theme: "dark",
+            baseTheme: "light",
+            theme: "light",
             appearance: null,
             selection: null,
             setTheme: (baseTheme) => set({ baseTheme, selection: null }),
