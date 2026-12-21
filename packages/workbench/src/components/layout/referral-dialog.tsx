@@ -58,17 +58,6 @@ function formatRewardText(points: number, tokens: number) {
     return parts.join("与");
 }
 
-function formatRemainingWindow(deadlineAt?: string | null) {
-    if (!deadlineAt) return "";
-    const diffMs = Date.parse(deadlineAt) - Date.now();
-    if (!Number.isFinite(diffMs) || diffMs <= 0) return "";
-    const totalMinutes = Math.ceil(diffMs / 60_000);
-    if (totalMinutes < 60) return `剩余 ${totalMinutes} 分钟`;
-    const hours = Math.floor(totalMinutes / 60);
-    const minutes = totalMinutes % 60;
-    return minutes > 0 ? `剩余 ${hours} 小时 ${minutes} 分钟` : `剩余 ${hours} 小时`;
-}
-
 function resolveReferralLink(code: string, shareBaseUrl?: string) {
     const configured = shareBaseUrl?.trim().replace(/\/+$/, "");
     if (configured) return `${configured}/?invite=${encodeURIComponent(code)}`;
@@ -139,7 +128,6 @@ export function ReferralDialog({ open, onOpenChange, accountId }: ReferralDialog
     const maxUses = info?.maxUses ?? 0;
     const remainingUses = info?.remainingUses ?? 0;
     const windowHours = info?.windowHours ?? 48;
-    const remainingWindowText = formatRemainingWindow(info?.redeemDeadlineAt);
 
     const handleCopyCode = async () => {
         if (!code) return;
@@ -277,15 +265,10 @@ export function ReferralDialog({ open, onOpenChange, accountId }: ReferralDialog
 
                         {info.canRedeem ? (
                             <form onSubmit={(event) => void handleRedeem(event)} className="space-y-2.5 border-t border-border/60 pt-4">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                                        <Ticket className="size-3.5 shrink-0" />
-                                        填写好友邀请码
-                                    </span>
-                                    {remainingWindowText && (
-                                        <span className="text-[11px] text-muted-foreground tabular-nums">{remainingWindowText}</span>
-                                    )}
-                                </div>
+                                <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                                    <Ticket className="size-3.5 shrink-0" />
+                                    填写好友邀请码
+                                </span>
                                 <div className="flex items-center gap-2">
                                     <Input
                                         value={inputCode}
