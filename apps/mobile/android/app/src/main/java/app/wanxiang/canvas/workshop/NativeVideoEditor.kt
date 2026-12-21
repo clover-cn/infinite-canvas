@@ -31,7 +31,7 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
-import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.OverlaySettings
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -797,7 +797,7 @@ internal class NativeVideoEditor(private val activity: Activity, private val med
                 val endUs = max(startUs + 100_000L, ov.optLong("endMs", 1000L) * 1000L)
                 val x = (ov.optDouble("x", 0.5) * 2.0 - 1.0).toFloat().coerceIn(-1f, 1f)
                 val y = (1.0 - ov.optDouble("y", 0.85) * 2.0).toFloat().coerceIn(-1f, 1f)
-                val settings = StaticOverlaySettings.Builder().setBackgroundFrameAnchor(x, y).build()
+                val settings = OverlaySettings.Builder().setBackgroundFrameAnchor(x, y).build()
                 overlays.add(TimedBitmapOverlay(bitmap, startUs, endUs, settings))
             }
             if (overlays.isNotEmpty()) subtitleEffects.add(OverlayEffect(overlays))
@@ -1010,11 +1010,11 @@ internal class NativeVideoEditor(private val activity: Activity, private val med
         private val bitmap: Bitmap,
         private val startUs: Long,
         private val endUs: Long,
-        private val visibleSettings: StaticOverlaySettings,
+        private val visibleSettings: OverlaySettings,
     ) : BitmapOverlay() {
-        private val hiddenSettings = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+        private val hiddenSettings = OverlaySettings.Builder().setAlphaScale(0f).build()
         override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
-        override fun getOverlaySettings(presentationTimeUs: Long): StaticOverlaySettings =
+        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
             if (presentationTimeUs in startUs..endUs) visibleSettings else hiddenSettings
     }
 
