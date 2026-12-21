@@ -1,7 +1,7 @@
 import { cloudCipherBlockBytes } from "./cloud-sync.js";
 import { peerFailure } from "./peer.js";
 import type {
-    DirectRoute, PeerAsset, PeerCapability, PeerFeedback, PeerFrame, PeerNotice, PeerPort, PeerRegistration,
+    DirectRoute, PeerAsset, PeerCapability, PeerFeedback, PeerFrame, PeerNotice, PeerPort, PeerRegistration, PeerRoute,
 } from "./peer.js";
 
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -28,54 +28,91 @@ export type PeerEffects = {
 /** 只负责一次 SSE 身份的协议状态，不持有全局状态，不与浏览器或磁盘直接交互。 */
 export class PeerExchange {
     private readonly online = new Map<string, DirectRoute>();
+    private readonly negotiating = new Set<string>();
     private readonly pending = new Map<string, Pending>();
     private readonly served = new Map<string, { peer: string; slot: string; offset: number; bytes: number; epoch: number }>();
     private readonly gone = new Set<string>();
+    private readonly waiters = new Set<() => void>();
+    private registering = false;
+    private lastRoute?: PeerRoute;
     private current?: { id: string; send: PeerPort };
     constructor(private self: PeerCapability, private scope: [string, string, number, number], private io: PeerEffects) {}
 
-    /** 桌面可能只有另一个工作台窗口承载直连，所有窗口都应看到可用的连接。 */
-    get availableRoute(): DirectRoute | undefined {
-        if (!this.online.size) return;
-        return [...this.online.values()].includes("lan") ? "lan" : "direct";
+    /** 桌面可能只有另一个工作台窗口承载直连，所有窗口都应看到可用的连接与协商状态。 */
+    get availableRoute(): PeerRoute | undefined {
+        if (this.online.size) return [...this.online.values()].includes("lan") ? "lan" : "direct";
+        if (this.registering || this.negotiating.size) return "negotiating";
+    }
+
+    private notifyState() {
+        for (const wake of [...this.waiters]) wake();
+        const next = this.availableRoute;
+        if (next !== this.lastRoute) {
+            this.lastRoute = next;
+            this.io.linksChanged?.();
+        }
+    }
+
+    private waitForChange(stop: Cancel) {
+        stop.throwIfAborted();
+        return new Promise<void>((resolve) => {
+            const done = () => {
+                this.waiters.delete(done);
+                stop.removeEventListener("abort", done);
+                resolve();
+            };
+            this.waiters.add(done);
+            stop.addEventListener("abort", done);
+        });
     }
 
     attach(send: PeerPort) {
         this.detach();
         const id = this.io.uuid();
         this.current = { id, send };
+        this.registering = true;
+        this.notifyState();
         send({ type: "init", scope: id, options: { stun: this.self.stun }, peers: [] });
         this.io.log("开始注册设备 POST /peers");
         void this.io.signal({ device: this.self.id, from: id }).then(({ peers }) => {
             if (this.current?.id !== id) return;
-            const devices = (peers ?? []).filter(p => !this.gone.has(p));
-            this.io.log(`注册成功，发现 ${devices.length} 台其他在线设备`);
-            if (devices.length) send({ type: "init", scope: id, options: { stun: this.self.stun }, peers: devices });
+            this.registering = false;
+            const discovered = (peers ?? []).filter(p => !this.gone.has(p));
+            this.io.log(`注册成功，发现 ${discovered.length} 台其他在线设备`);
+            const toConnect = discovered.filter(p => !this.online.has(p) && !this.negotiating.has(p));
+            if (toConnect.length) {
+                for (const peer of toConnect) this.negotiating.add(peer);
+                send({ type: "init", scope: id, options: { stun: this.self.stun }, peers: toConnect });
+            }
+            this.notifyState();
         }).catch(error => {
             if (this.current?.id !== id) return;
+            this.registering = false;
             this.io.log(`设备注册失败，${peerFailure(error)}`);
             this.detach();
         });
     }
 
     private drop(peer: string) {
-        if (this.online.delete(peer)) this.io.linksChanged?.();
+        const removedOnline = this.online.delete(peer);
+        const removedPending = this.negotiating.delete(peer);
         for (const [id, row] of this.served) if (row.peer === peer) this.served.delete(id);
         for (const pending of this.pending.values()) if (pending.peer === peer) pending.done();
+        if (removedOnline || removedPending) this.notifyState();
     }
 
     detach(leave = false) {
         const active = this.current;
         if (!active) return;
         this.current = undefined;
+        this.registering = false;
+        this.negotiating.clear();
         for (const pending of this.pending.values()) pending.done();
-        if (this.online.size) {
-            this.online.clear();
-            this.io.linksChanged?.();
-        }
+        this.online.clear();
         this.served.clear();
         this.gone.clear();
         active.send({ type: "close", scope: active.id });
+        this.notifyState();
         if (leave) void this.io.signal({ device: this.self.id, from: active.id, leave: true }).catch(() => {});
     }
 
@@ -109,6 +146,10 @@ export class PeerExchange {
                 return;
             }
             this.io.log(`已接收并解密 ${desc.type}`);
+            if (desc.type === "offer" && !this.online.has(from)) {
+                this.negotiating.add(from);
+                this.notifyState();
+            }
             send({ type: "description", scope: id, peer: from, description: desc });
         } catch (error) { this.io.log(`信令解密或解析失败，${peerFailure(error)}`); }
     }
@@ -120,9 +161,10 @@ export class PeerExchange {
         const { peer } = message;
         if (message.type === "route") {
             if (message.route === "lan" || message.route === "direct") {
+                this.negotiating.delete(peer);
                 this.online.set(peer, message.route);
                 this.io.log(`通道状态更新，当前直连数 ${this.online.size}`);
-                this.io.linksChanged?.();
+                this.notifyState();
             } else {
                 this.drop(peer);
                 this.io.log(`直连已关闭，剩余 ${this.online.size} 台设备`);
@@ -141,7 +183,10 @@ export class PeerExchange {
                 }
             } catch (error) {
                 this.io.log(`${kind} 信令${stage}失败，${peerFailure(error)}`);
-                if (this.current === active) send({ type: "close", scope: id, peer });
+                if (this.current === active) {
+                    this.drop(peer);
+                    send({ type: "close", scope: id, peer });
+                }
             }
             return;
         }
@@ -199,12 +244,25 @@ export class PeerExchange {
         return data;
     }
 
-    /** 以接收方实际写完一块为下一次读取的条件；失败不复用部分写入的文件。 */
+    /** 以接收方实际写完一块为下一次读取的条件；失败不复用部分写入的文件。直连注册或握手进行中时等待结果，避免抢跑回退云端。 */
     async pull(slot: string, remote: PeerAsset, stop: Cancel,
         stage: (write: (append: (data: Bytes) => Promise<void>) => Promise<void>, route: DirectRoute) => Promise<void>) {
         if (!remote.bytes) return false;
-        for (const peer of [...this.online.keys()]) {
+        const tried = new Set<string>();
+        let waited = false;
+        for (;;) {
             stop.throwIfAborted();
+            const peer = [...this.online.keys()].find(id => !tried.has(id));
+            if (!peer) {
+                if (!this.current || (!this.registering && !this.negotiating.size)) return false;
+                if (!waited) {
+                    waited = true;
+                    this.io.log("等待直连通道建立后再拉取素材");
+                }
+                await this.waitForChange(stop);
+                continue;
+            }
+            tried.add(peer);
             try {
                 const id = this.io.uuid();
                 const read = (offset: number) => this.request(peer, {
@@ -230,6 +288,5 @@ export class PeerExchange {
                 return false;
             }
         }
-        return false;
     }
 }

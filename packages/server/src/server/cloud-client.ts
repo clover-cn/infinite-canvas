@@ -1,7 +1,7 @@
 import { PeerExchange } from "@infinite-canvas/shared/peer-exchange";
 import {
-    observeAssetDownload, peerFailure, type AssetDownload, type DirectRoute, type PeerCapability,
-    type PeerFeedback, type PeerNotice, type PeerPort, type TransferRoute,
+    observeAssetDownload, peerFailure, type AssetDownload, type PeerCapability,
+    type PeerFeedback, type PeerNotice, type PeerPort, type PeerRoute, type TransferRoute,
 } from "@infinite-canvas/shared/peer";
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -68,7 +68,7 @@ export type CloudClientStatus = {
     phase: CloudPhase;
     syncStage?: CloudSyncStage;
     assetDownload?: AssetDownload;
-    availableRoute?: DirectRoute;
+    availableRoute?: PeerRoute;
     address?: string;
     serviceUrl: string;
     error?: string;
@@ -143,6 +143,8 @@ const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const reconnectDelayMs = 3000;
 const fallbackPollMs = 30_000;
 const refreshMarginMs = 60_000;
+// Electron 桌面版冷启动时，本地服务可能早于窗口 WebSocket 桥接连上云端，拉取缺失素材前最多等待 3 秒桥接就绪。
+const desktopPeerBridgeWaitMs = 3000;
 
 export class CloudSyncError extends Error {
     constructor(readonly status: number, message: string, readonly code?: string, readonly retryAfterMs?: number, readonly resetGeneration?: number) {
@@ -1076,8 +1078,37 @@ export class CloudSyncClient {
     }
 
     private readonly ports = new Set<PeerPort>();
+    private readonly peerPortWaiters = new Set<() => void>();
+    private peerBridgeAttempted = false;
     private peers?: PeerExchange;
     private readonly peerAssets = new Map<string, LanSyncMedia>();
+
+    private wakePeerPortWaiters() {
+        for (const wake of [...this.peerPortWaiters]) wake();
+    }
+
+    /** Electron 桌面版冷启动首次拉取缺失素材前，短暂等待窗口 WebRTC 桥接就绪；纯 CLI 无窗口模式不等待。 */
+    private async waitDesktopPeerPort(exchange: PeerExchange, signal: AbortSignal) {
+        if (process.env.INFINITE_CANVAS_DESKTOP_HOST !== "1") return;
+        if (this.ports.size > 0 || this.peerBridgeAttempted || this.peers !== exchange) return;
+        this.peerBridgeAttempted = true;
+        logger.info("[P2P][桌面] 等待桌面工作台桥接就绪后再拉取素材");
+        await new Promise<void>((resolve) => {
+            const done = () => {
+                clearTimeout(timer);
+                this.peerPortWaiters.delete(done);
+                signal.removeEventListener("abort", done);
+                resolve();
+            };
+            const timer = setTimeout(() => {
+                logger.info("[P2P][桌面] 等待桌面工作台桥接超时，回退云端下载");
+                done();
+            }, desktopPeerBridgeWaitMs);
+            this.peerPortWaiters.add(done);
+            signal.addEventListener("abort", done, { once: true });
+            if (signal.aborted || this.ports.size > 0 || this.peers !== exchange) done();
+        });
+    }
 
     /** 由一个在线工作台持有 WebRTC；该页关闭时换用另一在线窗口。 */
     peerPort(send: PeerPort) {
@@ -1085,6 +1116,7 @@ export class CloudSyncClient {
         logger.info("[P2P][桌面] 工作台桥接已就绪", { windows: this.ports.size });
         const selected = () => this.ports.values().next().value;
         if (send === selected()) this.peers?.attach(send);
+        this.wakePeerPortWaiters();
         return {
             receive: (message: PeerFeedback) => {
                 if (send !== selected()) return;
@@ -1147,12 +1179,14 @@ export class CloudSyncClient {
             },
         });
         this.peers = exchange;
+        this.peerBridgeAttempted = false;
         signal.addEventListener("abort", () => {
             exchange.detach();
             if (this.peers === exchange) {
                 this.peers = undefined;
                 this.peerAssets.clear();
             }
+            this.wakePeerPortWaiters();
         }, { once: true });
         const port = this.ports.values().next().value;
         if (port) exchange.attach(port);
@@ -1448,6 +1482,9 @@ export class CloudSyncClient {
             const encryptedTemp = path.join(tempDir, `${randomUUID()}.enc`);
             const plainTemp = path.join(tempDir, `${randomUUID()}.bin`);
             try {
+                const exchange = this.keyRing === ring ? this.peers : undefined;
+                if (exchange) await this.waitDesktopPeerPort(exchange, signal);
+                signal.throwIfAborted();
                 const received = this.keyRing === ring && await this.peers?.pull(context, remote, signal, async (write, source) => {
                     via(source);
                     const out = await open(plainTemp, "wx", 0o600);

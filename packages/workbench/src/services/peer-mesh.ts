@@ -48,17 +48,24 @@ export class PeerMesh {
     private async connect(peer: string, offer?: string) {
         const scope = this.scope;
         if (!scope || this.links.has(peer)) return;
-        const link: PeerLink<PeerFrame> = new PeerLink<PeerFrame>("canvas-assets", this.options, next => {
-            if (this.scope !== scope || this.links.get(peer) !== link) return;
-            if (next !== "negotiating") this.clearTimer(peer);
-            if (next === "cloud") this.links.delete(peer);
-            this.refresh();
-            this.post({ type: "route", peer, route: next, scope });
-        }, (frame, bytes) => {
-            if (this.scope !== scope || this.links.get(peer) !== link) return;
-            if (bytes) frame.part = toBase64Url(bytes);
-            this.post({ type: "receive", peer, scope, frame });
-        });
+        let link: PeerLink<PeerFrame>;
+        try {
+            link = new PeerLink<PeerFrame>("canvas-assets", this.options, next => {
+                if (this.scope !== scope || this.links.get(peer) !== link) return;
+                if (next !== "negotiating") this.clearTimer(peer);
+                if (next === "cloud") this.links.delete(peer);
+                this.refresh();
+                this.post({ type: "route", peer, route: next, scope });
+            }, (frame, bytes) => {
+                if (this.scope !== scope || this.links.get(peer) !== link) return;
+                if (bytes) frame.part = toBase64Url(bytes);
+                this.post({ type: "receive", peer, scope, frame });
+            });
+        } catch (error) {
+            console.warn("[P2P][云同步] 创建直连失败", peerFailure(error));
+            this.post({ type: "route", peer, route: "cloud", scope });
+            return;
+        }
         this.links.set(peer, link);
         this.timers.set(peer, setTimeout(() => {
             if (this.scope === scope && this.links.get(peer) === link && !link.open) link.close("直连建立超时，已回退云端");

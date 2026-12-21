@@ -4,7 +4,7 @@ import { createParser } from "eventsource-parser";
 import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
-import { observeAssetDownload, peerFailure, type AssetDownload, type DirectRoute } from "@infinite-canvas/shared/peer";
+import { observeAssetDownload, peerFailure, type AssetDownload, type PeerRoute } from "@infinite-canvas/shared/peer";
 import {
     cloudSharedSyncCollections,
     cloudResetGeneration,
@@ -85,7 +85,7 @@ export type LocalCloudState = {
     phase: CloudPhase;
     syncStage?: CloudSyncStage;
     assetDownload?: AssetDownload;
-    availableRoute?: DirectRoute;
+    availableRoute?: PeerRoute;
     address?: string;
     serviceUrl: string;
     error?: string;
@@ -121,7 +121,7 @@ type Status = {
     phase: CloudPhase;
     cloudSyncStage?: CloudSyncStage;
     assetDownload?: AssetDownload;
-    availableRoute?: DirectRoute;
+    availableRoute?: PeerRoute;
     error?: string;
     hostSharing?: boolean;
     hostAddress?: string;
