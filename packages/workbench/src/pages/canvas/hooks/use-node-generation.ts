@@ -23,7 +23,6 @@ import { startMobileGeneration } from "@workbench/services/mobile-generation";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { getNodeDefinition, getNodeSpec, readNodeResource } from "@workbench/lib/canvas/node-registry";
-import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { useCanvasTasks } from "../use-canvas-tasks";
 import { models } from "@workbench/services/api/models/runtime";
 import { announceLanGeneration, getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
@@ -146,10 +145,6 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         if (!changed || !appliedNodes) return false;
         if (models.tasks && taskId) task.applied(taskId, signal);
         emitPluginEvent("result.applied", { projectId, kind, nodeIds: [nodeId], ...(taskId ? { taskId } : {}) });
-        if (kind === "video" || kind === "audio") {
-            const applied = (appliedNodes as CanvasNodeData[]).find((node) => node.id === nodeId);
-            if (applied) void registerCanvasNodeAsset(applied, "生成");
-        }
         return true;
     }, [projectId, task.canApply, task.applied]);
 

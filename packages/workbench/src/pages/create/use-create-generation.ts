@@ -1,4 +1,3 @@
-import { aiMediaMetadata } from "@workbench/services/ai-media-provenance";
 import { ModelExecutionError, modelAssetUrl, type ModelAsset } from "@infinite-canvas/shared/model-http";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -13,7 +12,6 @@ import { storage } from "@workbench/services/storage/runtime";
 import { announceLanGeneration } from "@workbench/services/lan-workspace";
 import { startMobileGeneration } from "@workbench/services/mobile-generation";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
-import { registerMediaAsset } from "@workbench/stores/use-asset-store";
 import { bindRecordSession, finishWork, startWork, type WorkOutcome } from "@workbench/stores/use-work-status-store";
 import { boolConfig, channelWrites, getModelConfigIssue, isTrialModel, selectedAudioVoice, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { clampVideoSeconds } from "@workbench/lib/media-size";
@@ -297,11 +295,6 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             const { change } = delivery;
             if (change.status === "success") {
                 workOutcome = "success";
-                await registerMediaAsset({
-                    kind: "video", storageKey: change.video.storageKey, url: change.video.url,
-                    width: change.video.width, height: change.video.height, bytes: change.video.bytes, mimeType: change.video.mimeType,
-                    title: log.title || "生成视频", source: "创作", metadata: { ...aiMediaMetadata({ kind: "video", ...change.video }, change.video.id), source: "create-page", prompt: log.prompt, recordId: log.id },
-                }).catch((error) => console.error("[assets] register generated video", error));
                 if (!uiSignal.aborted) toast.success("视频已生成", workbenchMessageOptions.success);
             } else if (change.status !== "submitted") {
                 workOutcome = "error";
