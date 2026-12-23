@@ -9,7 +9,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import type { CreateSession } from "@workbench/services/create/logs";
+import { deleteProjects, renameProject } from "@workbench/lib/canvas/project-actions";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
@@ -25,6 +25,7 @@ const SIDEBAR_MOTION_SECONDS = SIDEBAR_MOTION_MS / 1000;
 const SIDEBAR_EASE = [0.22, 1, 0.36, 1] as const;
 
 type HistoryList = "conversations" | "canvases";
+type SidebarActionTarget = { kind: "session"; id: string; title: string } | { kind: "canvas"; id: string; title: string };
 
 export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<PluginLayoutProps, "items" | "brand"> & { collapsed?: boolean; onToggle: () => void }) {
     const canUseAgent = useCreateAgentEnabled();
@@ -36,7 +37,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const syncTarget = syncStatus.kind === "lan" ? syncStatus.address : workspaceId;
     const syncOnline = Boolean(syncStatus.kind && syncStatus.phase === "online");
     const syncsConversations = syncStatus.kind === "lan" || (syncStatus.kind === "cloud" && workspaceKind === "personal");
-    const { search } = useLocation();
+    const { pathname, search } = useLocation();
     const { openingId, openCanvas } = useOpenCanvas();
     const allSessions = useCreateSessionStore((state) => state.sessions);
     const sessions = canUseAgent ? allSessions : allSessions.filter((session) => !session.agent);
@@ -50,9 +51,9 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const navigate = useNavigate();
     const renameSession = useCreateSessionStore((state) => state.renameSession);
     const removeSession = useCreateSessionStore((state) => state.removeSession);
-    const [renameTarget, setRenameTarget] = useState<CreateSession | null>(null);
+    const [renameTarget, setRenameTarget] = useState<SidebarActionTarget | null>(null);
     const [renameTitle, setRenameTitle] = useState("");
-    const [deleteTarget, setDeleteTarget] = useState<CreateSession | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<SidebarActionTarget | null>(null);
     const [busy, setBusy] = useState(false);
     const initialSyncTarget = useRef<string | undefined>(undefined);
     const [readingHistory, setReadingHistory] = useState<HistoryList[]>([]);
@@ -100,15 +101,21 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const readingCanvases = readingHistory.includes("canvases");
 
     const saveRename = async () => {
-        if (!renameTarget || busy || !renameTitle.trim()) return;
+        const nextTitle = renameTitle.trim();
+        if (!renameTarget || busy || !nextTitle) return;
         setBusy(true);
         try {
-            await renameSession(renameTarget.id, renameTitle);
-            toast.success("对话已重命名", workbenchMessageOptions.success);
+            if (renameTarget.kind === "session") {
+                await renameSession(renameTarget.id, nextTitle);
+                toast.success("对话已重命名", workbenchMessageOptions.success);
+            } else {
+                await renameProject(renameTarget.id, nextTitle);
+                toast.success("画布已重命名", workbenchMessageOptions.success);
+            }
             setRenameTarget(null);
         } catch (error) {
-            console.error("[sidebar] rename session", error);
-            toast.error("对话未能重命名，请重试。", workbenchMessageOptions.error);
+            console.error(`[sidebar] rename ${renameTarget.kind}`, error);
+            toast.error(renameTarget.kind === "session" ? "对话未能重命名，请重试。" : "画布未能重命名，请重试。", workbenchMessageOptions.error);
         } finally {
             setBusy(false);
         }
@@ -117,14 +124,21 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         if (!deleteTarget || busy) return;
         setBusy(true);
         try {
-            await removeSession(deleteTarget.id);
-            removeWork("session", deleteTarget.id);
-            toast.success("对话已删除", workbenchMessageOptions.success);
-            if (activeSession === deleteTarget.id) navigate("/");
+            if (deleteTarget.kind === "session") {
+                await removeSession(deleteTarget.id);
+                removeWork("session", deleteTarget.id);
+                toast.success("对话已删除", workbenchMessageOptions.success);
+                if (activeSession === deleteTarget.id) navigate("/");
+            } else {
+                await deleteProjects([deleteTarget.id]);
+                removeWork("canvas", deleteTarget.id);
+                toast.success("画布已删除", workbenchMessageOptions.success);
+                if (pathname === `/canvas/${deleteTarget.id}` || pathname === `/canvas/${encodeURIComponent(deleteTarget.id)}`) navigate("/canvas");
+            }
             setDeleteTarget(null);
         } catch (error) {
-            console.error("[sidebar] remove session", error);
-            toast.error("对话未能删除，请重试。", workbenchMessageOptions.error);
+            console.error(`[sidebar] remove ${deleteTarget.kind}`, error);
+            toast.error(deleteTarget.kind === "session" ? "对话未能删除，请重试。" : "画布未能删除，请重试。", workbenchMessageOptions.error);
         } finally {
             setBusy(false);
         }
@@ -176,8 +190,8 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
                         </DropdownMenu.Trigger>
                         <DropdownMenu.Portal>
                             <DropdownMenu.Content align="end" sideOffset={4} className="workbench-dialog z-[1000] min-w-32 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-                                <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm outline-none data-highlighted:bg-accent" onSelect={() => { setRenameTarget(session); setRenameTitle(session.title || "新对话"); }}>重命名</DropdownMenu.Item>
-                                <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm text-destructive outline-none data-highlighted:bg-accent" onSelect={() => setDeleteTarget(session)}>删除</DropdownMenu.Item>
+                                <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm outline-none data-highlighted:bg-accent" onSelect={() => { const title = session.title || "新对话"; setRenameTarget({ kind: "session", id: session.id, title }); setRenameTitle(title); }}>重命名</DropdownMenu.Item>
+                                <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm text-destructive outline-none data-highlighted:bg-accent" onSelect={() => setDeleteTarget({ kind: "session", id: session.id, title: session.title || "新对话" })}>删除</DropdownMenu.Item>
                             </DropdownMenu.Content>
                         </DropdownMenu.Portal>
                     </DropdownMenu.Root>
@@ -188,19 +202,39 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
                 {projects.length ? projects.slice(0, RECENT_LIMIT).map((project) => {
                     const to = `/canvas/${encodeURIComponent(project.id)}`;
                     const opening = openingId === project.id;
-                    return <Link key={project.id} to={to} aria-busy={opening}
-                        onClick={(event) => {
-                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-                            event.preventDefault();
-                            openCanvas(project.id);
-                        }}
-                        className={cn("flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
-                            opening && "cursor-progress bg-foreground/[0.07] text-foreground")}>
-                        {opening ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" />
-                            : <WorkStatusIndicator status={workStatuses[`canvas:${project.id}`]} fallback={<LayoutGrid className="size-3.5 shrink-0 opacity-55" />} />}
-                        <span className="min-w-0 flex-1 truncate">{project.title || "未命名画布"}</span>
-                        {opening && <span className="shrink-0 text-xs text-muted-foreground">打开中…</span>}
-                    </Link>;
+                    const title = project.title || "未命名画布";
+                    const active = pathname === `/canvas/${project.id}` || pathname === to;
+                    return <div key={project.id} className="group relative">
+                        <Link to={to} aria-busy={opening}
+                            onClick={(event) => {
+                                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                                event.preventDefault();
+                                openCanvas(project.id);
+                            }}
+                            className={cn("flex h-8 items-center gap-2 rounded-md px-2 pr-7 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
+                                (opening || active) && "bg-foreground/[0.07] text-foreground",
+                                active && "font-medium",
+                                opening && "cursor-progress")}>
+                            {opening ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" />
+                                : <WorkStatusIndicator status={workStatuses[`canvas:${project.id}`]} fallback={<LayoutGrid className="size-3.5 shrink-0 opacity-55" />} />}
+                            <span className="min-w-0 flex-1 truncate">{title}</span>
+                            {opening && <span className="shrink-0 text-xs text-muted-foreground">打开中…</span>}
+                        </Link>
+                        <DropdownMenu.Root>
+                            <DropdownMenu.Trigger asChild>
+                                <button type="button" aria-label={`更多操作：${title}`}
+                                    className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted-foreground opacity-55 transition hover:bg-foreground/[0.08] hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100">
+                                    <Ellipsis className="size-4" />
+                                </button>
+                            </DropdownMenu.Trigger>
+                            <DropdownMenu.Portal>
+                                <DropdownMenu.Content align="end" sideOffset={4} className="workbench-dialog z-[1000] min-w-32 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
+                                    <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm outline-none data-highlighted:bg-accent" onSelect={() => { setRenameTarget({ kind: "canvas", id: project.id, title }); setRenameTitle(title); }}>重命名</DropdownMenu.Item>
+                                    <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm text-destructive outline-none data-highlighted:bg-accent" onSelect={() => setDeleteTarget({ kind: "canvas", id: project.id, title })}>删除</DropdownMenu.Item>
+                                </DropdownMenu.Content>
+                            </DropdownMenu.Portal>
+                        </DropdownMenu.Root>
+                    </div>;
                 }) : syncingCanvases || readingCanvases ? null : <Empty>{projectsError || (projectsHydrated ? "暂无画布" : "加载中…")}</Empty>}
             </Section>}
         </div>
@@ -210,9 +244,9 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
             <Dialog.Content className="fixed left-1/2 top-1/2 z-[1100] w-[min(420px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-popover p-5 text-popover-foreground shadow-xl outline-none">
-                <Dialog.Title className="text-base font-semibold">重命名对话</Dialog.Title>
-                <Dialog.Description className="mt-1 text-sm text-muted-foreground">修改后的名称会显示在侧栏和对话历史中。</Dialog.Description>
-                <Input className="mt-4" aria-label="对话名称" value={renameTitle} autoFocus onChange={(event) => setRenameTitle(event.target.value)}
+                <Dialog.Title className="text-base font-semibold">{renameTarget?.kind === "canvas" ? "重命名画布" : "重命名对话"}</Dialog.Title>
+                <Dialog.Description className="mt-1 text-sm text-muted-foreground">{renameTarget?.kind === "canvas" ? "修改后的名称会显示在侧栏和画布库中。" : "修改后的名称会显示在侧栏和对话历史中。"}</Dialog.Description>
+                <Input className="mt-4" aria-label={renameTarget?.kind === "canvas" ? "画布名称" : "对话名称"} value={renameTitle} autoFocus onChange={(event) => setRenameTitle(event.target.value)}
                     onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) void saveRename(); if (event.key === "Escape" && !busy) setRenameTarget(null); }} />
                 <footer className="mt-5 flex justify-end gap-2">
                     <Button type="button" variant="outline" disabled={busy} onClick={() => setRenameTarget(null)}>取消</Button>
@@ -225,8 +259,8 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
             <Dialog.Content className="fixed left-1/2 top-1/2 z-[1100] w-[min(420px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-popover p-5 text-popover-foreground shadow-xl outline-none">
-                <Dialog.Title className="text-base font-semibold">删除对话？</Dialog.Title>
-                <Dialog.Description className="mt-2 text-sm text-muted-foreground">{`“${deleteTarget?.title || "新对话"}”及其中的全部记录将被永久删除，此操作无法撤销。`}</Dialog.Description>
+                <Dialog.Title className="text-base font-semibold">{deleteTarget?.kind === "canvas" ? "删除画布？" : "删除对话？"}</Dialog.Title>
+                <Dialog.Description className="mt-2 text-sm text-muted-foreground">{deleteTarget?.kind === "canvas" ? `“${deleteTarget.title}”及其中的节点和连线将被永久删除，此操作无法撤销。` : `“${deleteTarget?.title || "新对话"}”及其中的全部记录将被永久删除，此操作无法撤销。`}</Dialog.Description>
                 <footer className="mt-5 flex justify-end gap-2">
                     <Button type="button" variant="outline" disabled={busy} onClick={() => setDeleteTarget(null)}>取消</Button>
                     <Button type="button" variant="destructive" disabled={busy} onClick={() => void confirmRemove()}>{busy ? "删除中…" : "确认删除"}</Button>
