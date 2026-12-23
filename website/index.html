@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>星序画布 · 全端实时云同步的多模态 AI 无限画布工作台</title>
-  <meta name="description" content="星序画布是一款本地优先、多端实时云同步、支持 P2P 设备直连加速、手机灵感直投画布与端到端零知识加密的多模态 AI 创作工作台。" />
+  <meta name="description" content="星序画布是一款本地优先、多端实时云同步、支持手绘涂鸦草图生图、P2P 设备直连加速、手机灵感直投画布与端到端零知识加密的多模态 AI 创作工作台。" />
   <link rel="icon" type="image/svg+xml" href="./logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -35,6 +35,7 @@
           <span class="w-1.5 h-1.5 rounded-full bg-live"></span>
           <span>实时同步</span>
         </a>
+        <a href="#sketch" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">草图生图</a>
         <a href="#workflow" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">跨端工作流</a>
         <a href="#ecosystem" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">开放生态</a>
         <a href="#privacy" class="px-3 py-1.5 rounded-full hover:text-ink hover:bg-track transition-colors">加密与主权</a>
@@ -68,6 +69,7 @@
     <div id="mobileMenu" class="hidden lg:hidden bg-white/95 backdrop-blur-md border-b border-hairline px-4 py-3 space-y-1">
       <a href="#experience" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">核心体验</a>
       <a href="#sync" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">实时云同步与协作</a>
+      <a href="#sketch" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">手绘草图生图</a>
       <a href="#workflow" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">手机采集与画布工作流</a>
       <a href="#ecosystem" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">模型生态与插件</a>
       <a href="#privacy" class="mobile-nav-link block px-3 py-2 rounded-xl text-sm font-medium text-ink hover:bg-track">加密与数据主权</a>
@@ -97,7 +99,7 @@
 
         <!-- 副标题 -->
         <p class="max-w-2xl mx-auto text-[15px] sm:text-[16.5px] text-muted leading-relaxed mb-7">
-          在电脑上编排图/音/视频节点，用手机随手拍照直投画布与远程挑图。Web、Windows 桌面、Android 与鸿蒙<span class="text-ink font-medium">实时云同步</span>，在线设备优先 P2P 直连传大文件，全程端到端零知识加密；自带 API Key，亦支持官方体验点开箱即用。
+          在电脑与平板上编排图/音/视频节点，支持<span class="text-ink font-medium">手绘涂鸦草图直接生图</span>，用手机随手拍照直投画布与远程挑图。Web、Windows 桌面、Android 与鸿蒙<span class="text-ink font-medium">实时云同步</span>，在线设备优先 P2P 直连传大文件，全程端到端零知识加密；自带 API Key，亦支持官方体验点开箱即用。
         </p>
 
         <!-- 双 CTA 按钮 -->
@@ -123,35 +125,42 @@
           </a>
         </div>
 
-        <!-- 四大核心亮点速览条 -->
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 max-w-4xl mx-auto mb-12 text-left">
+        <!-- 核心亮点速览条 -->
+        <div class="grid grid-cols-2 lg:grid-cols-5 gap-2.5 max-w-5xl mx-auto mb-12 text-left">
           <a href="#sync" class="group p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
             <div class="flex items-center gap-2 mb-1">
               <span class="w-2 h-2 rounded-full bg-live shrink-0"></span>
               <span class="text-xs font-semibold text-ink">多端实时云同步</span>
             </div>
-            <p class="text-[11.5px] text-muted leading-snug">SSE 即时推送 · 同账号 P2P 直连加速</p>
+            <p class="text-[11.5px] text-muted leading-snug">SSE 即时推送 · P2P 直连加速</p>
+          </a>
+          <a href="#sketch" class="group p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-2 h-2 rounded-full bg-ink shrink-0"></span>
+              <span class="text-xs font-semibold text-ink">手绘草图生图</span>
+            </div>
+            <p class="text-[11.5px] text-muted leading-snug">手写笔/鼠标勾线 · 一键出精稿</p>
           </a>
           <a href="#workflow" class="group p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
             <div class="flex items-center gap-2 mb-1">
               <span class="w-2 h-2 rounded-full bg-ink shrink-0"></span>
               <span class="text-xs font-semibold text-ink">手机灵感直投</span>
             </div>
-            <p class="text-[11.5px] text-muted leading-snug">拍照语音秒入画布 · 手机端实时挑图</p>
+            <p class="text-[11.5px] text-muted leading-snug">拍照语音秒入画布 · 远程挑图</p>
           </a>
           <a href="#ecosystem" class="group p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
             <div class="flex items-center gap-2 mb-1">
               <span class="w-2 h-2 rounded-full bg-ink shrink-0"></span>
               <span class="text-xs font-semibold text-ink">BYOK + 开箱体验</span>
             </div>
-            <p class="text-[11.5px] text-muted leading-snug">自带 Key 零抽成 · 官方体验点免配置</p>
+            <p class="text-[11.5px] text-muted leading-snug">自带 Key 零抽成 · 官方体验点</p>
           </a>
-          <a href="#privacy" class="group p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
+          <a href="#privacy" class="group col-span-2 lg:col-span-1 p-3.5 rounded-2xl bg-white/90 border border-hairline hover:border-[#CFD4DC] shadow-pill transition-all">
             <div class="flex items-center gap-2 mb-1">
               <span class="w-2 h-2 rounded-full bg-ink shrink-0"></span>
               <span class="text-xs font-semibold text-ink">端到端零知识加密</span>
             </div>
-            <p class="text-[11.5px] text-muted leading-snug">连 API Key 都密文同步 · 服务端盲区</p>
+            <p class="text-[11.5px] text-muted leading-snug">API Key 密文同步 · 服务端盲区</p>
           </a>
         </div>
 
@@ -666,8 +675,138 @@
       </div>
     </section>
 
+    <!-- ==================== 新增亮点：手绘涂鸦草图生图（内置草图 -> 真实成品演示） ==================== -->
+    <section id="sketch" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2]">
+      <div class="max-w-5xl mx-auto">
+        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
+          <div class="max-w-2xl">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-track border border-hairline text-[11.5px] font-semibold text-ink mb-3">
+              <span class="w-1.5 h-1.5 rounded-full bg-live"></span>
+              <span>SKETCH TO IMAGE · 电脑与平板全端支持</span>
+            </div>
+            <h2 class="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-ink leading-tight mb-3">
+              随手画几笔，草图秒变高清大片
+            </h2>
+            <p class="text-sm sm:text-[15.5px] text-muted leading-relaxed">
+              用文字反复描述构图太费劲？直接在画布里拖出一个「涂鸦草图」节点，用鼠标、数位板或平板手写笔随手勾出主体位置与透视线，一键连线交给生图模型——精准掌控画面构图，把脑海里的草稿直接变成精致成品。
+            </p>
+          </div>
+
+          <!-- 内置草图示例切换 -->
+          <div class="flex flex-wrap items-center gap-1.5 self-start lg:self-end">
+            <span class="text-xs text-subtle mr-1">内置示例：</span>
+            <button type="button" data-sketch-preset="house" class="sketch-preset-btn px-3 py-1.5 rounded-full text-xs font-medium bg-ink text-white shadow-sm transition-all">穹顶小屋</button>
+            <button type="button" data-sketch-preset="cat" class="sketch-preset-btn px-3 py-1.5 rounded-full text-xs font-medium bg-white border border-hairline text-muted hover:text-ink transition-all">围巾橘猫</button>
+            <button type="button" data-sketch-preset="speaker" class="sketch-preset-btn px-3 py-1.5 rounded-full text-xs font-medium bg-white border border-hairline text-muted hover:text-ink transition-all">工业音箱</button>
+          </div>
+        </div>
+
+        <!-- 内置草图 -> 真实静态效果图演示舞台 -->
+        <div class="bg-white rounded-[28px] border border-hairline shadow-composer overflow-hidden mb-6">
+          <div class="px-5 py-3 border-b border-[#F1F3F6] bg-[#FAFAFB] flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 text-xs">
+              <span class="font-semibold text-ink">涂鸦草图变高清大片 · 实测效果预览</span>
+              <span class="hidden sm:inline text-subtle">·</span>
+              <span class="hidden sm:inline text-muted">切换内置示例草图，点击「草图生图」查看 1:1 遵循构图的真实成片</span>
+            </div>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-hairline text-[11px] font-mono text-muted">1024×768 · 压感 + 防误触</span>
+          </div>
+
+          <div class="p-5 sm:p-7 grid grid-cols-1 lg:grid-cols-11 gap-5 items-center">
+            <!-- 左侧：内置手绘草图节点（只读展示） -->
+            <div class="lg:col-span-5 relative rounded-2xl border border-[#DCE0E8] bg-white shadow-card overflow-hidden flex flex-col">
+              <div class="px-3.5 py-2.5 border-b border-[#F1F3F6] flex items-center justify-between text-[11px]">
+                <span class="font-semibold text-ink flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-blue-500"></span>
+                  <span>涂鸦草图节点</span>
+                </span>
+                <span id="sketchPresetMeta" class="font-mono text-subtle">内置草图 · 4 色笔迹</span>
+              </div>
+
+              <div class="relative aspect-[4/3] w-full bg-white overflow-hidden">
+                <img id="websiteSketchImage" src="./assets/sketch/house-sketch.png" alt="穹顶小屋手绘草图" class="block w-full h-full object-cover select-none pointer-events-none" />
+              </div>
+
+              <!-- 草图构图说明底栏 -->
+              <div class="px-3.5 py-2.5 border-t border-[#F1F3F6] bg-[#FAFAFB] flex items-center justify-between gap-2 text-[11px]">
+                <span id="sketchPromptPreview" class="text-muted truncate">穹顶建筑 + 拱门圆窗 + 左右双树 + 右上新月</span>
+                <span class="shrink-0 font-mono text-[10.5px] text-subtle">4:3 · PNG</span>
+              </div>
+            </div>
+
+            <!-- 中间：画布节点连线与「草图生图」触发按钮 -->
+            <div class="lg:col-span-1 relative flex lg:flex-col items-center justify-center py-1">
+              <div class="hidden lg:block absolute inset-x-[-20px] top-1/2 -translate-y-1/2 h-[1.5px] bg-[#18181b]/75 pointer-events-none"></div>
+              <button id="runSketchDemoBtn" type="button" class="relative z-10 inline-flex lg:flex-col items-center justify-center gap-1.5 px-4 py-2.5 lg:px-2.5 lg:py-3 rounded-2xl bg-ink text-white text-xs font-semibold shadow-composer hover:bg-neutral-800 active:scale-[0.97] transition-all whitespace-nowrap">
+                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"></path>
+                </svg>
+                <span>草图生图</span>
+              </button>
+            </div>
+
+            <!-- 右侧：连线生成的真实高清成片节点 -->
+            <div id="sketchResultCard" class="lg:col-span-5 rounded-2xl border-2 border-blue-500/80 bg-white shadow-card overflow-hidden flex flex-col transition-colors">
+              <div class="px-3.5 py-2.5 border-b border-[#F1F3F6] flex items-center justify-between text-[11px]">
+                <span class="font-semibold text-ink flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                  <span>连线生成结果</span>
+                </span>
+                <span id="sketchResultBadge" class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium">建筑夜景实拍 · 已出图</span>
+              </div>
+
+              <div class="relative aspect-[4/3] w-full overflow-hidden bg-[#F5F6F8]">
+                <img id="websiteSketchResultImage" src="./assets/sketch/house-result.jpg" alt="穹顶小屋草图生成实拍效果图" class="block w-full h-full object-cover transition-opacity duration-300 select-none" />
+
+                <!-- 切换新草图后、点击「草图生图」前的画布空节点占位态 -->
+                <button id="sketchEmptyPlaceholder" type="button" class="hidden absolute inset-0 w-full h-full bg-[#F6F7F9] hover:bg-[#EFF1F5] transition-colors flex flex-col items-center justify-center gap-2.5 px-6 text-center cursor-pointer">
+                  <span class="w-11 h-11 rounded-2xl bg-white border border-hairline shadow-pill flex items-center justify-center text-ink">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                      <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                      <path d="M21 15l-5-5L5 21"></path>
+                    </svg>
+                  </span>
+                  <span class="text-xs font-semibold text-ink">点击「草图生图」加载真实成片</span>
+                  <span id="sketchPendingHint" class="text-[11px] text-muted max-w-[240px] leading-relaxed">严格遵循左侧手绘构图与主体比例</span>
+                </button>
+
+                <!-- 生成中过渡遮罩 -->
+                <div id="sketchGeneratingMask" class="hidden absolute inset-0 bg-white/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-xs font-medium text-ink">
+                  <span class="w-6 h-6 rounded-full border-2 border-hairline border-t-ink animate-spin"></span>
+                  <span>正在依据草图构图生成高清成片…</span>
+                </div>
+              </div>
+
+              <!-- 成片风格说明底栏 -->
+              <div class="px-3.5 py-2.5 border-t border-[#F1F3F6] bg-[#FAFAFB] flex items-center justify-between gap-2 text-[11px]">
+                <span id="sketchResultCaption" class="text-muted truncate">暮色蓝调建筑实拍 · 1:1 还原草图构图</span>
+                <span id="sketchResultTag" class="shrink-0 px-2 py-0.5 rounded-full bg-white border border-hairline text-[10.5px] font-medium text-ink">建筑实拍</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 草图生图 3 个产品级核心卖点 -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="p-5 rounded-2xl bg-white border border-hairline shadow-pill">
+            <div class="text-xs font-semibold text-ink mb-1.5">电脑 + 平板手写笔真实压感 & 防误触</div>
+            <p class="text-xs text-muted leading-relaxed">电脑端鼠标与数位板直接落笔，Android 与鸿蒙平板原生支持手写笔压感及高刷采点；开启「仅手写笔绘制」后手掌搭屏缩放画布绝不误画。</p>
+          </div>
+          <div class="p-5 rounded-2xl bg-white border border-hairline shadow-pill">
+            <div class="text-xs font-semibold text-ink mb-1.5">1024×768 大画板与上游底图描红</div>
+            <p class="text-xs text-muted leading-relaxed">双击或一键展开高清大画板，提供 8 色板、2–48px 笔刷与白纸/方格/深色/透明 4 种画纸；上游接入参考图后可半透明垫底临摹描红。</p>
+          </div>
+          <div class="p-5 rounded-2xl bg-white border border-hairline shadow-pill">
+            <div class="text-xs font-semibold text-ink mb-1.5">一键「草图生图」+ 引导式场景模板</div>
+            <p class="text-xs text-muted leading-relaxed">落笔自动保存高清 PNG 原件且矢量笔迹跨端可继续编辑；内置「涂鸦草图变高清大片」引导模板，一步步带你从草稿出成片与夜景变体。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ==================== 核心亮点二：手机灵感采集 & 专业级多模态画布工作流 ==================== -->
-    <section id="workflow" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2]">
+    <section id="workflow" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2] bg-white/75 backdrop-blur-[2px]">
       <div class="max-w-5xl mx-auto">
         <div class="text-center max-w-2xl mx-auto mb-14">
           <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Cross-Device Workflow</span>
@@ -865,7 +1004,7 @@
     </section>
 
     <!-- ==================== 核心亮点三：开放模型、云端脚本、插件市场与 MCP 生态 ==================== -->
-    <section id="ecosystem" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2] bg-white/75 backdrop-blur-[2px]">
+    <section id="ecosystem" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2]">
       <div class="max-w-5xl mx-auto">
         <div class="text-center max-w-2xl mx-auto mb-14">
           <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Open Ecosystem</span>
@@ -962,7 +1101,7 @@
     </section>
 
     <!-- ==================== 核心信任底座：端到端加密与数据主权 ==================== -->
-    <section id="privacy" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2]">
+    <section id="privacy" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2] bg-white/75 backdrop-blur-[2px]">
       <div class="max-w-5xl mx-auto">
         <div class="text-center max-w-2xl mx-auto mb-10">
           <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2.5">Zero-Knowledge Security</span>
@@ -1057,7 +1196,7 @@
     </section>
 
     <!-- ==================== 客户端下载中心 ==================== -->
-    <section id="download" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2] bg-white/75 backdrop-blur-[2px]">
+    <section id="download" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2]">
       <div class="max-w-5xl mx-auto">
         <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>
@@ -1128,7 +1267,7 @@
     </section>
 
     <!-- ==================== 极简 FAQ 手风琴 ==================== -->
-    <section id="faq" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2]">
+    <section id="faq" class="py-20 sm:py-24 px-4 sm:px-6 border-t border-[#ECEEF2] bg-white/75 backdrop-blur-[2px]">
       <div class="max-w-3xl mx-auto">
         <div class="text-center mb-12">
           <span class="inline-block text-xs font-semibold tracking-wider uppercase text-muted mb-2">FAQ</span>
@@ -1147,6 +1286,22 @@
               <div class="accordion-inner">
                 <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
                   客户端优先建立 SSE 长连接实时推送画布、对话、渠道和偏好变更，切设备几乎即刻可见。遇到大素材时，同账号同工作区的在线设备会优先自动协商 P2P 点对点直连下载，大幅加速并节省带宽；设备离线或跨网不通时自动回退加密云端副本。移动端采用原生 1 MiB 磁盘流式加解密，轻松同步 200 MiB 高清视频不爆内存。
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="accordion-item overflow-hidden bg-white rounded-2xl border border-hairline shadow-pill transition-colors" data-open="false">
+            <button type="button" aria-expanded="false" class="accordion-trigger w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FAFAFB] transition-colors">
+              <span class="text-[14.5px] font-semibold text-ink">画布里的「涂鸦草图生图」支持哪些设备？平板用手写笔会误触吗？</span>
+              <svg class="accordion-chevron w-4 h-4 text-muted shrink-0 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-inner">
+                <div class="px-5 sm:px-6 pb-5 pt-0.5 text-[13.5px] text-muted leading-relaxed">
+                  桌面端（Windows / Web）与平板端（Android 平板 / 鸿蒙平板）全面支持「涂鸦草图」节点。电脑上可用鼠标或数位板直接绘制，平板上支持手写笔压感与高刷采点，并内置「仅手写笔绘制」防误触开关——开启后手掌搭屏或双指缩放平移画布都不会留下杂线。画完后点击「草图生图」即可自动连线创建生图节点，还支持连接上游参考图进行半透明底图描红。
                 </div>
               </div>
             </div>
@@ -1233,6 +1388,7 @@
 
       <div class="flex flex-wrap items-center justify-center gap-5 text-xs text-muted">
         <a href="#sync" class="hover:text-ink transition-colors">实时同步</a>
+        <a href="#sketch" class="hover:text-ink transition-colors">草图生图</a>
         <a href="#workflow" class="hover:text-ink transition-colors">跨端工作流</a>
         <a href="#ecosystem" class="hover:text-ink transition-colors">开放生态</a>
         <a href="#privacy" class="hover:text-ink transition-colors">数据主权</a>

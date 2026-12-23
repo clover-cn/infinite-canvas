@@ -1579,6 +1579,8 @@
           <span class="text-xs text-subtle">实时云同步、P2P 加速与手机灵感直投</span>
         </div>
         <ul class="space-y-1.5 text-[13px] text-muted list-disc pl-4">
+          <li>新增画布「涂鸦草图」节点（电脑与平板通用）：支持手写笔压感与防误触、大画板 8 色绘制与上游底图描红，一键「草图生图」将手绘构图转为高清成图。</li>
+          <li>新增交互式分步引导「画布场景模板」与提示词库「一键做同款」，内置电商、短片分镜、角色三视图、小红书图文与涂鸦大片 5 套引导工作流。</li>
           <li>全端实时云同步支持 SSE 长连接推送与同账号 P2P 设备直连加速，优先同步模型渠道、脚本与工作台偏好。</li>
           <li>新增手机灵感采集与远程挑图：支持拍照、系统分享与语音听写直投画布，并可在手机端实时接收批次成图通知提交挑图建议。</li>
           <li>画布新增多图并排、滑杆、闪切、局部放大与匿名盲选对比，音频节点支持接入参考音频自动切换声音克隆。</li>
@@ -1615,6 +1617,147 @@
   });
 
   void fetchCloudReleases(activeChannel);
+
+  /* ---------- 12. 官网「手绘涂鸦草图生图」内置预设静态图展示 ---------- */
+  (function initWebsiteSketchDemo() {
+    const sketchImg = document.getElementById('websiteSketchImage');
+    const resultImg = document.getElementById('websiteSketchResultImage');
+    const resultCard = document.getElementById('sketchResultCard');
+    const emptyPlaceholder = document.getElementById('sketchEmptyPlaceholder');
+    const generatingMask = document.getElementById('sketchGeneratingMask');
+    const presetMetaEl = document.getElementById('sketchPresetMeta');
+    const promptPreviewEl = document.getElementById('sketchPromptPreview');
+    const resultBadgeEl = document.getElementById('sketchResultBadge');
+    const resultCaptionEl = document.getElementById('sketchResultCaption');
+    const resultTagEl = document.getElementById('sketchResultTag');
+    const pendingHintEl = document.getElementById('sketchPendingHint');
+    if (!sketchImg || !resultImg) return;
+
+    // 3 套内置手绘草图与对应真实静态成片资源
+    const SKETCH_DEMOS = {
+      house: {
+        title: '穹顶小屋',
+        sketchSrc: './assets/sketch/house-sketch.png',
+        resultSrc: './assets/sketch/house-result.jpg',
+        meta: '内置草图 · 4 色笔迹',
+        prompt: '穹顶建筑 + 拱门圆窗 + 左右双树 + 右上新月',
+        styleBadge: '建筑夜景实拍',
+        caption: '暮色蓝调建筑实拍 · 1:1 还原草图构图',
+        tag: '建筑实拍'
+      },
+      cat: {
+        title: '围巾橘猫',
+        sketchSrc: './assets/sketch/cat-sketch.png',
+        resultSrc: './assets/sketch/cat-result.jpg',
+        meta: '内置草图 · 4 色笔迹',
+        prompt: '红围巾橘猫 + 左侧复古拱窗 + 右上暖光路灯',
+        styleBadge: '治愈手绘动画',
+        caption: '水彩电影感动画插画 · 精准锁定窗框与角色位置',
+        tag: '手绘动画'
+      },
+      speaker: {
+        title: '工业音箱',
+        sketchSrc: './assets/sketch/speaker-sketch.png',
+        resultSrc: './assets/sketch/speaker-result.jpg',
+        meta: '内置草图 · 4 色笔迹',
+        prompt: '圆角机身 + 顶部提手 + 双低音单元 + 顶部红旋钮',
+        styleBadge: '工业产品棚拍',
+        caption: '自然光影商业棚拍 · 精确保留双单元与旋钮比例',
+        tag: '产品棚拍'
+      }
+    };
+
+    let activeKey = 'house';
+    let demoTimer = null;
+
+    function setPresetButtonActive(key) {
+      document.querySelectorAll('.sketch-preset-btn').forEach((btn) => {
+        const isCurrent = btn.getAttribute('data-sketch-preset') === key;
+        btn.className = isCurrent
+          ? 'sketch-preset-btn px-3 py-1.5 rounded-full text-xs font-medium bg-ink text-white shadow-sm transition-all'
+          : 'sketch-preset-btn px-3 py-1.5 rounded-full text-xs font-medium bg-white border border-hairline text-muted hover:text-ink transition-all';
+      });
+    }
+
+    function applySketchCard(demo, showResultImmediately) {
+      sketchImg.src = demo.sketchSrc;
+      sketchImg.alt = `${demo.title}手绘草图`;
+      if (presetMetaEl) presetMetaEl.textContent = demo.meta;
+      if (promptPreviewEl) promptPreviewEl.textContent = demo.prompt;
+      if (resultTagEl) resultTagEl.textContent = demo.tag;
+      if (pendingHintEl) pendingHintEl.textContent = `草图构图：${demo.prompt}`;
+
+      if (showResultImmediately) {
+        resultImg.src = demo.resultSrc;
+        resultImg.alt = `${demo.title}草图生成效果图`;
+        resultImg.classList.remove('opacity-0');
+        if (emptyPlaceholder) emptyPlaceholder.classList.add('hidden');
+        if (resultBadgeEl) {
+          resultBadgeEl.textContent = `${demo.styleBadge} · 已出图`;
+          resultBadgeEl.className = 'px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium';
+        }
+        if (resultCaptionEl) resultCaptionEl.textContent = demo.caption;
+        if (resultCard) {
+          resultCard.classList.remove('border-[#DCE0E8]');
+          resultCard.classList.add('border-2', 'border-blue-500/80');
+        }
+      } else {
+        resultImg.classList.add('opacity-0');
+        if (emptyPlaceholder) emptyPlaceholder.classList.remove('hidden');
+        if (resultBadgeEl) {
+          resultBadgeEl.textContent = '待生成 · 点击左侧按钮';
+          resultBadgeEl.className = 'px-2 py-0.5 rounded-full bg-track text-muted font-medium';
+        }
+        if (resultCaptionEl) resultCaptionEl.textContent = '已连线草图节点，点击「草图生图」加载成片';
+        if (resultCard) {
+          resultCard.classList.remove('border-2', 'border-blue-500/80');
+          resultCard.classList.add('border', 'border-[#DCE0E8]');
+        }
+      }
+    }
+
+    function triggerGenerate(notify) {
+      const demo = SKETCH_DEMOS[activeKey];
+      if (!demo) return;
+      clearTimeout(demoTimer);
+
+      // 预先加载静态成片，保证遮罩淡出时瞬间展示高清画面
+      const preload = new Image();
+      preload.src = demo.resultSrc;
+
+      if (emptyPlaceholder) emptyPlaceholder.classList.add('hidden');
+      if (generatingMask) generatingMask.classList.remove('hidden');
+      if (resultBadgeEl) {
+        resultBadgeEl.textContent = '草图生成中…';
+        resultBadgeEl.className = 'px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium';
+      }
+
+      demoTimer = setTimeout(() => {
+        applySketchCard(demo, true);
+        if (generatingMask) generatingMask.classList.add('hidden');
+        if (notify) showToast(`已加载「${demo.title}」草图生图实测成片`);
+      }, 460);
+    }
+
+    document.querySelectorAll('.sketch-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-sketch-preset');
+        if (!SKETCH_DEMOS[key] || key === activeKey) return;
+        clearTimeout(demoTimer);
+        if (generatingMask) generatingMask.classList.add('hidden');
+        activeKey = key;
+        setPresetButtonActive(key);
+        applySketchCard(SKETCH_DEMOS[key], false);
+      });
+    });
+
+    document.getElementById('runSketchDemoBtn')?.addEventListener('click', () => triggerGenerate(true));
+    emptyPlaceholder?.addEventListener('click', () => triggerGenerate(true));
+
+    // 首屏默认直接展示「穹顶小屋」的草图与真实成片对照效果
+    setPresetButtonActive('house');
+    applySketchCard(SKETCH_DEMOS.house, true);
+  })();
 
   /* ---------- 11. FAQ 手风琴交互 ---------- */
   document.querySelectorAll('.accordion-trigger').forEach((trigger) => {
