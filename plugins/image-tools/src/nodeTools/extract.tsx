@@ -12,7 +12,7 @@ export const imageToolsNodeTool: NodeToolContribution = {
         const source = resolveImageNodeSource(ctx.node);
         if (!source) return null;
         return {
-            title: "印章抠图 / 签名抠图（纯本地）",
+            title: "图像工具",
             label: "图像工具",
             icon: <Stamp className="size-4" />,
             async run() {
