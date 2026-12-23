@@ -1,6 +1,7 @@
+import { NODE_DEFAULT_SIZE } from "../schema/node-specs.js";
 import type { ToolName } from "./schemas.js";
 import { nextCanvasX } from "./tools.js";
-import type { CanvasSnapshot } from "./types.js";
+import type { CanvasNode, CanvasSnapshot } from "./types.js";
 
 export type CanvasToolRequest = { name: "canvas_apply_ops"; input: Record<string, unknown> };
 
@@ -33,12 +34,35 @@ function textNodeOp(input: { id?: string; text?: string; title?: string; width?:
     return { type: "add_node", id: input.id, nodeType: "text", title: input.title, position: { x, y }, width: input.width, height: input.height, metadata: { content: input.text || "", status: "success", fontSize: 14 } };
 }
 
+/** 在参考节点右侧固定列向下避让，分组框不占用落点。 */
+function branchPosition(nodes: CanvasNode[], refs: CanvasNode[], width: number, height: number) {
+    const x = Math.max(...refs.map((node) => node.position.x + node.width)) + 96;
+    let y = Math.min(...refs.map((node) => node.position.y));
+    const column = nodes.filter((node) => node.type !== "group" && x < node.position.x + node.width && node.position.x < x + width);
+    let hit: CanvasNode | undefined;
+    while (hit = column.find((node) => y < node.position.y + node.height && node.position.y < y + height)) {
+        y = hit.position.y + hit.height + 40;
+    }
+    return { x, y };
+}
+
 /** 创建目标节点，将指定的参考素材直接连入该节点。 */
 function generationFlowOps(input: Record<string, unknown>, state: CanvasSnapshot | null, createId: () => string) {
     const mode = generationMode(input.mode);
     const id = `${mode}-${createId()}`;
     const prompt = String(input.prompt || "");
     const referenceNodeIds = (input.referenceNodeIds ?? []) as string[];
+    const ids = new Set(referenceNodeIds);
+    const nodes = state?.nodes ?? [];
+    const refs = ids.size ? nodes.filter((node) => ids.has(node.id)) : [];
+    const images = mode === "image" && input.width === undefined && input.height === undefined ? refs.filter((node) => node.type === "image") : [];
+    const source = images.length === 1 ? images[0] : undefined;
+    const width = input.width ?? source?.width;
+    const height = input.height ?? source?.height;
+    const defaults = NODE_DEFAULT_SIZE[mode];
+    const position = refs.length && input.x === undefined && input.y === undefined
+        ? branchPosition(nodes, refs, Number(width ?? defaults.width), Number(height ?? defaults.height))
+        : { x: input.x ?? nextCanvasX(state), y: input.y ?? 0 };
     const metadata = cleanRecord({
         prompt,
         model: input.model,
@@ -58,7 +82,7 @@ function generationFlowOps(input: Record<string, unknown>, state: CanvasSnapshot
     });
     return [
         { type: "add_node", id, nodeType: mode, title: input.title || generationTitle(mode), metadata,
-            position: { x: input.x ?? nextCanvasX(state), y: input.y ?? 0 }, width: input.width, height: input.height },
+            position, width, height },
         ...referenceNodeIds.map((fromNodeId) => ({ type: "connect_nodes", fromNodeId, toNodeId: id })),
         { type: "select_nodes", ids: [id] },
         ...(input.autoRun ? [runGenerationOp(id, mode, prompt)] : []),

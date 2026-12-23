@@ -75,6 +75,8 @@ const generationFlowSchema = z.object({
     title: z.string().optional(),
     x: z.number().optional(),
     y: z.number().optional(),
+    width: z.number().optional(),
+    height: z.number().optional(),
     referenceNodeIds: z.array(z.string()).optional().describe("已有参考节点或组节点的 ID。组会展开为其中有效的文本、图片、视频和音频，同一素材不重复使用。"),
 });
 
@@ -103,7 +105,7 @@ export const toolDescriptions: Record<ToolName, string> = {
     canvas_insert_media: "把素材放入当前画布，保持原始比例，返回新节点 ID。assetId 来自 assets_list，支持文本、图片、视频、音频；storageKey 来自 canvas_list_references，插入聊天里上传的图片原图。可选 x、y 指定位置，默认接在现有内容右侧。随后可将节点作为生成流程的 referenceNodeIds。不要用空占位节点或编造图片地址。",
     canvas_view_image: "查看图片内容：nodeId 读取图片节点（批量图片取第一张成功的），或用 storageKey 读取素材、参考图及节点详情中的图片。返回缩小到长边 1024 的图片，用来判断生成结果或理解参考图；需要处理多张时逐张查看。",
     canvas_create_text_nodes: "创建一个或多个文本节点；items 填 text、title 和可选位置，支持统一排列。",
-    canvas_create_generation_flow: "创建生成流程，mode 选择 text/image/video/audio，referenceNodeIds 复用已有素材。autoRun=true 提交生成，省略或 false 只创建流程。返回 createdNodeIds、变化节点及 submittedNodeIds；提交后用 generation_get_status 查询结果。",
+    canvas_create_generation_flow: "创建生成流程，mode 选择 text/image/video/audio。传入 referenceNodeIds 复用已有素材，省略 x、y 时自动在参考节点右侧分叉排布。autoRun=true 提交生成，省略或 false 只创建流程。返回 createdNodeIds、变化节点及 submittedNodeIds；提交后用 generation_get_status 查询结果。",
     generation_get_status: "查询当前画布和工作台生成记录。scope 过滤来源，taskId 查询工作台返回的记录编号，nodeIds 查询画布节点。批量结果包含成功数、失败数及本地调用编号 taskIds。",
     prompts_search: "搜索提示词库（第三方提示词合集），支持 keyword、category、tags 过滤和 page/pageSize 分页，返回标题、提示词、分类与标签。",
     assets_list: "列出用户「我的素材」，支持 ids、kind、keyword 和分页。默认只返回标识与摘要；includeContent=true 按需读取文本原文（此时每页最多 20 条）或图片存储标识和尺寸，不返回媒体编码。",

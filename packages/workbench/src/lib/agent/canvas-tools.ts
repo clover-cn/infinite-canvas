@@ -32,7 +32,7 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
 export async function createCanvasTools(projectId: string, signal?: AbortSignal): Promise<ToolSet> {
     const builtins = Object.fromEntries(toolNames.map((name) => [name, tool({
         description: name === "canvas_create_generation_flow"
-            ? "创建生成流程，mode 选择 text/image/video/audio，referenceNodeIds 复用已有素材。autoRun=true 等待生成回执 generations，省略或 false 只创建流程。生成失败也会保留已创建节点。"
+            ? "创建生成流程，mode 选择 text/image/video/audio。传入 referenceNodeIds 复用已有素材，省略 x、y 时自动在参考节点右侧分叉排布。autoRun=true 等待生成回执 generations，省略或 false 只创建流程。生成失败也会保留已创建节点。"
             : toolDescriptions[name],
         inputSchema: zodSchema(toolInputSchemas[name]),
         ...(name === "canvas_view_image" && {
