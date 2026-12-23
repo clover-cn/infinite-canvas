@@ -64,7 +64,8 @@ export function formatSelectedNodesPrompt(nodes: readonly CanvasNodeData[], tota
             const content = selectionText(metadata.content ?? "");
             return { ...base, content: content.slice(0, 500), contentTruncated: content.length > 500 || undefined };
         }
-        const prompt = selectionText(metadata.composerContent ?? metadata.prompt ?? "").slice(0, 300) || undefined;
+        const draft = type === "audio" ? metadata.prompt ?? metadata.composerContent : metadata.composerContent ?? metadata.prompt;
+        const prompt = selectionText(draft ?? "").slice(0, 300) || undefined;
         const hasMedia = Boolean(metadata.storageKey || metadata.content);
         if (type === "image") {
             const hasImage = hasMedia || Boolean(images?.some((image) => image.storageKey || image.content));

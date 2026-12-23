@@ -13,6 +13,7 @@ import type { CanvasAgentSnapshot } from "@workbench/lib/canvas/canvas-agent-ops
 import { useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 import { modelOptionLabel, resolveModelForCapability, selectableModelsByCapability, useConfigStore } from "@workbench/stores/use-config-store";
 import { readWorkbenchStatus, type GenerationStatus } from "@workbench/services/generation-records";
+import { agentAudioScript } from "./audio-flow";
 
 export const SITE_TOOL_NAMES = [
     "canvas_list_models",
@@ -43,7 +44,10 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
             const keyword = (input.keyword as string | undefined)?.toLowerCase();
             return { models: capabilities.flatMap((capability) => {
                 const selected = resolveModelForCapability(config, undefined, capability);
-                return selectableModelsByCapability(config, capability).map(id => ({ id, capability, label: modelOptionLabel(config, id), selected: selected === id }));
+                return selectableModelsByCapability(config, capability).map(id => {
+                    const script = capability === "audio" ? agentAudioScript(config, id) : undefined;
+                    return { id, capability, label: modelOptionLabel(config, id), selected: selected === id, ...(script && { audioReference: script.audioReference ?? "none" }) };
+                });
             }).filter((model) => !keyword || model.label.toLowerCase().includes(keyword)) };
         }
         case "canvas_list_references": {

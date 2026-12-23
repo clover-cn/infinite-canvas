@@ -63,6 +63,7 @@ const generationOptionsSchema = z.object({
     generateAudio: z.string().optional(),
     watermark: z.string().optional(),
     videoMode: z.string().optional(),
+    audioMode: z.enum(["speech", "clone"]).optional().describe("普通配音、修改口播稿或沿用预设音色用 speech，原音频仅用于继承设置和定位。仅明确要求用声音样本克隆时用 clone，并通过 referenceNodeIds 指定样本。"),
     audioVoice: z.string().optional(),
     audioFormat: z.string().optional(),
     audioSpeed: z.string().optional(),
@@ -99,7 +100,7 @@ export const toolInputSchemas = {
 export const toolDescriptions: Record<ToolName, string> = {
     canvas_get_state: "读取精简画布概览：节点标识、类型、标题、位置、尺寸、状态、组成员和文本预览。可按 ids、types、selectedOnly、groupId、keyword 组合筛选；includeConnections=false 可省略连线，否则返回相关连线。一次最多返回 200 个节点，超出时 truncated 为 true，用 offset 翻页或缩小筛选范围。完整文本和生成参数用 canvas_get_nodes 按 ID 读取。所有位置均为画布绝对坐标。",
     canvas_get_nodes: "按 ids（最多 50 个）读取节点的完整文本、生成参数、媒体尺寸及组成员，不返回媒体编码、历史图片内容或内部字段；不存在的 ID 在 missingIds 中列出。",
-    canvas_list_models: "查询可选模型 ID、用途及当前默认模型，可按 capability 和 keyword 筛选。生成时传返回的 id，不猜模型名。",
+    canvas_list_models: "查询可选模型 ID、用途及当前默认模型，可按 capability 和 keyword 筛选。音频的 audioReference 为 none 仅普通配音、required 仅克隆、optional 两者均可。生成时传返回的 id，不猜模型名。",
     canvas_apply_ops: "批量操作画布，只返回本次变化和已提交生成的节点 ID。ops 一次最多 200 个，type 支持 add_node、update_node（title/position/width/height/metadata，文本用 metadata.content，提示词用 metadata.prompt）、move_nodes（绝对坐标或 dx/dy）、group_nodes、ungroup_nodes、set_group_members、delete_node、delete_connections、connect_nodes、set_viewport、select_nodes、run_generation（返回 submittedNodeIds 仅表示已提交）。新节点可指定 id，供同批后续操作引用；新增节点若与已有节点重叠，会自动向右顺延，以返回的 position 为准。组是真实分组：group_nodes 把已有节点打组，不要用文本标题代替；不支持嵌套组，组可作连线来源但不能作目标；移动组同步移动成员，同批显式指定成员位置时以成员为准；ungroup_nodes 可解散组或把成员移出；set_group_members 用 nodeIds 替换完整成员；删除组保留成员，删除成员需显式列出 ID。",
     canvas_list_references: "列出当前项目聊天中最近上传的 50 张参考图片，返回 storageKey、名称和原始尺寸，不返回图片数据。",
     canvas_insert_media: "把素材放入当前画布，保持原始比例，返回新节点 ID。assetId 来自 assets_list，支持文本、图片、视频、音频；storageKey 来自 canvas_list_references，插入聊天里上传的图片原图。可选 x、y 指定位置，默认接在现有内容右侧。随后可将节点作为生成流程的 referenceNodeIds。不要用空占位节点或编造图片地址。",
