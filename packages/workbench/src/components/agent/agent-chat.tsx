@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMatch } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginError } from "@infinite-canvas/shared/plugins";
@@ -12,20 +12,23 @@ import { Tool, ToolHeader } from "@workbench/components/ai-elements/tool";
 
 import { ModelPicker } from "@workbench/components/model-picker";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { canvasNodeIndex } from "@workbench/lib/canvas/graph-index";
 import { getAgentUsage } from "@workbench/lib/agent/agent-chat-usage";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { findGroupModel, useEffectiveConfig, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
-import { holdChatDraft, useAgentChatStore, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
-import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
+import { holdChatDraft, sameChatNodes, useAgentChatStore, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
+import { chatNodeRefs, createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
 import { AgentChatSettings } from "./agent-chat-settings";
 import { AgentChatImages } from "./agent-chat-images";
+import { AgentSelectedNodes } from "./agent-selected-nodes";
 import { useAgentImages } from "./use-agent-images";
 import "./agent-chat.css";
 
 const tokenCountFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 const starterPrompts = ["帮我整理当前画布上的节点", "根据画布内容写一段分镜文案", "用现有图片生成一组风格统一的新图"];
+const imagePrompts = ["去掉画面中多余的元素", "基于这张图换一个风格或背景", "根据这张图生成一个动态视频"];
 
 const toolLabels: Record<string, string> = {
     canvas_get_state: "读取画布", canvas_get_nodes: "读取节点详情", canvas_list_models: "查看模型", canvas_apply_ops: "编排画布",
@@ -47,6 +50,24 @@ export function AgentChat() {
     const runningThreadId = useAgentStore((state) => state.runningThreadId);
     const liveItems = useAgentStore((state) => state.liveItems);
     const compacting = useAgentStore((state) => state.compacting);
+    const snapshot = useAgentStore((state) => state.canvasContext?.snapshot);
+    const { nodes: canvasNodes, selectedNodeIds } = snapshot?.projectId === projectId ? snapshot : {};
+    const [excludedNodeIds, setExcludedNodeIds] = useState(() => new Set<string>());
+    const promptRef = useRef<HTMLTextAreaElement>(null);
+    const excludeNode = useCallback((id: string) => {
+        setExcludedNodeIds((ids) => new Set(ids).add(id));
+        promptRef.current?.focus({ preventScroll: true });
+    }, []);
+    const selectedNodes = useMemo(() => {
+        if (!canvasNodes || !selectedNodeIds?.length) return [];
+        const index = canvasNodeIndex(canvasNodes);
+        return selectedNodeIds.flatMap((id) => {
+            const entry = index.get(id);
+            return entry && !excludedNodeIds.has(id) ? [canvasNodes[entry.order]] : [];
+        });
+    }, [canvasNodes, selectedNodeIds, excludedNodeIds]);
+    const nodeRefs = useMemo(() => chatNodeRefs(selectedNodes), [selectedNodes]);
+    const prompts = nodeRefs.length === 1 && nodeRefs[0].type === "image" ? imagePrompts : starterPrompts;
     const draftThread = useMemo(() => threadId ?? nanoid(), [projectId, threadId]);
     const { images, adding, error: imageError, addImages, removeImage, capture } = useAgentImages(projectId, threadId, draftThread);
     const fileRef = useRef<HTMLInputElement>(null);
@@ -74,7 +95,16 @@ export function AgentChat() {
     ];
 
     useLayoutEffect(() => {
+        setExcludedNodeIds((ids) => {
+            if (!ids.size) return ids;
+            const next = new Set(selectedNodeIds?.filter((id) => ids.has(id)));
+            return next.size === ids.size ? ids : next;
+        });
+    }, [selectedNodeIds]);
+
+    useLayoutEffect(() => {
         pending.current = undefined;
+        setExcludedNodeIds(new Set());
         setNotice((current) => current?.threadId === draftThread ? current : undefined);
         setPrompt("");
     }, [projectId, draftThread]);
@@ -85,11 +115,13 @@ export function AgentChat() {
         const batch = capture();
         if (!batch) return;
         const previous = pending.current;
-        const unchanged = previous?.item.text === prompt && previous.item.images?.length === images.length && images.every((image, index) => image.storageKey === previous.item.images![index].storageKey);
-        const submission = unchanged ? previous : createChatSubmission(projectId, prompt, images, draftThread, previous);
+        const unchanged = previous?.item.text === prompt && sameChatNodes(previous.item.nodes, nodeRefs)
+            && previous.item.images?.length === images.length && images.every((image, index) => image.storageKey === previous.item.images![index].storageKey);
+        const input = { images, selectedNodes, canvasNodes };
+        const submission = unchanged ? previous : createChatSubmission(projectId, prompt, input, draftThread, previous);
         pending.current = submission;
         setNotice(undefined);
-        void sendAgentMessage(projectId, prompt, { images, submission, signal: batch.signal, onSaved(state) {
+        void sendAgentMessage(projectId, prompt, { ...input, submission, signal: batch.signal, onSaved(state) {
             if (batch.signal.aborted || pending.current !== submission) return;
             pending.current = undefined;
             if (state === "previous") {
@@ -97,6 +129,7 @@ export function AgentChat() {
                 return;
             }
             batch.received();
+            setExcludedNodeIds(new Set());
             setPrompt((value) => value === prompt ? "" : value);
             if (state === "advanced") setNotice({ threadId: submission.threadId, text: "消息已保存，对话已有后续内容，本次未再请求回复。" });
         }, onSaveError(error) {
@@ -114,7 +147,7 @@ export function AgentChat() {
                 <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-5 text-center">
                     <h3 className="text-sm font-medium">描述你想在画布上完成的事情</h3>
                     <div className="flex w-full flex-col gap-1.5">
-                        {starterPrompts.map((text) => <Button key={text} type="button" variant="ghost" className="h-auto justify-center whitespace-normal rounded-xl px-3 py-2 text-center text-sm font-normal hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.muted }} disabled={threadLocked} onClick={() => setPrompt(text)}>{text}</Button>)}
+                        {prompts.map((text) => <Button key={text} type="button" variant="ghost" className="h-auto justify-center whitespace-normal rounded-xl px-3 py-2 text-center text-sm font-normal hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.muted }} disabled={threadLocked} onClick={() => setPrompt(text)}>{text}</Button>)}
                     </div>
                 </div>
             ) : <Conversation className="min-h-0 flex-1">
@@ -127,7 +160,10 @@ export function AgentChat() {
                     ) : item.role === "user" ? (
                         <Message key={item.id} from="user" className="max-w-[85%]">
                             {item.images?.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={item.images} activePreview={activeImagePreview} /> : null}
-                            {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{item.text}</MessageContent> : null}
+                            {item.text || item.nodes?.length ? <MessageContent className="whitespace-pre-wrap break-words leading-7">
+                                {item.nodes?.length ? <AgentSelectedNodes nodes={item.nodes} /> : null}
+                                {item.text}
+                            </MessageContent> : null}
                         </Message>
                     ) : item.role === "error" || item.role === "notice" ? (
                         <p key={item.id} role="status" className="text-sm leading-6" style={{ color: theme.node.muted }}>{item.text}</p>
@@ -166,8 +202,9 @@ export function AgentChat() {
                 ) : null}
                 {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加图片…" : imageError}</p> : null}
                 <div className="rounded-2xl border px-3 pb-2 pt-2" style={{ borderColor: theme.node.stroke }} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
+                    {nodeRefs.length ? <AgentSelectedNodes nodes={nodeRefs} onExclude={excludeNode} disabled={saving || threadLocked} /> : null}
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}
-                    <Textarea className="agent-chat-input" rows={3} readOnly={threadLocked || saving} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="告诉我你想做什么…" aria-label="聊天内容" onKeyDown={(event) => {
+                    <Textarea ref={promptRef} className="agent-chat-input" rows={3} readOnly={threadLocked || saving} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="告诉我你想做什么…" aria-label="聊天内容" onKeyDown={(event) => {
                         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
                     }} />
                     <div className="mt-2 flex items-center gap-2">

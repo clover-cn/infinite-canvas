@@ -3,14 +3,15 @@ import { storage } from "@workbench/services/storage/runtime";
 import { reportStorageError } from "@workbench/services/storage/status";
 import { nanoid } from "nanoid";
 import { PluginError } from "@infinite-canvas/shared/plugins";
-import type { ArchiveThread } from "@infinite-canvas/shared/chat";
+import type { ArchiveThread, ChatNodeRef } from "@infinite-canvas/shared/chat";
 import { nextRecordUpdatedAt, sameChatSyncRecord, storedChatSyncRecord, StorageError, type ChatSyncRecord } from "@infinite-canvas/shared/storage-data";
 import { useCanvasStore } from "./canvas/use-canvas-store";
 import type { ModelMessage } from "ai";
 import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
 
 export type AgentChatImage = { storageKey: string; name: string; width: number; height: number; bytes: number; mimeType: string };
-export type AgentChatItem = { id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
+export type AgentChatNodeRef = ChatNodeRef;
+export type AgentChatItem = { id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; nodes?: AgentChatNodeRef[]; toolName?: string; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
 export type AgentThread = { id: string; projectId: string; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
 type ChatStore = {
     threads: AgentThread[];
@@ -47,6 +48,11 @@ export type ChatSubmission = {
     write?: { before: ChatSyncRecord | null; next: ChatSyncRecord }; previous?: AgentChatItem; base?: ChatSyncRecord | null; started?: boolean;
 };
 
+export function sameChatNodes(left: AgentChatNodeRef[] = [], right: AgentChatNodeRef[] = []) {
+    return left.length === right.length && left.every(({ nodeId, type, title }, i) =>
+        nodeId === right[i].nodeId && type === right[i].type && title === right[i].title);
+}
+
 /** 首条正文与回复分开接收。重试用原 CAS 与条目 ID，不把外部后来编辑的会话写回旧快照。 */
 export async function confirmChatSubmission(submission: ChatSubmission, signal: AbortSignal) {
     const { projectId, threadId, selected, item, message } = submission;
@@ -77,7 +83,8 @@ export async function confirmChatSubmission(submission: ChatSubmission, signal: 
         if (useAgentChatStore.getState().threads.find((t) => t.id === threadId) !== local) throw new PluginError("PLUGIN_CONFLICT");
         if (saved?.projectId === projectId) receiveThread(threadId, saved);
         if (!saved || saved.projectId !== projectId || user?.role !== "user") throw new PluginError("PLUGIN_CONFLICT");
-        const matches = (attempt: AgentChatItem) => user.text === attempt.text && JSON.stringify(user.images ?? [], fields) === JSON.stringify(attempt.images ?? [], fields);
+        const matches = (attempt: AgentChatItem) => user.text === attempt.text && sameChatNodes(user.nodes, attempt.nodes)
+            && JSON.stringify(user.images ?? [], fields) === JSON.stringify(attempt.images ?? [], fields);
         if (!matches(item)) {
             if (submission.previous && matches(submission.previous)) return "previous" as const;
             throw new PluginError("PLUGIN_CONFLICT");

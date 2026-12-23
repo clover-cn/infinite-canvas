@@ -11,13 +11,14 @@ import { discoverAgentTools } from "./plugin-tools";
 import { pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 import type { GenerationReport } from "./generation-report";
 
-export async function executeCanvasTool(name: ToolName, input: unknown, projectId: string, signal?: AbortSignal, reports?: GenerationReport[]) {
+export async function executeCanvasTool(name: ToolName, input: unknown, projectId: string, signal?: AbortSignal, reports?: GenerationReport[], turnSelection?: string[]) {
     signal?.throwIfAborted();
     const context = useAgentStore.getState().canvasContext;
     if (context?.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
     const args = parseToolInput(name, input) as Record<string, unknown>;
     const { snapshot } = context;
-    if (name === "canvas_get_state") return compactCanvasState(snapshot, args);
+    // 补查本轮选区时保留发送时的排除结果，不跟随生成或手动切换后的选区。
+    if (name === "canvas_get_state") return compactCanvasState(args.selectedOnly && turnSelection ? { ...snapshot, selectedNodeIds: turnSelection } : snapshot, args);
     if (name === "canvas_get_nodes") return readCanvasNodes(snapshot, (args as { ids: string[] }).ids);
     if (isSiteTool(name)) return runSiteTool(name, args, { canvasSnapshot: snapshot, signal });
     const request = buildCanvasToolRequest(name, args, snapshot, nanoid);
@@ -29,7 +30,7 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
     return summarizeCanvasChanges(snapshot, next, ops);
 }
 
-export async function createCanvasTools(projectId: string, signal?: AbortSignal): Promise<ToolSet> {
+export async function createCanvasTools(projectId: string, signal?: AbortSignal, turnSelection?: string[]): Promise<ToolSet> {
     const builtins = Object.fromEntries(toolNames.map((name) => [name, tool({
         description: name === "canvas_create_generation_flow"
             ? "创建生成流程，mode 选择 text/image/video/audio。传入 referenceNodeIds 复用已有素材，省略 x、y 时自动在参考节点右侧分叉排布。autoRun=true 等待生成回执 generations，省略或 false 只创建流程。生成失败也会保留已创建节点。"
@@ -47,7 +48,7 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal)
             try {
                 const generations: GenerationReport[] = [];
                 const current = signal && abortSignal ? AbortSignal.any([signal, abortSignal]) : abortSignal ?? signal;
-                const result = await executeCanvasTool(name, input, projectId, current, generations);
+                const result = await executeCanvasTool(name, input, projectId, current, generations, turnSelection);
                 if (!generations.length) return { ok: true, result };
                 const failed = generations.filter((item) => item.errors.length);
                 if (!failed.length) return { ok: true, result, generations };
