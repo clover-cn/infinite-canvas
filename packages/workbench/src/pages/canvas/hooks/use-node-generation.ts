@@ -1026,7 +1026,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             if (resource?.kind !== "image" || !(resource.storageKey || resource.url)) throw new PluginError("PLUGIN_OPERATION_FAILED");
             addAsset({
                 kind: "image",
-                title: node.metadata?.prompt?.slice(0, 24) || "画布图片",
+                title: node.metadata?.prompt?.slice(0, 24) || node.title || "画布图片",
                 coverUrl: "",
                 source: "Canvas",
                 data: {

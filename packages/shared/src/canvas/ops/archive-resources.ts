@@ -24,7 +24,7 @@ function withoutTemporaryUrl(url: string, hasFile: boolean, requireFiles: boolea
 export function visitNodeMedia(node: CanvasNodeData, visit: (resource: NodeMedia, field: { storageKey?: string }) => void) {
     const meta = node.metadata;
     if (!meta) return;
-    const kind = builtinTypes.has(node.type) ? node.type : meta.mediaKind;
+    const kind = node.type === CanvasNodeType.Sketch ? "image" : builtinTypes.has(node.type) ? node.type : meta.mediaKind;
     if (meta.storageKey && (kind === "image" || kind === "video" || kind === "audio")) {
         visit({ collection: kind === "image" ? "images" : "media", key: meta.storageKey }, meta);
     }
@@ -58,7 +58,7 @@ export function mapCanvasResources<T extends CanvasDocument>(doc: T, map: MapRes
     for (const node of result.nodes) {
         const meta = node.metadata;
         if (!meta) continue;
-        const kind = builtinTypes.has(node.type) ? node.type : meta.mediaKind;
+        const kind = node.type === CanvasNodeType.Sketch ? "image" : builtinTypes.has(node.type) ? node.type : meta.mediaKind;
         if (kind === "image" || kind === "video" || kind === "audio") {
             if (meta.content !== undefined) meta.content = withoutTemporaryUrl(meta.content, !!meta.storageKey, requireFiles);
         }

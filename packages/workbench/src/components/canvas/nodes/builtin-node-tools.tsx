@@ -1,4 +1,4 @@
-import { Hand, Info, MousePointerClick, RefreshCw, Trash2, Ungroup } from "lucide-react";
+import { Hand, Info, MousePointerClick, Pen, RefreshCw, Trash2, Ungroup } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasDeleteNodes, canvasUngroupNodes, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -16,15 +16,18 @@ export function registerBuiltinNodeTools() {
         ["interaction-toggle", (ctx) => {
             const definition = getNodeDefinition(ctx.node.type);
             if (!definition?.interactionToggle || definition.forceInteractive?.(ctx.node)) return null;
-            const interactive = Boolean(ctx.node.metadata?.interactive);
+            const isSketch = ctx.node.type === CanvasNodeType.Sketch;
+            const interactive = isSketch ? ctx.node.metadata?.interactive !== false : Boolean(ctx.node.metadata?.interactive);
             const hasContent = hasNodeMedia(ctx.node) || Boolean(readNodeResource(ctx.node, "render", ctx.scope));
-            // 图片查看器可直接展示上游素材，节点自身没有文件时也需要切换入口。
-            if (!interactive && !hasContent && !(definition.useBuiltinPanel?.mode === "image" &&
+            // 图片查看器可直接展示上游素材，节点自身没有文件时也需要切换入口；涂鸦草图允许空画板切换绘制与移动。
+            if (!isSketch && !interactive && !hasContent && !(definition.useBuiltinPanel?.mode === "image" &&
                 ctx.getUpstream().some((node) => hasNodeMedia(node) && readNodeResource(node, "render", ctx.scope)?.kind === "image"))) return null;
             return {
-                title: interactive ? "当前：交互中。点击切回「移动」——拖动可移动节点" : "当前：可移动。点击切到「交互」——可操作节点内容（如转动全景）",
-                label: interactive ? "移动" : "交互",
-                icon: interactive ? <Hand className="size-4" /> : <MousePointerClick className="size-4" />,
+                title: isSketch
+                    ? (interactive ? "当前：绘制中。点击切回「移动」——拖动可移动节点" : "当前：可移动。点击切到「绘制」——手写笔或鼠标可直接涂鸦")
+                    : (interactive ? "当前：交互中。点击切回「移动」——拖动可移动节点" : "当前：可移动。点击切到「交互」——可操作节点内容（如转动全景）"),
+                label: interactive ? "移动" : isSketch ? "绘制" : "交互",
+                icon: interactive ? <Hand className="size-4" /> : isSketch ? <Pen className="size-4" /> : <MousePointerClick className="size-4" />,
                 active: interactive,
                 run: runNodeCommand(ctx, canvasApply, { ops: [{ type: "update_node", id: ctx.node.id, metadata: { interactive: !interactive } }] }),
             };

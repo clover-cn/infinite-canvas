@@ -13,6 +13,7 @@ export const NODE_DEFAULT_SIZE = {
     [CanvasNodeType.Video]: { width: 420, height: 236, title: "视频" },
     [CanvasNodeType.Audio]: { width: 340, height: 120, title: "音频" },
     [CanvasNodeType.Group]: { width: 760, height: 480, title: "组" },
+    [CanvasNodeType.Sketch]: { width: 420, height: 315, title: "涂鸦草图" },
 } satisfies Record<CanvasNodeType, { width: number; height: number; title: string }>;
 
 export const NODE_SPECS = {
@@ -35,6 +36,10 @@ export const NODE_SPECS = {
     [CanvasNodeType.Group]: {
         width: 760, height: 480, title: NODE_DEFAULT_SIZE[CanvasNodeType.Group].title,
         metadata: { status: "idle" },
+    },
+    [CanvasNodeType.Sketch]: {
+        width: 420, height: 315, title: NODE_DEFAULT_SIZE[CanvasNodeType.Sketch].title,
+        metadata: { content: "", status: "idle", mediaKind: "image", interactive: true, sketchBackground: "white", sketchStrokes: [] },
     },
 } satisfies Record<CanvasNodeType, CanvasNodeSpec>;
 

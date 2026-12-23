@@ -3,7 +3,7 @@ import { pluginJsonSchema, projectDomainDeclarationSchema, type PluginJsonValue 
 import { videoEditDraftSchema } from "../../video-editor.js";
 
 export enum CanvasNodeType {
-    Image = "image", Text = "text", Video = "video", Audio = "audio", Group = "group",
+    Image = "image", Text = "text", Video = "video", Audio = "audio", Group = "group", Sketch = "sketch",
 }
 export type CanvasNodeTypeId = CanvasNodeType | (string & {});
 export const positionSchema = z.object({ x: z.number().finite(), y: z.number().finite() });
@@ -24,6 +24,16 @@ export const nodeImageSchema = z.object({
     storageKey: z.string().optional(), naturalWidth: z.number(), naturalHeight: z.number(), bytes: z.number(), mimeType: z.string(),
 });
 export type CanvasNodeImage = z.infer<typeof nodeImageSchema>;
+export const sketchStrokeSchema = z.object({
+    id: z.string(),
+    tool: z.enum(["pen", "eraser"]),
+    color: z.string(),
+    size: z.number().positive(),
+    points: z.array(z.tuple([z.number().finite(), z.number().finite(), z.number().finite()])),
+});
+export type SketchStroke = z.infer<typeof sketchStrokeSchema>;
+export const sketchBackgroundSchema = z.enum(["white", "grid", "dark", "transparent"]);
+export type SketchBackground = z.infer<typeof sketchBackgroundSchema>;
 export const nodeTextSchema = z.object({ id: z.string(), status: nodeStatusSchema, errorDetails: z.string().optional(), content: z.string() });
 export type CanvasNodeText = z.infer<typeof nodeTextSchema>;
 const mediaKindSchema = z.enum(["image", "video", "audio"]);
@@ -97,6 +107,10 @@ export const nodeMetadataSchema = z.object({
     videoEditSourceNodeId: z.string().min(1).optional(),
     groupId: z.string().optional(),
     interactive: z.boolean().optional(),
+    /** 涂鸦草图节点的矢量笔迹、底纸模式与仅手写笔防误触开关。 */
+    sketchStrokes: z.array(sketchStrokeSchema).optional(),
+    sketchBackground: sketchBackgroundSchema.optional(),
+    sketchStylusOnly: z.boolean().optional(),
 }).passthrough();
 export type CanvasNodeMetadata = z.infer<typeof nodeMetadataSchema>;
 export type CanvasTaskBinding = NonNullable<CanvasNodeMetadata["tasks"]>[number];

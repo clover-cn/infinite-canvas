@@ -1,4 +1,4 @@
-import { Group, ImageIcon, List, Music2, Type, Video } from "lucide-react";
+import { Group, ImageIcon, List, Music2, PenTool, Type, Video } from "lucide-react";
 import type { CanvasNodeDefinition, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { menus, nodeCreate } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -21,10 +21,12 @@ export function registerCanvasCreationMenus(session: CanvasSession, getCanvasCen
                     { type: CanvasNodeType.Image, icon: <ImageIcon />, title: "图片生成", description: "海报、插画、产品图" },
                     { type: CanvasNodeType.Video, icon: <Video />, title: "视频生成", description: "短片、动态广告、动画" },
                     { type: CanvasNodeType.Audio, icon: <Music2 />, title: "音频生成", description: "配音、音乐、音效" },
+                    { type: CanvasNodeType.Sketch, icon: <PenTool />, title: "涂鸦描红", description: "以当前素材为底图手绘草图" },
                 ];
                 else if (target.location === "canvas.toolbar") choices = [
                     { type: CanvasNodeType.Text, title: "文本", icon: <Type /> },
                     { type: CanvasNodeType.Image, title: "图片", icon: <ImageIcon /> },
+                    { type: CanvasNodeType.Sketch, title: "涂鸦", icon: <PenTool /> },
                     { type: CanvasNodeType.Video, title: "视频", icon: <Video /> },
                     { type: CanvasNodeType.Audio, title: "音频", icon: <Music2 /> },
                     { type: CanvasNodeType.Group, title: "组", icon: <Group /> },
