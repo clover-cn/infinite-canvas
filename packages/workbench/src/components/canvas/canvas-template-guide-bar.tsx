@@ -1,7 +1,8 @@
-import { ArrowRight, Check, LoaderCircle, LocateFixed, Lock, Sparkles, Upload, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, Film, ImagePlus, LoaderCircle, LocateFixed, Lock, PenTool, ShoppingBag, Sparkles, Upload, UserRound, X } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 
 import { CanvasNodeType, type CanvasNodeData, type NodeTemplateStep } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { BUILTIN_SCENE_TEMPLATES, type CanvasSceneTemplate, type SceneTemplateCategory } from "@infinite-canvas/shared/canvas/templates";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 
@@ -250,5 +251,101 @@ export function CanvasTemplateGuideBar({
                 </div>
             </div>
         </TooltipProvider>
+    );
+}
+
+const EMPTY_TEMPLATE_ACCENT: Record<SceneTemplateCategory, { bg: string; color: string }> = {
+    "电商视觉": { bg: "rgba(245, 158, 11, 0.14)", color: "#d97706" },
+    "短片分镜": { bg: "rgba(14, 165, 233, 0.14)", color: "#0284c7" },
+    "角色设计": { bg: "rgba(139, 92, 246, 0.14)", color: "#7c3aed" },
+    "社媒图文": { bg: "rgba(244, 63, 94, 0.14)", color: "#e11d48" },
+    "创意涂鸦": { bg: "rgba(16, 185, 129, 0.14)", color: "#059669" },
+};
+
+function EmptyTemplateIcon({ category }: { category: SceneTemplateCategory }) {
+    if (category === "电商视觉") return <ShoppingBag className="size-4" />;
+    if (category === "短片分镜") return <Film className="size-4" />;
+    if (category === "角色设计") return <UserRound className="size-4" />;
+    if (category === "创意涂鸦") return <PenTool className="size-4" />;
+    return <Sparkles className="size-4" />;
+}
+
+/** 空白画布居中欢迎引导：5 套场景模板 + 1 张上传素材入口构成对称 3×2 轻浮玻璃网格，外层不阻挡双击画布新建节点。 */
+export function CanvasEmptyTemplates({
+    onApplyTemplate,
+    onUploadMedia,
+}: {
+    onApplyTemplate: (template: CanvasSceneTemplate) => void;
+    onUploadMedia: () => void;
+}) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+
+    return (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-4 pb-24 pt-14">
+            <div className="pointer-events-auto w-full max-w-[780px]" data-canvas-no-zoom>
+                <div className="mb-5 text-center" style={{ color: theme.node.text }}>
+                    <h2 className="text-lg font-semibold tracking-tight">从空白画布开始创作</h2>
+                    <p className="mt-1 text-xs opacity-55">双击画布任意位置或直接拖入图片，也可选择引导式场景模板一步步出片</p>
+                </div>
+
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {BUILTIN_SCENE_TEMPLATES.map((template) => {
+                        const accent = EMPTY_TEMPLATE_ACCENT[template.category];
+                        return (
+                            <button
+                                key={template.id}
+                                type="button"
+                                onClick={() => onApplyTemplate(template)}
+                                className="group flex flex-col rounded-2xl border p-3.5 text-left backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-10px_rgba(0,0,0,0.16)]"
+                                style={{
+                                    background: `color-mix(in srgb, ${theme.toolbar.panel} 88%, transparent)`,
+                                    borderColor: theme.toolbar.border,
+                                    color: theme.node.text,
+                                }}
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                    <span
+                                        className="grid size-8 shrink-0 place-items-center rounded-xl"
+                                        style={{ background: accent.bg, color: accent.color }}
+                                    >
+                                        <EmptyTemplateIcon category={template.category} />
+                                    </span>
+                                    <div className="flex items-center gap-1 text-[11px] opacity-60">
+                                        <span>{`${template.nodes.length} 步引导`}</span>
+                                        <ArrowUpRight className="size-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
+                                    </div>
+                                </div>
+                                <div className="mt-2.5 truncate text-[13.5px] font-semibold leading-snug">{template.title}</div>
+                                <p className="mt-1 line-clamp-2 text-[11.5px] leading-4.5 opacity-60">{template.summary}</p>
+                            </button>
+                        );
+                    })}
+
+                    <button
+                        type="button"
+                        onClick={onUploadMedia}
+                        className="group flex flex-col justify-between rounded-2xl border border-dashed p-3.5 text-left backdrop-blur-xs transition-all duration-200 hover:-translate-y-0.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"
+                        style={{
+                            borderColor: theme.node.stroke,
+                            color: theme.node.text,
+                        }}
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <span
+                                className="grid size-8 shrink-0 place-items-center rounded-xl border border-dashed opacity-70 transition group-hover:opacity-100"
+                                style={{ borderColor: theme.node.stroke }}
+                            >
+                                <ImagePlus className="size-4" />
+                            </span>
+                            <ArrowUpRight className="size-3.5 opacity-0 transition-opacity group-hover:opacity-70" />
+                        </div>
+                        <div className="mt-2.5">
+                            <div className="text-[13.5px] font-semibold leading-snug">上传素材自由开始</div>
+                            <p className="mt-1 text-[11.5px] leading-4.5 opacity-60">导入图片、视频或音频，或随时双击空白处新建节点</p>
+                        </div>
+                    </button>
+                </div>
+            </div>
+        </div>
     );
 }

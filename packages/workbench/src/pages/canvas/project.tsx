@@ -6,11 +6,11 @@ import { buildImageSlotSelection } from "@workbench/components/canvas/nodes/imag
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ChevronDown, ChevronUp, Group, LayoutTemplate, LoaderCircle, Video } from "lucide-react";
+import { ChevronDown, ChevronUp, Group, LoaderCircle, Video } from "lucide-react";
 import mime from "mime";
 
-import { BUILTIN_SCENE_TEMPLATES, isTemplateStepCompleted, materializeSceneTemplate } from "@infinite-canvas/shared/canvas/templates";
-import { CanvasTemplateGuideBar, type GuidedCanvasStep } from "@workbench/components/canvas/canvas-template-guide-bar";
+import { isTemplateStepCompleted, materializeSceneTemplate } from "@infinite-canvas/shared/canvas/templates";
+import { CanvasEmptyTemplates, CanvasTemplateGuideBar, type GuidedCanvasStep } from "@workbench/components/canvas/canvas-template-guide-bar";
 
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
@@ -1482,42 +1482,25 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 </InfiniteCanvas>
 
                 {nodes.length === 0 && !nodeCreatePosition && !pendingConnectionCreate && !referencePickerNodeId ? (
-                    <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-4 pb-20">
-                        <div className="pointer-events-auto w-full max-w-2xl text-center" data-canvas-no-zoom>
-                            <div className="inline-flex items-center gap-1.5 text-xs font-medium opacity-55" style={{ color: theme.node.text }}>
-                                <LayoutTemplate className="size-3.5" />
-                                <span>双击画布新建节点，或套用场景模板快速开始</span>
-                            </div>
-                            <div className="mt-3.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                                {BUILTIN_SCENE_TEMPLATES.map((template) => (
-                                    <button
-                                        key={template.id}
-                                        type="button"
-                                        className="flex flex-col rounded-xl border px-3 py-2.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
-                                        style={{ borderColor: theme.toolbar.border, color: theme.node.text }}
-                                        onClick={() => {
-                                            const built = materializeSceneTemplate(template, () => nanoid(8));
-                                            const ops: CanvasDocumentOp[] = [
-                                                ...built.nodes.map((node) => ({ type: "add_node" as const, node })),
-                                                ...built.connections.map((connection) => ({ type: "connect_nodes" as const, connection })),
-                                            ];
-                                            void session.transact(ops, { source: { kind: "ui" }, selection: { nodeIds: [], connectionId: null } })
-                                                .catch((error) => {
-                                                    console.error("[canvas] apply empty template", error);
-                                                    toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
-                                                });
-                                        }}
-                                    >
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="truncate text-xs font-semibold">{template.title}</span>
-                                            <span className="shrink-0 text-[10px] opacity-55">{template.category}</span>
-                                        </div>
-                                        <div className="mt-1 truncate text-[11px] opacity-60">{template.flowSteps.join(" → ")}</div>
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    </div>
+                    <CanvasEmptyTemplates
+                        onApplyTemplate={(template) => {
+                            const built = materializeSceneTemplate(template, () => nanoid(8));
+                            const ops: CanvasDocumentOp[] = [
+                                ...built.nodes.map((node) => ({ type: "add_node" as const, node })),
+                                ...built.connections.map((connection) => ({ type: "connect_nodes" as const, connection })),
+                            ];
+                            void session.transact(ops, { source: { kind: "ui" }, selection: { nodeIds: [], connectionId: null } })
+                                .catch((error) => {
+                                    console.error("[canvas] apply empty template", error);
+                                    toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+                                });
+                        }}
+                        onUploadMedia={() => {
+                            void hostActions.canvasOpenMediaPicker({ position: getCanvasCenter() }).catch((error) => {
+                                if (!session.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+                            });
+                        }}
+                    />
                 ) : null}
 
                 {guidedSteps.length > 0 && !referencePickerNodeId ? (
