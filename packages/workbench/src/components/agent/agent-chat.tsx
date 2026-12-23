@@ -4,7 +4,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { nanoid } from "nanoid";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
-import { ArrowDownLeft, ArrowUp, ArrowUpRight, ChartPie, Gauge, ImagePlus, Square } from "lucide-react";
+import { ArrowDownLeft, ArrowUp, ArrowUpRight, ChartPie, Gauge, ImagePlus, RefreshCw, Square } from "lucide-react";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
@@ -29,6 +29,7 @@ const tokenCountFormat = new Intl.NumberFormat("en-US", { notation: "compact", m
 
 const starterPrompts = ["帮我整理当前画布上的节点", "根据画布内容写一段分镜文案", "用现有图片生成一组风格统一的新图"];
 const imagePrompts = ["去掉画面中多余的元素", "基于这张图换一个风格或背景", "根据这张图生成一个动态视频"];
+const resultLabels = { done: "已生成", partial: "部分生成", failed: "生成失败", paused: "任务暂停" };
 
 const toolLabels: Record<string, string> = {
     canvas_get_state: "读取画布", canvas_get_nodes: "读取节点详情", canvas_list_models: "查看模型", canvas_apply_ops: "编排画布",
@@ -80,6 +81,7 @@ export function AgentChat() {
     useLayoutEffect(() => { if (threadId && hasDraft) return holdChatDraft(threadId); }, [threadId, hasDraft]);
     const ready = useAgentChatStore((state) => state.ready);
     const items = runningThreadId === threadId ? liveItems : thread?.items;
+    const lastGeneration = items?.findLast((item) => item.role === "user" || item.generation);
     const busy = Boolean(run || runningThreadId);
     const localRun = run && run.projectId === projectId && (run.threadId === threadId || pending.current?.threadId === run.threadId) ? run : null;
     const saving = Boolean(localRun && !runningThreadId);
@@ -153,9 +155,21 @@ export function AgentChat() {
             ) : <Conversation className="min-h-0 flex-1">
                 <ConversationContent className="gap-5 px-5 py-5">
                     {items.map((item) => item.role === "tool" ? (
-                        <Tool key={item.id} className="mb-0" title={item.text}>
+                        <Tool key={item.id} className="mb-0">
                             <ToolHeader type={`tool-${item.toolName}`} state={item.status === "running" ? "input-available" : item.status === "failed" ? "output-error" : "output-available"} title={toolLabels[item.toolName!] ?? "画布操作"} />
-                            {item.status === "failed" && item.text && <p role="status" className="whitespace-pre-wrap break-words px-3 pb-2 text-sm leading-6" style={{ color: theme.node.muted }}>{item.text}</p>}
+                            {item.generation && item.nodes?.length ? <div className="flex flex-wrap items-center gap-2 px-3 pb-3 text-xs" style={{ color: theme.node.muted }}>
+                                <span>{resultLabels[item.generation]}</span>
+                                <AgentSelectedNodes nodes={item.nodes} />
+                            </div> : null}
+                            {item.status === "failed" && <div role="status" className="space-y-2 px-3 pb-3 text-sm leading-6" style={{ color: theme.node.muted }}>
+                                <p className="whitespace-pre-wrap break-words">{item.text}</p>
+                                {item.generation && item === lastGeneration && <Button type="button" variant="ghost" size="sm" disabled={busy || threadLocked || hasDraft || !ready}
+                                    title={hasDraft ? "请先处理当前草稿" : "填入聊天框，确认发送后执行"} onClick={() => {
+                                        setPrompt(item.generation === "paused" ? "请查询刚才暂停的原任务，不要重新提交。" : "请检查刚才的生成失败原因，修正参数后只重试失败项，保留已成功的内容。");
+                                        setExcludedNodeIds(new Set(selectedNodeIds));
+                                        promptRef.current?.focus();
+                                    }}><RefreshCw className="size-3.5" />{item.generation === "paused" ? "查询原任务" : "让 Agent 调整后重试"}</Button>}
+                            </div>}
                         </Tool>
                     ) : item.role === "user" ? (
                         <Message key={item.id} from="user" className="max-w-[85%]">

@@ -23,6 +23,11 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
     if (isSiteTool(name)) return runSiteTool(name, args, { canvasSnapshot: snapshot, signal });
     const request = buildCanvasToolRequest(name, args, snapshot, nanoid);
     const ops = request.input.ops as CanvasAgentOp[];
+    // 内置聊天在回执中展示结果，保留用户选区，避免新节点自动成为下一轮参考。
+    if (reports && name === "canvas_create_generation_flow" && args.autoRun) {
+        const selection = ops.find((op) => op.type === "select_nodes");
+        if (selection) selection.ids = snapshot.selectedNodeIds;
+    }
     const next = await context.applyOps(ops, reports ? { signal, reports } : undefined);
     signal?.throwIfAborted();
     if (useAgentStore.getState().canvasContext?.applyOps !== context.applyOps) throw new Error("CANVAS_CHANGED");
