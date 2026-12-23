@@ -27,6 +27,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
@@ -156,6 +157,13 @@ class MainActivity : Activity() {
                 if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING) {
                     markSplashReady()
                 }
+            }
+            WebViewCompat.addWebMessageListener(workbench, "CanvasNativeDocs", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, _ ->
+                if (!isMainFrame || message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
+                val uri = Uri.parse(message.data ?: return@addWebMessageListener)
+                if (uri.scheme !in setOf("https", "http") || uri.host.isNullOrBlank()) return@addWebMessageListener
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                    .onFailure { Toast.makeText(this, "无法打开文档，请检查系统浏览器。", Toast.LENGTH_SHORT).show() }
             }
             WebViewCompat.addWebMessageListener(workbench, "CanvasNativeDownload", setOf("https://$PREVIEW_HOST")) { _, message, _, isMainFrame, reply ->
                 if (isMainFrame) downloads.receive(message, reply)

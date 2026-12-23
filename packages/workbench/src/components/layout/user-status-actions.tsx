@@ -41,6 +41,18 @@ const COMPACT_DEDICATED_ACTION_IDS = new Set(["builtin:config", "builtin:theme",
 const compactMenuItemClassName = "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0";
 const SEEN_REFERRAL_KEY_PREFIX = "infinite-canvas:seen-referral:";
 
+function openDocs(event: MouseEvent<HTMLAnchorElement>) {
+    if (!isNativeWorkbench()) return;
+    event.preventDefault();
+    const bridge = (window as Window & { CanvasNativeDocs?: { postMessage: (url: string) => void } }).CanvasNativeDocs;
+    try {
+        if (bridge) return bridge.postMessage(event.currentTarget.href);
+    } catch (error) {
+        console.warn("调用系统浏览器失败", error);
+    }
+    toast.error("无法打开文档，请检查系统浏览器。", workbenchMessageOptions.error);
+}
+
 function readSeenReferralCampaign(accountId?: string) {
     if (!accountId || typeof window === "undefined") return "";
     try {
@@ -239,7 +251,7 @@ function CompactStatusOverflow({ style, showCloudSync, lanSyncStatus, theme, vis
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className={compactMenuItemClassName}
-                                onClick={() => setMenuOpen(false)}
+                                onClick={(event) => { openDocs(event); setMenuOpen(false); }}
                             >
                                 {docsRow.item.icon ?? <Puzzle />}
                                 <span className="flex-1 truncate">{docsRow.item.title}</span>
@@ -435,7 +447,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
                     {item.type === "content" ? <PluginBoundary resetKey={ctx} pluginId={ctx.id} contributionId={`${entry.point}/${entry.id}/${item.id}`} callbackName="content">{item.content}</PluginBoundary> : item.type === "route" ? (
                         <Link to={item.to} className={applicationActionClassName} style={style} aria-label={item.title} title={item.title}>{icon}</Link>
                     ) : item.type === "external" ? (
-                        <a href={item.href} target="_blank" rel="noopener noreferrer" className={applicationActionClassName} style={style} aria-label={item.title} title={item.title}>{icon}</a>
+                        <a href={item.href} target="_blank" rel="noopener noreferrer" className={applicationActionClassName} style={style} aria-label={item.title} title={item.title} onClick={item.id === "builtin:docs" ? openDocs : undefined}>{icon}</a>
                     ) : <button type="button" disabled={item.disabled} className={applicationActionClassName} style={style} aria-label={item.title} title={item.title} onClick={() => {
                         try { void Promise.resolve(item.run()).catch(failed); }
                         catch (error) { failed(error); }

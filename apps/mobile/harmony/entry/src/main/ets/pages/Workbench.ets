@@ -45,6 +45,12 @@ class NativeSplash {
   }
 }
 
+class NativeDocs {
+  private readonly open: (url: string) => void;
+  constructor(open: (url: string) => void) { this.open = open; }
+  postMessage(url: string): void { this.open(url); }
+}
+
 class LanScanner {
   private readonly run: () => void;
   constructor(run: () => void) { this.run = run; }
@@ -120,6 +126,7 @@ struct Workbench {
   private mainWindow: window.Window | undefined = undefined;
   private appearance: NativeAppearance = new NativeAppearance((value: string) => this.updateAppearance(value));
   private nativeSplash: NativeSplash = new NativeSplash(() => dismissStartingWindow());
+  private nativeDocs: NativeDocs = new NativeDocs((url: string) => { void this.openDocs(url); });
   private lanScanner: LanScanner = new LanScanner(() => { void this.scanLanPairing(); });
   private marketUpdate: MarketUpdate = new MarketUpdate((action: string, id: string) => { void this.runMarketUpdate(action, id); });
   private huaweiAuth: HuaweiAuthBridge = new HuaweiAuthBridge((id: string, optionsJson: string) => {
@@ -187,6 +194,17 @@ struct Workbench {
         APPEARANCE_PERMISSION);
     } catch (error) {
       console.error('注册系统栏外观处理器失败', error);
+    }
+  }
+
+  private async openDocs(url: string): Promise<void> {
+    if (!/^https?:\/\/[^/?#\s]+/.test(url)) return;
+    const ui = this.getUIContext();
+    const context = ui.getHostContext() as common.UIAbilityContext;
+    try {
+      await context.startAbility({ action: 'ohos.want.action.viewData', entities: ['entity.system.browsable'], uri: url });
+    } catch (_) {
+      ui.getPromptAction().showToast({ message: '无法打开文档，请检查系统浏览器。' });
     }
   }
 
@@ -451,7 +469,7 @@ struct Workbench {
     }
     this.mainWindow = undefined;
     nativeCapture.connect();
-    for (const name of ['CanvasCapture', 'CanvasGeneration', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasNativeSplash', 'CanvasLanScan', 'CanvasNativeUpdate', 'CanvasNativeHuaweiAuth', 'CanvasNativeVideoEditor']) {
+    for (const name of ['CanvasCapture', 'CanvasGeneration', 'CanvasNativeHttp', 'CanvasNativeAppearance', 'CanvasNativeSplash', 'CanvasNativeDocs', 'CanvasLanScan', 'CanvasNativeUpdate', 'CanvasNativeHuaweiAuth', 'CanvasNativeVideoEditor']) {
       try { this.controller.deleteJavaScriptRegister(name); } catch {
         // Web 组件可能已释放。
       }
@@ -486,6 +504,8 @@ struct Workbench {
           this.controller.registerJavaScriptProxy(generationNotice, 'CanvasGeneration', ['postMessage'], [], APPEARANCE_PERMISSION);
           this.attachAppearance();
           this.attachSplash();
+          try { this.controller.registerJavaScriptProxy(this.nativeDocs, 'CanvasNativeDocs', ['postMessage'], [], APPEARANCE_PERMISSION); }
+          catch (_) { console.error('文档入口初始化失败'); }
           this.attachLanScanner();
           this.attachMarketUpdate();
           this.attachHuaweiAuth();
