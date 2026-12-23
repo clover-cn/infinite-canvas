@@ -34,6 +34,18 @@ export const sketchStrokeSchema = z.object({
 export type SketchStroke = z.infer<typeof sketchStrokeSchema>;
 export const sketchBackgroundSchema = z.enum(["white", "grid", "dark", "transparent"]);
 export type SketchBackground = z.infer<typeof sketchBackgroundSchema>;
+/** 场景模板分步引导元数据：退出或完成后清除该字段即转为普通自由画布。 */
+export const nodeTemplateStepSchema = z.object({
+    templateId: z.string(),
+    templateTitle: z.string(),
+    nodeKey: z.string(),
+    order: z.number().int().positive(),
+    label: z.string(),
+    hint: z.string(),
+    role: z.enum(["input", "generate"]),
+    optional: z.boolean().optional(),
+});
+export type NodeTemplateStep = z.infer<typeof nodeTemplateStepSchema>;
 export const nodeTextSchema = z.object({ id: z.string(), status: nodeStatusSchema, errorDetails: z.string().optional(), content: z.string() });
 export type CanvasNodeText = z.infer<typeof nodeTextSchema>;
 const mediaKindSchema = z.enum(["image", "video", "audio"]);
@@ -111,6 +123,8 @@ export const nodeMetadataSchema = z.object({
     sketchStrokes: z.array(sketchStrokeSchema).optional(),
     sketchBackground: sketchBackgroundSchema.optional(),
     sketchStylusOnly: z.boolean().optional(),
+    /** 画布场景模板分步引导信息。 */
+    templateStep: nodeTemplateStepSchema.optional(),
 }).passthrough();
 export type CanvasNodeMetadata = z.infer<typeof nodeMetadataSchema>;
 export type CanvasTaskBinding = NonNullable<CanvasNodeMetadata["tasks"]>[number];

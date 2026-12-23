@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { Download, FileUp, LoaderCircle, Plus } from "lucide-react";
+import { Download, FileUp, Film, LayoutTemplate, LoaderCircle, PenTool, Plus, ShoppingBag, Sparkles, UserRound } from "lucide-react";
 import { toast } from "sonner";
 
+import { BUILTIN_SCENE_TEMPLATES, type CanvasSceneTemplate, type SceneTemplateCategory } from "@infinite-canvas/shared/canvas/templates";
 import { ArchivePublishError, importProjectArchive } from "@workbench/lib/canvas/work-archive";
+import { createProjectFromTemplate } from "@workbench/lib/canvas/template-actions";
 import { CanvasDeleteProjectsDialog } from "@workbench/components/canvas/canvas-delete-projects-dialog";
 import { CanvasProjectCard } from "@workbench/components/canvas/canvas-project-card";
 import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
@@ -31,6 +33,8 @@ export default function CanvasPage() {
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const syncStatus = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const [spaceFilter, setSpaceFilter] = useState<"all" | "personal" | "shared">("all");
+    const [applyingTemplateId, setApplyingTemplateId] = useState<string | null>(null);
+    const [templatesExpanded, setTemplatesExpanded] = useState(true);
 
     const sharedProjectLabels = useMemo(() => {
         const names = new Map((syncStatus.cloudWorkspaces ?? []).map((ws) => [ws.id, ws.name]));
@@ -64,6 +68,20 @@ export default function CanvasPage() {
         const id = await createProject(`画布 ${useCanvasStore.getState().projects.length + 1}`);
         if (id && !scope.signal.aborted) navigate(`/canvas/${id}${query}`);
     }, [agentQuery, createProject, navigate, scope]);
+    const createFromTemplate = useCallback(async (template: CanvasSceneTemplate) => {
+        if (!scope || scope.signal.aborted || applyingTemplateId) return;
+        setApplyingTemplateId(template.id);
+        try {
+            const id = await createProjectFromTemplate(template);
+            if (!scope.signal.aborted) navigate(`/canvas/${id}${agentQuery}`);
+        } catch (error) {
+            console.error("[canvas] apply template", error);
+            if (!scope.signal.aborted) toast.error("暂时无法套用场景模板，请重试。", workbenchMessageOptions.error);
+        } finally {
+            if (!scope.signal.aborted) setApplyingTemplateId(null);
+        }
+    }, [agentQuery, applyingTemplateId, navigate, scope]);
+
     const importCanvas = async (file?: File) => {
         if (!file || !scope || scope.signal.aborted) return;
         try {
@@ -125,6 +143,63 @@ export default function CanvasPage() {
                     </div>
                 </header>
 
+                <section aria-labelledby="canvas-scene-templates" className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                            <LayoutTemplate className="size-4 text-muted-foreground" />
+                            <h2 id="canvas-scene-templates" className="text-sm font-semibold">场景模板</h2>
+                            <span className="text-xs text-muted-foreground">一键铺开完整节点与连线，替换素材即可运行</span>
+                        </div>
+                        {projects.length > 0 ? (
+                            <button
+                                type="button"
+                                className="rounded-md px-2 py-1 text-xs text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
+                                onClick={() => setTemplatesExpanded((open) => !open)}
+                            >
+                                {templatesExpanded ? "收起" : "展开"}
+                            </button>
+                        ) : null}
+                    </div>
+                    {(templatesExpanded || !projects.length) ? (
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                            {BUILTIN_SCENE_TEMPLATES.map((template) => {
+                                const busy = applyingTemplateId === template.id;
+                                return (
+                                    <button
+                                        key={template.id}
+                                        type="button"
+                                        disabled={!hydrated || Boolean(applyingTemplateId)}
+                                        aria-busy={busy}
+                                        onClick={() => void createFromTemplate(template)}
+                                        className="group flex flex-col rounded-xl border border-border/80 bg-card p-3.5 text-left transition hover:border-foreground/25 hover:bg-accent/40 disabled:opacity-60"
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                                                <TemplateCategoryIcon category={template.category} />
+                                                {template.category}
+                                            </span>
+                                            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{template.badge}</span>
+                                        </div>
+                                        <div className="mt-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                                            {busy ? <LoaderCircle className="size-3.5 shrink-0 animate-spin" /> : null}
+                                            <span className="truncate">{template.title}</span>
+                                        </div>
+                                        <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{template.summary}</p>
+                                        <div className="mt-auto flex flex-wrap items-center gap-1 pt-3 text-[11px] text-muted-foreground/90">
+                                            {template.flowSteps.map((step, index) => (
+                                                <span key={step} className="inline-flex items-center gap-1">
+                                                    {index > 0 ? <span className="opacity-45">→</span> : null}
+                                                    <span className="rounded bg-muted/80 px-1.5 py-0.5">{step}</span>
+                                                </span>
+                                            ))}
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    ) : null}
+                </section>
+
                 {!hydrated ? (
                     <section className="flex min-h-[360px] items-center justify-center border-y border-stone-200 text-sm text-stone-500 dark:border-stone-800">正在加载画布...</section>
                 ) : projects.length ? (
@@ -177,4 +252,12 @@ export default function CanvasPage() {
             <CanvasDeleteProjectsDialog sharedProjectLabels={sharedProjectLabels} />
         </main>
     );
+}
+
+function TemplateCategoryIcon({ category }: { category: SceneTemplateCategory }) {
+    if (category === "电商视觉") return <ShoppingBag className="size-3.5" />;
+    if (category === "短片分镜") return <Film className="size-3.5" />;
+    if (category === "角色设计") return <UserRound className="size-3.5" />;
+    if (category === "创意涂鸦") return <PenTool className="size-3.5" />;
+    return <Sparkles className="size-3.5" />;
 }

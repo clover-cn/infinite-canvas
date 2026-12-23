@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { generatedExportMessage } from "@workbench/services/save-download";
 import { toast } from "sonner";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
-import { FileText, GripHorizontal, Plus, Puzzle, Video } from "lucide-react";
+import { CheckCircle2, FileText, GripHorizontal, Lock, Plus, Puzzle, Video } from "lucide-react";
 
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { getNodeDefinition, getNodePluginId, readNodeResource, useNodeRegistryVersion } from "@workbench/lib/canvas/node-registry";
@@ -53,6 +53,12 @@ type CanvasNodeProps = {
     onTitleChange: (nodeId: string, title: string) => void;
     onSelectReference?: (nodeId: string) => void;
     onContextMenu: (event: React.MouseEvent, nodeId: string) => void;
+    templateGuideState?: {
+        order: number;
+        status: "completed" | "active" | "locked";
+        lockedHint?: string;
+    };
+    onLockedInteract?: () => void;
 };
 
 type NodeContentRendererProps = {
@@ -90,6 +96,8 @@ export const CanvasNode = React.memo(function CanvasNode({
     onTitleChange,
     onSelectReference,
     onContextMenu,
+    templateGuideState,
+    onLockedInteract,
 }: CanvasNodeProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
 
@@ -114,7 +122,8 @@ export const CanvasNode = React.memo(function CanvasNode({
     const declaredAppearance = definition?.appearance;
     try { if (declaredAppearance) appearance = typeof declaredAppearance === "function" ? declaredAppearance(data) : declaredAppearance; } catch { /* 失败的外观贡献沿用完整卡片外观。 */ }
     const background = isGroup || appearance.background === "transparent" ? "transparent" : theme.node.fill;
-    const isActive = isConnectionTarget || isSelected || isFocusRelated;
+    const isLockedByGuide = templateGuideState?.status === "locked";
+    const isActive = !isLockedByGuide && (isConnectionTarget || isSelected || isFocusRelated || templateGuideState?.status === "active");
     const titleInputRef = useRef<HTMLInputElement>(null);
     const resizeRef = useRef({
         isResizing: false,
@@ -242,7 +251,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     return (
         <div
             data-node-id={data.id}
-            className={`node-element group/node absolute flex select-none flex-col transition-shadow duration-200 ${isGroup ? "z-[5]" : isSelected ? "z-50" : "z-10"} ${referenceSelectionState === "available" ? "cursor-pointer" : referenceSelectionState ? "cursor-not-allowed" : ""}`}
+            className={`node-element group/node absolute flex select-none flex-col transition-shadow duration-200 ${isGroup ? "z-[5]" : isSelected ? "z-50" : "z-10"} ${isLockedByGuide ? "opacity-55 cursor-not-allowed" : referenceSelectionState === "available" ? "cursor-pointer" : referenceSelectionState ? "cursor-not-allowed" : ""}`}
             style={{
                 transform: `translate(${data.position.x}px, ${data.position.y}px)`,
                 width: data.width,
@@ -259,7 +268,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 onHoverEnd(data.id);
             }}
             onPointerDownCapture={(event) => {
-                if (referenceSelectionState) return;
+                if (referenceSelectionState || isLockedByGuide) return;
                 // 触屏点播放器时只选中节点，播放器仍负责播放和进度条。
                 const target = event.target;
                 const touchesPlayer = event.isPrimary && (event.pointerType !== "touch" || !isCanvasTouchEdge(event.clientX)) &&
@@ -268,11 +277,23 @@ export const CanvasNode = React.memo(function CanvasNode({
                 if (event.pointerType === "mouse" || touchesPlayer) onSelectCapture?.(event, data.id);
             }}
             onContextMenu={(event) => {
-                if (referenceSelectionState) event.preventDefault();
+                if (referenceSelectionState || isLockedByGuide) event.preventDefault();
                 else onContextMenu(event, data.id);
             }}
         >
-            {!referenceSelectionState && (isSelected || hovered || isEditingTitle) && (
+            {!referenceSelectionState && templateGuideState ? (
+                <div className="pointer-events-none absolute right-2 top-[-28px] z-[66] flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium backdrop-blur-sm"
+                    style={{
+                        background: theme.toolbar.panel,
+                        borderColor: templateGuideState.status === "active" ? selectionColor : theme.toolbar.border,
+                        color: templateGuideState.status === "active" ? selectionColor : theme.node.text,
+                    }}>
+                    {templateGuideState.status === "locked" ? <Lock className="size-3 opacity-70" /> : templateGuideState.status === "completed" ? <CheckCircle2 className="size-3 text-emerald-500" /> : null}
+                    <span>{`第 ${templateGuideState.order} 步${templateGuideState.status === "active" ? " · 当前" : templateGuideState.status === "completed" ? " · 已完成" : " · 待解锁"}`}</span>
+                </div>
+            ) : null}
+
+            {!referenceSelectionState && !isLockedByGuide && (isSelected || hovered || isEditingTitle) && (
                 <div className="absolute left-3 top-[-28px] z-[65] max-w-[calc(100%-24px)]" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
                     {isEditingTitle ? (
                         <input
@@ -319,6 +340,11 @@ export const CanvasNode = React.memo(function CanvasNode({
                 onPointerDown={(event) => {
                     if (!event.isPrimary || event.button !== 0) return;
                     if (event.pointerType === "touch" && isCanvasTouchEdge(event.clientX)) return;
+                    if (isLockedByGuide) {
+                        event.stopPropagation();
+                        onLockedInteract?.();
+                        return;
+                    }
                     if (referenceSelectionState) {
                         if (referenceSelectionState === "available") {
                             event.stopPropagation();
@@ -331,6 +357,11 @@ export const CanvasNode = React.memo(function CanvasNode({
                 }}
                 onDoubleClickCapture={(event) => { if (referenceSelectionState) event.stopPropagation(); }}
                 onDoubleClick={(event) => {
+                    if (isLockedByGuide) {
+                        event.stopPropagation();
+                        onLockedInteract?.();
+                        return;
+                    }
                     if (referenceSelectionState) {
                         event.stopPropagation();
                         return;
@@ -374,21 +405,41 @@ export const CanvasNode = React.memo(function CanvasNode({
 
                 {!isGroup && appearance.bottomGradient ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12" style={{ background: `linear-gradient(to top, color-mix(in srgb, ${theme.canvas.background} 40%, transparent), transparent)` }} /> : null}
 
+                {isLockedByGuide ? (
+                    <div
+                        className="absolute inset-0 z-[62] flex cursor-not-allowed flex-col items-center justify-center gap-1.5 rounded-[inherit] px-4 text-center backdrop-blur-[1px]"
+                        style={{ background: `color-mix(in srgb, ${theme.canvas.background} 45%, transparent)`, color: theme.node.text }}
+                        onPointerDown={(event) => {
+                            event.stopPropagation();
+                            onLockedInteract?.();
+                        }}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onLockedInteract?.();
+                        }}
+                    >
+                        <span className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium shadow-sm" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}>
+                            <Lock className="size-3.5 opacity-75" />
+                            <span>{templateGuideState?.lockedHint || "请先完成前序步骤"}</span>
+                        </span>
+                    </div>
+                ) : null}
+
                 {referenceSelectionState && (referenceSelectionState !== "available" || hovered) ? (
                     <div className="pointer-events-none absolute inset-0 z-[60] grid place-items-center rounded-[inherit]" style={{ background: `color-mix(in srgb, ${theme.canvas.background} ${referenceSelectionState === "target" ? 78 : referenceSelectionState === "disabled" ? 60 : 34}%, transparent)`, boxShadow: referenceSelectionState === "available" ? `inset 0 0 0 2px ${selectionColor}` : undefined }}>
                         {referenceSelectionState !== "disabled" ? <span className="rounded-lg px-3 py-2 text-sm font-medium shadow-sm" style={{ background: theme.toolbar.panel, color: theme.node.text }}>{(referenceSelectionState === "target" ? "正在添加参考" : "选择")}</span> : null}
                     </div>
                 ) : null}
 
-                {!referenceSelectionState ? <ResizeHandle corner="top-left" onMouseDown={handleResizeMouseDown} /> : null}
-                {!referenceSelectionState ? <ResizeHandle corner="top-right" onMouseDown={handleResizeMouseDown} /> : null}
-                {!referenceSelectionState ? <ResizeHandle corner="bottom-left" onMouseDown={handleResizeMouseDown} /> : null}
-                {!referenceSelectionState ? <ResizeHandle corner="bottom-right" onMouseDown={handleResizeMouseDown} /> : null}
+                {!referenceSelectionState && !isLockedByGuide ? <ResizeHandle corner="top-left" onMouseDown={handleResizeMouseDown} /> : null}
+                {!referenceSelectionState && !isLockedByGuide ? <ResizeHandle corner="top-right" onMouseDown={handleResizeMouseDown} /> : null}
+                {!referenceSelectionState && !isLockedByGuide ? <ResizeHandle corner="bottom-left" onMouseDown={handleResizeMouseDown} /> : null}
+                {!referenceSelectionState && !isLockedByGuide ? <ResizeHandle corner="bottom-right" onMouseDown={handleResizeMouseDown} /> : null}
             </div>
 
-            {!referenceSelectionState && !isGroup ? <ConnectionHandleDot side="left" scale={scale} nodeWidth={data.width} visible={portSelectionActive ? canCompletePort : hovered || isSelected || isConnecting} highlighted={canCompletePort} onPointerDown={(event) => onConnectStart(event, data.id, "target")} onClick={(event) => onPortTap(event, data.id, "target")} /> : null}
-            {!referenceSelectionState && canStartConnection ? <ConnectionHandleDot side="right" scale={scale} nodeWidth={data.width} visible={hovered || isSelected || (isConnecting && !portSelectionActive)} onPointerDown={(event) => onConnectStart(event, data.id, "source")} onClick={(event) => onPortTap(event, data.id, "source")} /> : null}
-            {!referenceSelectionState && canStartConnection && onExtend && !isConnecting ? (
+            {!referenceSelectionState && !isGroup && !isLockedByGuide ? <ConnectionHandleDot side="left" scale={scale} nodeWidth={data.width} visible={portSelectionActive ? canCompletePort : hovered || isSelected || isConnecting} highlighted={canCompletePort} onPointerDown={(event) => onConnectStart(event, data.id, "target")} onClick={(event) => onPortTap(event, data.id, "target")} /> : null}
+            {!referenceSelectionState && canStartConnection && !isLockedByGuide ? <ConnectionHandleDot side="right" scale={scale} nodeWidth={data.width} visible={hovered || isSelected || (isConnecting && !portSelectionActive)} onPointerDown={(event) => onConnectStart(event, data.id, "source")} onClick={(event) => onPortTap(event, data.id, "source")} /> : null}
+            {!referenceSelectionState && canStartConnection && !isLockedByGuide && onExtend && !isConnecting ? (
                 <button
                     type="button"
                     data-canvas-extend

@@ -6,8 +6,11 @@ import { buildImageSlotSelection } from "@workbench/components/canvas/nodes/imag
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ChevronDown, ChevronUp, Group, LoaderCircle, Video } from "lucide-react";
+import { ChevronDown, ChevronUp, Group, LayoutTemplate, LoaderCircle, Video } from "lucide-react";
 import mime from "mime";
+
+import { BUILTIN_SCENE_TEMPLATES, isTemplateStepCompleted, materializeSceneTemplate } from "@infinite-canvas/shared/canvas/templates";
+import { CanvasTemplateGuideBar, type GuidedCanvasStep } from "@workbench/components/canvas/canvas-template-guide-bar";
 
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
@@ -583,11 +586,42 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
             }),
         [connections, nodeById, viewBounds],
     );
+    const guidedSteps = useMemo<GuidedCanvasStep[]>(() => (
+        nodes
+            .filter((node) => Boolean(node.metadata?.templateStep))
+            .map((node) => ({
+                node,
+                step: node.metadata!.templateStep!,
+                completed: isTemplateStepCompleted(node),
+                loading: node.metadata?.status === "loading",
+            }))
+            .sort((a, b) => a.step.order - b.step.order)
+    ), [nodes]);
+    const [guideStepIndex, setGuideStepIndex] = useState(0);
+    const guideInitKeyRef = useRef<string | null>(null);
+    const activeGuideIndex = guidedSteps.length ? Math.min(guideStepIndex, guidedSteps.length - 1) : 0;
+    const activeGuidedStep = guidedSteps[activeGuideIndex] ?? null;
+    const lockedGuidedNodeIds = useMemo(
+        () => new Set(guidedSteps.slice(activeGuideIndex + 1).map((item) => item.node.id)),
+        [activeGuideIndex, guidedSteps],
+    );
+    const guideStateByNodeId = useMemo(() => {
+        const map = new Map<string, { order: number; status: "completed" | "active" | "locked"; lockedHint?: string }>();
+        const lockedHint = activeGuidedStep ? `请先完成第 ${activeGuidedStep.step.order} 步` : undefined;
+        guidedSteps.forEach((item, index) => {
+            const status = index > activeGuideIndex ? "locked" : index === activeGuideIndex ? "active" : item.completed ? "completed" : "active";
+            map.set(item.node.id, { order: item.step.order, status, lockedHint });
+        });
+        return map;
+    }, [activeGuideIndex, activeGuidedStep, guidedSteps]);
+
     // The toolbar follows a single selected node selected by click, creation, marquee, or keyboard.
     // It stays hidden for multi-selection and while isNodeDragging is true.
     const singleSelectedNodeId = selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null;
-    const toolbarNode = (toolbarNodeId ? nodeById.get(toolbarNodeId) || null : null) || (singleSelectedNodeId ? nodeById.get(singleSelectedNodeId) || null : null);
-    const panelNode = dialogNodeId ? nodeById.get(dialogNodeId) : undefined;
+    const rawToolbarNode = (toolbarNodeId ? nodeById.get(toolbarNodeId) || null : null) || (singleSelectedNodeId ? nodeById.get(singleSelectedNodeId) || null : null);
+    const toolbarNode = rawToolbarNode && !lockedGuidedNodeIds.has(rawToolbarNode.id) ? rawToolbarNode : null;
+    const rawPanelNode = dialogNodeId ? nodeById.get(dialogNodeId) : undefined;
+    const panelNode = rawPanelNode && !lockedGuidedNodeIds.has(rawPanelNode.id) ? rawPanelNode : undefined;
     const fullscreenNode = panelNode && getNodeDefinition(panelNode.type)?.panelPresentation === "fullscreen" ? panelNode : null;
     const inlinePanel = !fullscreenNode && !isNodeResizing && !selectionBox && panelNode && panelNode.type !== CanvasNodeType.Group && !getNodeDefinition(panelNode.type)?.hidePanel ? panelNode : null;
     const compactPanel = viewport.k < CANVAS_NODE_DETAIL_SCALE ? inlinePanel : null;
@@ -735,6 +769,73 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
             if (!session.signal.aborted && !(error instanceof PluginError && (error.code === "PLUGIN_INACTIVE" || error.code === "PLUGIN_NOT_FOUND"))) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
         });
     }, [commandOptions, session]);
+
+    const focusGuidedNode = useCallback((target: GuidedCanvasStep) => {
+        setSelectedNodeIds(new Set([target.node.id]));
+        setSelectedConnectionId(null);
+        setContextMenu(null);
+        setDialogNodeId(target.step.role === "generate" ? target.node.id : null);
+        requestAnimationFrame(() => focusNode(target.node.id));
+    }, [focusNode, setSelectedConnectionId, setSelectedNodeIds]);
+
+    const activateGuidedStep = useCallback((index: number, list: readonly GuidedCanvasStep[] = guidedSteps) => {
+        const target = list[index];
+        if (!target) return;
+        setGuideStepIndex(index);
+        focusGuidedNode(target);
+    }, [focusGuidedNode, guidedSteps]);
+
+    // 初次进入或刚套用引导模板时自动定位到起始步骤（未跑过生成步从第 1 步开始，重开进度中画布自动落到首个未完成步）。
+    useEffect(() => {
+        if (!guidedSteps.length) {
+            guideInitKeyRef.current = null;
+            return;
+        }
+        const key = `${projectId}:${guidedSteps.map((item) => item.node.id).join(",")}`;
+        if (guideInitKeyRef.current === key) return;
+        guideInitKeyRef.current = key;
+        const hasGeneratedAny = guidedSteps.some((item) => item.step.role === "generate" && item.completed);
+        const firstIncomplete = guidedSteps.findIndex((item) => !item.completed);
+        const startIndex = hasGeneratedAny ? (firstIncomplete === -1 ? guidedSteps.length - 1 : firstIncomplete) : 0;
+        activateGuidedStep(startIndex, guidedSteps);
+    }, [activateGuidedStep, guidedSteps, projectId]);
+
+    const handleNextGuidedStep = useCallback(() => {
+        const current = guidedSteps[activeGuideIndex];
+        if (!current) return;
+        if (!current.completed && !current.step.optional) {
+            toast.info(`请先完成第 ${current.step.order} 步「${current.step.label}」`, workbenchMessageOptions.info);
+            return;
+        }
+        if (activeGuideIndex + 1 < guidedSteps.length) {
+            activateGuidedStep(activeGuideIndex + 1);
+        }
+    }, [activateGuidedStep, activeGuideIndex, guidedSteps]);
+
+    const handleExitTemplateGuide = useCallback((completedAll = false) => {
+        const ops: CanvasDocumentOp[] = guidedSteps.map((item) => ({
+            type: "update_node",
+            id: item.node.id,
+            metadata: { templateStep: undefined },
+        }));
+        if (!ops.length) return;
+        void session.transact(ops, { source: { kind: "ui" } })
+            .then(() => {
+                toast.success(
+                    completedAll ? "模板引导已完成，现在可以自由编辑画布！" : "已退出分步引导，全部节点已解锁",
+                    workbenchMessageOptions.success,
+                );
+            })
+            .catch((error) => {
+                console.error("[canvas] exit template guide", error);
+                toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+            });
+    }, [guidedSteps, session]);
+
+    const notifyLockedGuidedNode = useCallback(() => {
+        if (!activeGuidedStep) return;
+        toast.info(`下游已锁定，请先完成第 ${activeGuidedStep.step.order} 步「${activeGuidedStep.step.label}」并点击「进入下一步」`, workbenchMessageOptions.info);
+    }, [activeGuidedStep]);
 
     const undoCanvas = useCallback(() => {
         void executeCommand(canvasUndo, undefined, commandOptions).catch((error) => toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error));
@@ -1305,7 +1406,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                                 connection={connection}
                                 from={from}
                                 to={to}
-                                active={selectedConnectionId === connection.id || relatedHighlight.connectionIds.has(connection.id)}
+                                active={selectedConnectionId === connection.id || relatedHighlight.connectionIds.has(connection.id) || Boolean(activeGuidedStep && connection.toNodeId === activeGuidedStep.node.id)}
                                 onSelect={() => {
                                     setSelectedConnectionId(connection.id);
                                     setSelectedNodeIds(new Set());
@@ -1352,6 +1453,8 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                             onTitleChange={handleNodeTitleChange}
                             onSelectReference={referenceConnectedNodeIds ? selectNodeReference : undefined}
                             onContextMenu={handleNodeContextMenu}
+                            templateGuideState={guideStateByNodeId.get(node.id)}
+                            onLockedInteract={notifyLockedGuidedNode}
                         />
                     ))}
 
@@ -1377,6 +1480,64 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                         />
                     ) : null}
                 </InfiniteCanvas>
+
+                {nodes.length === 0 && !nodeCreatePosition && !pendingConnectionCreate && !referencePickerNodeId ? (
+                    <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-4 pb-20">
+                        <div className="pointer-events-auto w-full max-w-2xl text-center" data-canvas-no-zoom>
+                            <div className="inline-flex items-center gap-1.5 text-xs font-medium opacity-55" style={{ color: theme.node.text }}>
+                                <LayoutTemplate className="size-3.5" />
+                                <span>双击画布新建节点，或套用场景模板快速开始</span>
+                            </div>
+                            <div className="mt-3.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                {BUILTIN_SCENE_TEMPLATES.map((template) => (
+                                    <button
+                                        key={template.id}
+                                        type="button"
+                                        className="flex flex-col rounded-xl border px-3 py-2.5 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                                        style={{ borderColor: theme.toolbar.border, color: theme.node.text }}
+                                        onClick={() => {
+                                            const built = materializeSceneTemplate(template, () => nanoid(8));
+                                            const ops: CanvasDocumentOp[] = [
+                                                ...built.nodes.map((node) => ({ type: "add_node" as const, node })),
+                                                ...built.connections.map((connection) => ({ type: "connect_nodes" as const, connection })),
+                                            ];
+                                            void session.transact(ops, { source: { kind: "ui" }, selection: { nodeIds: [], connectionId: null } })
+                                                .catch((error) => {
+                                                    console.error("[canvas] apply empty template", error);
+                                                    toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+                                                });
+                                        }}
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="truncate text-xs font-semibold">{template.title}</span>
+                                            <span className="shrink-0 text-[10px] opacity-55">{template.category}</span>
+                                        </div>
+                                        <div className="mt-1 truncate text-[11px] opacity-60">{template.flowSteps.join(" → ")}</div>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                ) : null}
+
+                {guidedSteps.length > 0 && !referencePickerNodeId ? (
+                    <CanvasTemplateGuideBar
+                        title={guidedSteps[0].step.templateTitle}
+                        steps={guidedSteps}
+                        activeIndex={activeGuideIndex}
+                        onSelectStep={(index) => {
+                            if (index <= activeGuideIndex && guidedSteps[index]) focusGuidedNode(guidedSteps[index]);
+                        }}
+                        onFocusCurrent={() => {
+                            if (activeGuidedStep) focusGuidedNode(activeGuidedStep);
+                        }}
+                        onUploadCurrent={() => {
+                            if (activeGuidedStep) void hostActions.canvasOpenMediaPicker({ nodeId: activeGuidedStep.node.id });
+                        }}
+                        onNextStep={handleNextGuidedStep}
+                        onExitGuide={handleExitTemplateGuide}
+                    />
+                ) : null}
 
                 {referencePickerNodeId ? <button type="button" className="absolute left-1/2 top-4 z-[90] -translate-x-1/2 rounded-full border px-4 py-2 text-sm font-medium shadow-lg backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} onClick={exitNodeReferenceSelection}>从画布选择参考 · ESC 返回输入框</button> : null}
 
