@@ -80,7 +80,19 @@ export type AudioLog = {
 
 export type CreateLog = ImageLog | VideoLog | AudioLog;
 
-export type CreateSession = { id: string; title: string; count: number; updatedAt: number; agent?: true };
+export type CreateSession = {
+    id: string;
+    title: string;
+    count: number;
+    updatedAt: number;
+    agent?: true;
+    /** 会话中产出的最多 3 张图片缩略图键，用于历史卡片封面展示。 */
+    previewKeys?: string[];
+    /** 最近一条提示词或回复摘要，无图片封面时用于卡片预览。 */
+    snippet?: string;
+    /** 会话内包含的生成模态类型。 */
+    kinds?: CreateKind[];
+};
 
 export function createSessionId() {
     return nanoid();
@@ -96,8 +108,32 @@ export function createSessions(logs: CreateLog[]): CreateSession[] {
     for (const log of [...logs].sort((left, right) => left.createdAt - right.createdAt)) {
         const id = sessionIdOf(log);
         const current = sessions.get(id);
-        if (!current) sessions.set(id, { id, title: log.title || "新对话", count: 1, updatedAt: log.createdAt });
-        else sessions.set(id, { ...current, count: current.count + 1, updatedAt: Math.max(current.updatedAt, log.createdAt) });
+        const keys = log.kind === "image"
+            ? log.images.map((item) => item.storageKey).filter((key): key is string => Boolean(key))
+            : [];
+        const snippet = log.prompt?.trim() || current?.snippet;
+        if (!current) {
+            sessions.set(id, {
+                id,
+                title: log.title || "新对话",
+                count: 1,
+                updatedAt: log.createdAt,
+                ...(keys.length ? { previewKeys: keys.slice(0, 3) } : {}),
+                ...(snippet ? { snippet } : {}),
+                kinds: [log.kind],
+            });
+        } else {
+            const previewKeys = mergePreviewKeys(keys, current.previewKeys);
+            const kinds = current.kinds?.includes(log.kind) ? current.kinds : [...(current.kinds ?? []), log.kind];
+            sessions.set(id, {
+                ...current,
+                count: current.count + 1,
+                updatedAt: Math.max(current.updatedAt, log.createdAt),
+                ...(previewKeys.length ? { previewKeys } : {}),
+                ...(snippet ? { snippet } : {}),
+                kinds,
+            });
+        }
     }
     return [...sessions.values()].sort((left, right) => right.updatedAt - left.updatedAt);
 }
@@ -107,11 +143,32 @@ export function mergeSessions(records: CreateSession[], agents: CreateSession[])
     const merged = new Map(records.map((session) => [session.id, session]));
     for (const session of agents) {
         const current = merged.get(session.id);
-        merged.set(session.id, current
-            ? { ...current, agent: session.agent, title: session.title || current.title, count: current.count + session.count, updatedAt: Math.max(current.updatedAt, session.updatedAt) }
-            : session);
+        if (!current) {
+            merged.set(session.id, session);
+            continue;
+        }
+        const previewKeys = mergePreviewKeys(current.previewKeys, session.previewKeys);
+        merged.set(session.id, {
+            ...current,
+            agent: session.agent,
+            title: session.title || current.title,
+            count: current.count + session.count,
+            updatedAt: Math.max(current.updatedAt, session.updatedAt),
+            ...(previewKeys.length ? { previewKeys } : {}),
+            snippet: session.snippet || current.snippet,
+        });
     }
     return [...merged.values()].sort((left, right) => right.updatedAt - left.updatedAt);
+}
+
+function mergePreviewKeys(primary?: readonly string[], secondary?: readonly string[]) {
+    const result: string[] = [];
+    for (const key of [...(primary ?? []), ...(secondary ?? [])]) {
+        if (!key || result.includes(key)) continue;
+        result.push(key);
+        if (result.length >= 3) break;
+    }
+    return result;
 }
 
 export function sessionLogs(logs: CreateLog[], sessionId: string) {

@@ -80,7 +80,31 @@ export function deleteAgentThread(id: string) {
 }
 
 export function agentSession(thread: CreateAgentThread): CreateSession {
-    return { id: thread.id, title: thread.title || "新对话", count: thread.items.filter((item) => item.role === "user").length, updatedAt: thread.updatedAt, agent: true };
+    const previewKeys: string[] = [];
+    let snippet = "";
+    for (let index = thread.items.length - 1; index >= 0; index--) {
+        const item = thread.items[index];
+        if (!snippet && (item.role === "assistant" || item.role === "user") && item.text.trim()) {
+            snippet = item.text.trim();
+        }
+        if (previewKeys.length < 3 && item.role === "tool" && item.outputs?.length) {
+            for (const output of item.outputs) {
+                if (output.storageKey && !previewKeys.includes(output.storageKey)) {
+                    previewKeys.push(output.storageKey);
+                    if (previewKeys.length >= 3) break;
+                }
+            }
+        }
+    }
+    return {
+        id: thread.id,
+        title: thread.title || "新对话",
+        count: thread.items.filter((item) => item.role === "user").length,
+        updatedAt: thread.updatedAt,
+        agent: true,
+        ...(previewKeys.length ? { previewKeys } : {}),
+        ...(snippet ? { snippet } : {}),
+    };
 }
 
 /** 会话标题取首条用户消息，保持和生成记录一致。 */
