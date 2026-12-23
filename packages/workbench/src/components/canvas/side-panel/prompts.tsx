@@ -6,9 +6,11 @@ import { SidePanelSearch } from "./search";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, ChevronRight, Eye, LoaderCircle, Plus } from "lucide-react";
 import type { PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
-import { canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
+import { canvasApply, canvasInsertAsset, nodeOpenPanel } from "@infinite-canvas/plugin-sdk/builtin";
+import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
+import { applyNodeConfigPatch, createCanvasNode } from "@workbench/lib/canvas/canvas-node-factory";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { runPluginCallback } from "@workbench/lib/plugins/runtime";
 import { PromptDetailDialog } from "@workbench/components/prompts/prompt-detail-dialog";
@@ -38,12 +40,36 @@ export function CanvasPromptsTab({ ctx, view }: ComponentProps<PluginCanvasSideT
         try { await ctx.commands.execute(canvasInsertAsset, { asset: { kind: "text", content: item.prompt, title: item.title }, position: view.getCenter() }, { scope: ctx.scope }); }
         catch (error) { if (!ctx.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
     };
+    const recreateInCanvas = async (item: Prompt) => {
+        if (ctx.signal.aborted) return;
+        setDetail(null);
+        const base = createCanvasNode(CanvasNodeType.Image, view.getCenter(), {
+            prompt: item.prompt,
+            composerContent: item.prompt,
+            ...(item.imageSize ? { size: item.imageSize } : {}),
+            ...(item.imageCount ? { count: Math.max(1, Math.min(10, Math.round(item.imageCount))) } : {}),
+        });
+        const node = {
+            ...(item.imageSize ? applyNodeConfigPatch(base, { size: item.imageSize }) : base),
+            title: item.title.slice(0, 32) || base.title,
+        };
+        try {
+            await ctx.commands.execute(canvasApply, {
+                ops: [{ type: "add_node", node }],
+                selection: { nodeIds: [node.id], connectionId: null },
+            }, { scope: ctx.scope });
+            if (ctx.signal.aborted) return;
+            await ctx.commands.execute(nodeOpenPanel, { nodeId: node.id }, { scope: ctx.scope });
+        } catch (error) {
+            if (!ctx.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+        }
+    };
     return <div className="flex h-full flex-col">
         <div className="px-3 pb-2.5 pt-1"><SidePanelSearch placeholder="搜索提示词" value={keyword} onChange={setKeyword} /></div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"><div className="space-y-1">
             {enabledSources.length ? enabledSources.map((source) => <PromptSourceGroup key={source.id} source={source} keyword={keyword} open={!!expanded[source.id]} onToggle={() => setExpanded((previous) => ({ ...previous, [source.id]: !previous[source.id] }))} onInsert={insertPrompt} onView={(item) => { if (!ctx.signal.aborted) setDetail(item); }} />) : <ListEmpty text="暂无提示词" className="pt-12" />}
         </div></div>
-        <PromptDetailDialog prompt={detail} onClose={() => setDetail(null)} onCopy={(prompt) => void copyPrompt(prompt)} />
+        <PromptDetailDialog prompt={detail} onClose={() => setDetail(null)} onCopy={(prompt) => void copyPrompt(prompt)} onRecreate={(item) => void recreateInCanvas(item)} recreateLabel="画布做同款" />
     </div>;
 }
 

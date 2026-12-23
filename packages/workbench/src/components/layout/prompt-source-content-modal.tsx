@@ -1,9 +1,10 @@
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@infinite-canvas/plugin-sdk/ui/table";
 import Pagination from "@rc-component/pagination";
-import { ChevronLeft, ChevronRight, Copy, Ellipsis, FolderPlus, Inbox, LoaderCircle, RefreshCw, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Ellipsis, FolderPlus, Inbox, LoaderCircle, RefreshCw, WandSparkles, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PromptDetailDialog } from "@workbench/components/prompts/prompt-detail-dialog";
@@ -12,12 +13,16 @@ import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { fetchSourcePrompts, refreshSource, type Prompt } from "@workbench/services/api/prompts";
 import { savePromptAssets } from "@workbench/services/prompt-assets";
+import { stagePromptRecreate } from "@workbench/services/prompt-recreate";
+import { useConfigStore } from "@workbench/stores/use-config-store";
 import type { PromptSource } from "@workbench/services/api/prompt-source-presets";
 import "./prompt-source-content-modal.css";
 
 const pageSize = 10;
 
 export function PromptSourceContentModal({ source, open, signal, trigger, onClose }: { source: PromptSource; open: boolean; signal: AbortSignal; trigger: HTMLButtonElement; onClose: () => void }) {
+    const navigate = useNavigate();
+    const setConfigDialogOpen = useConfigStore((state) => state.setConfigDialogOpen);
     const [items, setItems] = useState<Prompt[]>([]);
     const [page, setPage] = useState(1);
     const table = useRef<HTMLTableElement>(null);
@@ -65,6 +70,14 @@ export function PromptSourceContentModal({ source, open, signal, trigger, onClos
     const copyPrompt = (text: string) => {
         const view = activeView.current;
         if (view) void copyText(text, "提示词已复制", view);
+    };
+
+    const recreatePrompt = (item: Prompt) => {
+        setDetail(null);
+        onClose();
+        setConfigDialogOpen(false);
+        stagePromptRecreate(item);
+        navigate("/create");
     };
 
     const saveAsset = async (item: Prompt) => {
@@ -123,6 +136,7 @@ export function PromptSourceContentModal({ source, open, signal, trigger, onClos
                                             </TableCell>
                                             <TableCell><div className="flex flex-wrap gap-1">{item.tags.slice(0, 4).map((tag) => <span key={tag} className="generation-wait-tag">{tag}</span>)}</div></TableCell>
                                             <TableCell><div className="flex flex-wrap gap-1">
+                                                <Button type="button" size="xs" variant="ghost" aria-label="做同款" onClick={() => recreatePrompt(item)}><WandSparkles aria-hidden className="size-3.5" />做同款</Button>
                                                 <Button type="button" size="xs" variant="ghost" aria-label="复制" onClick={() => copyPrompt(item.prompt)}><Copy aria-hidden className="size-3.5" />复制</Button>
                                                 <Button type="button" size="xs" variant="ghost" aria-label="详情" onClick={(event) => setDetail({ prompt: item, container: event.currentTarget.closest<HTMLElement>('[role="dialog"]') })}>详情</Button>
                                                 <Button type="button" size="xs" variant="ghost" aria-disabled={saving.includes(item.id)} aria-busy={saving.includes(item.id)} onClick={() => void saveAsset(item)}>
@@ -150,7 +164,7 @@ export function PromptSourceContentModal({ source, open, signal, trigger, onClos
                     </Dialog.Overlay>
                 </Dialog.Portal>
             </Dialog.Root>
-            <PromptDetailDialog container={detail?.container} prompt={detail?.prompt ?? null} onClose={() => setDetail(null)} onCopy={copyPrompt} onSaveAsset={saveAsset} />
+            <PromptDetailDialog container={detail?.container} prompt={detail?.prompt ?? null} onClose={() => setDetail(null)} onCopy={copyPrompt} onSaveAsset={saveAsset} onRecreate={recreatePrompt} />
         </>
     );
 }

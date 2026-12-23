@@ -1,4 +1,4 @@
-import { Copy, FolderPlus } from "lucide-react";
+import { Copy, FolderPlus, WandSparkles } from "lucide-react";
 
 import type { Prompt } from "@workbench/services/api/prompts";
 import { PromptImage } from "./prompt-image";
@@ -8,10 +8,11 @@ type PromptCardProps = {
     onOpen: () => void;
     onCopy: () => void;
     onSave?: () => void;
+    onRecreate?: () => void;
     compact?: boolean;
 };
 
-export function PromptCard({ item, onOpen, onCopy, onSave, compact = false }: PromptCardProps) {
+export function PromptCard({ item, onOpen, onCopy, onSave, onRecreate, compact = false }: PromptCardProps) {
     if (!compact) return (
         <article className="prompt-card group relative overflow-hidden">
             <button type="button" aria-label={item.title} className="block w-full cursor-pointer overflow-hidden text-left" onClick={onOpen}>
@@ -20,6 +21,15 @@ export function PromptCard({ item, onOpen, onCopy, onSave, compact = false }: Pr
             <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2.5 bg-gradient-to-t from-black/80 via-black/45 to-transparent p-3.5 pt-12 opacity-0 transition-opacity duration-200 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
                 <h2 className="m-0 line-clamp-2 text-sm font-semibold leading-snug text-white drop-shadow-xs">{item.title}</h2>
                 <div className="pointer-events-auto flex flex-wrap gap-1.5">
+                    {onRecreate ? (
+                        <button
+                            type="button"
+                            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-white px-2.5 text-xs font-medium text-neutral-900 shadow-xs transition hover:bg-white/90"
+                            onClick={onRecreate}
+                        >
+                            <WandSparkles className="size-3.5" />做同款
+                        </button>
+                    ) : null}
                     <button
                         type="button"
                         className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-white/18 px-2.5 text-xs font-medium text-white backdrop-blur-md transition hover:bg-white/30"

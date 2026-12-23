@@ -1,4 +1,5 @@
 import { type UIEvent, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -12,9 +13,11 @@ import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { ALL_PROMPTS_OPTION, type Prompt } from "@workbench/services/api/prompts";
 import { savePromptAssets } from "@workbench/services/prompt-assets";
+import { stagePromptRecreate } from "@workbench/services/prompt-recreate";
 import { useConfigStore } from "@workbench/stores/use-config-store";
 
 export default function PromptsPage() {
+    const navigate = useNavigate();
     const [titleKeyword, setTitleKeyword] = useState("");
     const [selectedCategory, setSelectedCategory] = useState(ALL_PROMPTS_OPTION);
     const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null);
@@ -40,6 +43,12 @@ export default function PromptsPage() {
         }
     };
 
+    const recreatePrompt = (item: Prompt) => {
+        setSelectedPrompt(null);
+        stagePromptRecreate(item);
+        navigate("/create");
+    };
+
     const handleListScroll = (event: UIEvent<HTMLDivElement>) => {
         const target = event.currentTarget;
         if (query.hasNextPage && !query.isFetchingNextPage && target.scrollTop + target.clientHeight >= target.scrollHeight - 160) void query.fetchNextPage();
@@ -59,7 +68,7 @@ export default function PromptsPage() {
                                     <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">提示词中心</h1>
                                     <span className="text-xs tabular-nums text-muted-foreground">{`共 ${totalPrompts} 条`}</span>
                                 </div>
-                                <p className="m-0 text-xs text-muted-foreground">浏览灵感提示词，一键复制或保存到我的资产库</p>
+                                <p className="m-0 text-xs text-muted-foreground">浏览灵感提示词，一键做同款、复制或保存到我的资产库</p>
                             </div>
                             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                                 <PromptSearch
@@ -102,6 +111,7 @@ export default function PromptsPage() {
                                     onOpen={setSelectedPrompt}
                                     onCopy={(item) => copyText(item.prompt, "提示词已复制")}
                                     onSave={(item) => void savePromptAsset(item)}
+                                    onRecreate={recreatePrompt}
                                 />
                                 {!promptItems.length && <ListEmpty className="py-20" text="没有找到匹配的提示词" />}
                             </>
@@ -128,6 +138,7 @@ export default function PromptsPage() {
                 onClose={() => setSelectedPrompt(null)}
                 onCopy={(prompt) => copyText(prompt, "提示词已复制")}
                 onSaveAsset={savePromptAsset}
+                onRecreate={recreatePrompt}
             />
         </div>
     );

@@ -1,4 +1,4 @@
-import { BookOpen, FolderPlus, ImagePlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
+import { BookOpen, FolderPlus, ImagePlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, WandSparkles, X } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -19,14 +19,16 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
 import { selectedAudioVoice, type AiConfig } from "@workbench/stores/use-config-store";
 import type { ReferenceImage } from "@workbench/types/image";
+import type { PendingCreateRecreate } from "@workbench/services/create/draft";
 import type { CreateMode } from "@workbench/services/create/logs";
+import { PromptImage } from "@workbench/components/prompts/prompt-image";
 import { CreationPromptEditor } from "./create-prompt-editor";
 
 const createTypes = [["agent", "Agent 模式", "Agent"], ["image", "图片创作", "图片"], ["video", "视频创作", "视频"], ["audio", "音频创作", "音频"]] as const;
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false, compact = false }: {
+export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, recreate, onDismissRecreate, inline = false, compact = false }: {
     type: CreateMode;
     onTypeChange: (type: CreateMode) => void;
     prompt: string;
@@ -43,6 +45,8 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     onOpenAssets: () => void;
     openConfigDialog: (shouldPromptContinue?: boolean) => void;
     onStop?: () => void;
+    recreate?: PendingCreateRecreate | null;
+    onDismissRecreate?: () => void;
     inline?: boolean;
     /** 手机、平板及窄屏使用紧凑输入卡片：无参考图时隐藏顶部占位行并压低编辑区高度。 */
     compact?: boolean;
@@ -83,6 +87,43 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                     if (event.dataTransfer.files.length) onAddFiles(Array.from(event.dataTransfer.files));
                 }}
             >
+                {recreate ? (
+                    <div className="mb-2 flex items-center gap-2.5 rounded-xl border border-border/70 bg-muted/45 px-2.5 py-1.5 text-xs">
+                        {recreate.coverUrl ? (
+                            <PromptImage url={recreate.coverUrl} alt="" className="size-9 shrink-0 rounded-lg" />
+                        ) : (
+                            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                                <WandSparkles className="size-4" />
+                            </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 font-medium text-foreground">
+                                <WandSparkles className="size-3.5 shrink-0 text-primary" />
+                                <span className="truncate">{`做同款 · ${recreate.title}`}</span>
+                            </div>
+                            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                                {recreate.needsReference ? "可先上传你的参考图替换主体，或直接点击发送生成" : "已自动填入同款提示词与参数，可直接发送或补充参考图"}
+                            </p>
+                        </div>
+                        {type !== "audio" ? (
+                            <Button type="button" size="xs" variant="outline" className="shrink-0 rounded-full" onClick={() => fileInput.current?.click()}>
+                                <ImagePlus className="size-3.5" />
+                                <span className="hidden sm:inline">上传参考图</span>
+                                <span className="sm:hidden">传图</span>
+                            </Button>
+                        ) : null}
+                        {onDismissRecreate ? (
+                            <button
+                                type="button"
+                                aria-label="关闭做同款提示"
+                                className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                                onClick={onDismissRecreate}
+                            >
+                                <X className="size-3.5" />
+                            </button>
+                        ) : null}
+                    </div>
+                ) : null}
                 {showReferenceStrip && (
                     <div className={cn("flex items-center overflow-x-auto", compact ? "mb-1.5 gap-2 pb-0.5" : "min-h-[84px] gap-3 px-1 py-2")}>
                         {!compact && (

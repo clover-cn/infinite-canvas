@@ -1,4 +1,4 @@
-import { Copy, FolderPlus, X } from "lucide-react";
+import { Copy, FolderPlus, WandSparkles, X } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -11,10 +11,12 @@ type PromptDetailDialogProps = {
     onClose: () => void;
     onCopy: (prompt: string) => void;
     onSaveAsset?: (prompt: Prompt) => void;
+    onRecreate?: (prompt: Prompt) => void;
+    recreateLabel?: string;
     container?: HTMLElement | null;
 };
 
-export function PromptDetailDialog({ prompt: selected, onClose, onCopy, onSaveAsset, container: parent }: PromptDetailDialogProps) {
+export function PromptDetailDialog({ prompt: selected, onClose, onCopy, onSaveAsset, onRecreate, recreateLabel = "做同款", container: parent }: PromptDetailDialogProps) {
     const [closing, setClosing] = useState<{ prompt: Prompt; container?: HTMLElement | null } | null>(null);
     const prompt = selected ?? closing?.prompt;
     const container = selected ? parent : closing?.container;
@@ -73,7 +75,8 @@ export function PromptDetailDialog({ prompt: selected, onClose, onCopy, onSaveAs
                             </div>}
                         </div>
                         <div className="flex shrink-0 flex-wrap gap-2 pt-4">
-                            <Button size="sm" type="button" onClick={() => onCopy(prompt.prompt)}><Copy className="size-4" />复制提示词</Button>
+                            {onRecreate && <Button size="sm" type="button" onClick={() => onRecreate(prompt)}><WandSparkles className="size-4" />{recreateLabel}</Button>}
+                            <Button size="sm" type="button" variant={onRecreate ? "outline" : "default"} onClick={() => onCopy(prompt.prompt)}><Copy className="size-4" />复制提示词</Button>
                             {onSaveAsset && <Button type="button" size="sm" variant="outline" onClick={() => onSaveAsset(prompt)}><FolderPlus className="size-4" />加入我的资产</Button>}
                         </div>
                     </div>

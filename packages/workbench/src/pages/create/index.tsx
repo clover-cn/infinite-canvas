@@ -5,7 +5,7 @@ import { aiMediaMetadata } from "@workbench/services/ai-media-provenance";
 import { saveMediaDownload, generatedExportMessage } from "@workbench/services/save-download";
 import mime from "mime";
 import { toast } from "sonner";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 import type { CanvasAssetInput } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -29,7 +29,7 @@ import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
 import { clearWorkOutcome, enterWorkTarget, removeWork } from "@workbench/stores/use-work-status-store";
 import { findGroupModel, officialVoices, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
-import { takeCreateDraft } from "@workbench/services/create/draft";
+import { takeCreateDraft, type PendingCreateRecreate } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
 import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
@@ -85,7 +85,10 @@ export default function CreatePage() {
     const [pickedType, setType] = useState<CreateMode>(defaultType);
     const type = !canUseAgent && pickedType === "agent" ? "image" : pickedType;
     const [prompt, setPrompt] = useState("");
+    const [recreateBanner, setRecreateBanner] = useState<PendingCreateRecreate | null>(null);
+    const draftTypeApplied = useRef(false);
     const [loaded, setLoaded] = useState(false);
+    const location = useLocation();
     const [searchParams, setSearchParams] = useSearchParams();
     const sessionParam = searchParams.get("session");
     const promptParam = searchParams.get("prompt");
@@ -154,15 +157,21 @@ export default function CreatePage() {
     useEffect(() => {
         const pending = takeCreateDraft();
         if (!pending) return;
-        if (pending.type) setType(pending.type);
+        if (pending.type) {
+            draftTypeApplied.current = true;
+            setType(pending.type);
+        }
+        if (pending.prompt) setPrompt(pending.prompt);
+        if (pending.runtimeOptions) setRuntimeOptions((current) => ({ ...current, ...pending.runtimeOptions }));
+        if (pending.recreate) setRecreateBanner(pending.recreate);
         if (!pending.files.length) return;
         setReferenceFilesReady(false);
         void addReferenceFiles(pending.files, pageAbort()).finally(() => {
             if (!pageAbort().aborted) setReferenceFilesReady(true);
         });
-        // 首页带入的参考图只消费一次。
+        // 首页或提示词库带入的草稿只消费一次；已在创作页时通过导航切换也能立即生效。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [location.key]);
 
     useEffect(() => {
         if (!loaded) return;
@@ -234,7 +243,8 @@ export default function CreatePage() {
         if (sessionParam || promptParam || runParam) return;
         const id = createSessionId();
         setActiveSessionId(id);
-        if (nativeWorkbench) setType(defaultType);
+        if (nativeWorkbench && !draftTypeApplied.current) setType(defaultType);
+        draftTypeApplied.current = false;
         setSearchParams({ session: id }, { replace: true });
         // 创作页没有指定对话时始终从空白对话开始，不自动打开最近记录。
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -357,6 +367,7 @@ export default function CreatePage() {
     const clearComposer = () => {
         setPrompt("");
         setReferences([]);
+        setRecreateBanner(null);
     };
 
     const generate = () => {
@@ -487,12 +498,14 @@ export default function CreatePage() {
 
     const createSession = () => {
         touched.current = true;
+        draftTypeApplied.current = false;
         preview?.close();
         const id = createSessionId();
         setActiveSessionId(id);
         if (nativeWorkbench) setType(defaultType);
         setPrompt("");
         setReferences([]);
+        setRecreateBanner(null);
         setSearchParams({ session: id }, { replace: true });
     };
 
@@ -582,6 +595,8 @@ export default function CreatePage() {
         onOpenAssets: () => setAssetPickerOpen(true),
         openConfigDialog,
         onStop: agentRunning ? agent.stop : undefined,
+        recreate: recreateBanner,
+        onDismissRecreate: () => setRecreateBanner(null),
     };
     const composer = <CreateComposer {...composerProps} compact={compactCreate} />;
 
