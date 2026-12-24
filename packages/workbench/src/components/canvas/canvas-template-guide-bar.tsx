@@ -5,7 +5,6 @@ import { CanvasNodeType, type CanvasNodeData, type NodeTemplateStep } from "@inf
 import { BUILTIN_SCENE_TEMPLATES, type CanvasSceneTemplate, type SceneTemplateCategory } from "@infinite-canvas/shared/canvas/templates";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { useCanvasProjects, useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 
 export type GuidedCanvasStep = {
     node: CanvasNodeData;
@@ -276,12 +275,10 @@ export function CanvasEmptyTemplates({
     onApplyTemplate,
     onUploadMedia,
 }: {
-    onApplyTemplate: (template: CanvasSceneTemplate | CanvasProject) => void;
+    onApplyTemplate: (template: CanvasSceneTemplate) => void;
     onUploadMedia: () => void;
 }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const templates = useCanvasProjects(true);
-    const deleting = useCanvasStore(state => state.projectDeletions);
 
     return (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-4 pb-24 pt-14">
@@ -291,12 +288,6 @@ export function CanvasEmptyTemplates({
                     <p className="mt-1 text-xs opacity-55">双击画布任意位置或直接拖入图片，也可选择引导式场景模板一步步出片</p>
                 </div>
 
-                {templates.length > 0 && <div className="thin-scrollbar mb-3 flex items-center gap-2 overflow-x-auto pb-1 text-sm" style={{ color: theme.node.text }}>
-                    <span className="shrink-0 text-xs opacity-65">我的模板</span>
-                    {templates.map(template => <button key={template.id} type="button" disabled={!!deleting[template.id]}
-                        className="max-w-52 shrink-0 truncate rounded-lg px-3 py-2 hover:bg-black/5 disabled:opacity-40 dark:hover:bg-white/10"
-                        title={template.title} onClick={() => onApplyTemplate(template)}>{template.title}</button>)}
-                </div>}
                 <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                     {BUILTIN_SCENE_TEMPLATES.map((template) => {
                         const accent = EMPTY_TEMPLATE_ACCENT[template.category];

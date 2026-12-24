@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import {
     ArrowUpRight,
+    Bookmark,
     ChevronDown,
     ChevronUp,
     Download,
@@ -29,6 +30,7 @@ import { ArchivePublishError, importProjectArchive } from "@workbench/lib/canvas
 import { createProjectFromTemplate } from "@workbench/lib/canvas/template-actions";
 import { CanvasDeleteProjectsDialog } from "@workbench/components/canvas/canvas-delete-projects-dialog";
 import { CanvasProjectCard, ProjectGraphPreview } from "@workbench/components/canvas/canvas-project-card";
+import { getNodeSpec } from "@workbench/constant/canvas";
 import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
 import { useCanvasProjects, useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
@@ -40,6 +42,8 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import "./canvas-library.css";
 
 type CanvasSort = "updated" | "name" | "nodes";
+
+const templateCard = "group flex min-h-40 min-w-0 w-full flex-col rounded-2xl border border-border/75 bg-card/90 p-3.5 text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-200 hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-card hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 dark:hover:shadow-[0_10px_24px_rgba(0,0,0,0.28)]";
 
 const TEMPLATE_ACCENT: Record<SceneTemplateCategory, { iconBg: string; iconColor: string }> = {
     "电商视觉": { iconBg: "bg-amber-500/12", iconColor: "text-amber-600 dark:text-amber-400" },
@@ -72,7 +76,6 @@ export default function CanvasPage() {
     const [sort, setSort] = useState<CanvasSort>("updated");
     const [selectMode, setSelectMode] = useState(false);
     const [applyingTemplateId, setApplyingTemplateId] = useState<string | null>(null);
-    const [templatesExpanded, setTemplatesExpanded] = useState(true);
 
     const sharedProjectLabels = useMemo(() => {
         const names = new Map((syncStatus.cloudWorkspaces ?? []).map((ws) => [ws.id, ws.name]));
@@ -294,91 +297,85 @@ export default function CanvasPage() {
                     ) : null}
                 </header>
 
-                {templates.length > 0 && <section aria-labelledby="personal-templates" className="min-w-0 space-y-3">
-                    <div className="flex items-baseline gap-2">
-                        <h2 id="personal-templates" className="text-sm font-semibold">我的模板</h2>
-                        <span className="text-xs text-muted-foreground">选择模板新建画布</span>
-                    </div>
-                    <div className="thin-scrollbar flex gap-3 overflow-x-auto pb-1">
-                        {templates.map(template => (
-                            <div key={template.id} className="flex w-72 shrink-0 items-center gap-1 rounded-xl border border-border/75 bg-card/90 pr-2">
-                                <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-xl p-2 text-left hover:bg-accent disabled:opacity-60"
-                                    disabled={!!applyingTemplateId || !!deleting[template.id]} onClick={() => void createFromTemplate(template)}>
-                                    <span className="h-14 w-20 shrink-0"><ProjectGraphPreview project={template} /></span>
-                                    <span className="min-w-0">
-                                        <span className="block truncate text-sm font-medium">{template.title}</span>
-                                        <span className="text-xs text-muted-foreground">
-                                            {applyingTemplateId === template.id ? "正在套用…" : deleting[template.id] === "error" ? "删除失败，请重试" : saves[template.id] === "error" ? "模板未保存" : `${template.nodes.length} 个节点 · ${template.connections.length} 条连线`}
+                {templates.length > 0 && (
+                    <TemplateSection id="personal-templates" title="我的模板" hint="选择模板新建画布" icon={Bookmark}>
+                        {templates.map(template => {
+                            const busy = applyingTemplateId === template.id;
+                            const status = deleting[template.id] === "pending" ? "正在删除…" : deleting[template.id] === "error" ? "删除失败，请重试" : saves[template.id] === "error" ? "模板未保存" : "";
+                            return <div key={template.id} className="group/personal relative min-w-0">
+                                <button type="button" className={cn(templateCard, "h-full")} disabled={!hydrated || !!applyingTemplateId || !!deleting[template.id]}
+                                    aria-busy={busy} onClick={() => void createFromTemplate(template)}>
+                                    <span className="flex w-full items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <span className="grid size-6 place-items-center rounded-lg bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
+                                                <Bookmark className="size-3.5" />
+                                            </span>
+                                            个人模板
+                                        </span>
+                                        <span className="inline-flex items-center gap-1 text-[11px]">
+                                            <span className="rounded-full bg-muted/90 px-2 py-0.5">{template.nodes.length} 个节点</span>
+                                            <ArrowUpRight className="size-3.5 opacity-0 transition group-hover:opacity-80 group-focus-visible:opacity-80" />
                                         </span>
                                     </span>
+                                    <span className="mt-2.5 flex w-full items-center gap-1.5 text-sm font-semibold">
+                                        {busy && <LoaderCircle className="size-3.5 shrink-0 animate-spin" />}
+                                        <span className="truncate" title={template.title}>{template.title}</span>
+                                    </span>
+                                    <span className="mt-1 flex w-full items-center gap-2">
+                                        <span className="line-clamp-2 min-w-0 flex-1 text-xs leading-5 text-muted-foreground">{nodeSummary(template)}</span>
+                                        <span className="h-10 w-20 shrink-0"><ProjectGraphPreview project={template} /></span>
+                                    </span>
+                                    <span className={cn("mt-auto w-full truncate pr-8 pt-3 text-[11px] text-muted-foreground/80", status && "text-destructive")} role="status">
+                                        {status || `${template.connections.length} 条连线 · ${new Date(template.updatedAt).toLocaleDateString("zh-CN")} 保存`}
+                                    </span>
                                 </button>
-                                <Button variant="ghost" size="icon-sm" title="删除模板" aria-label={`删除模板 ${template.title}`} onClick={() => setDeleteIds([template.id])} disabled={deleting[template.id] === "pending"}>
+                                <Button variant="ghost" size="icon-sm" className="absolute right-2 bottom-1.5 text-muted-foreground opacity-0 transition-opacity group-hover/personal:opacity-100 group-focus-within/personal:opacity-100 hover:text-destructive [@media(any-pointer:coarse)]:opacity-100"
+                                    title="删除模板" aria-label={`删除模板 ${template.title}`} onClick={() => setDeleteIds([template.id])} disabled={deleting[template.id] === "pending" || busy}>
                                     <Trash2 className="size-3.5" />
                                 </Button>
-                            </div>
-                        ))}
-                    </div>
-                </section>}
+                            </div>;
+                        })}
+                    </TemplateSection>
+                )}
 
                 {/* 引导式场景模板精选区 */}
-                <section aria-labelledby="canvas-scene-templates" className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                            <LayoutTemplate className="size-4 shrink-0 text-muted-foreground" />
-                            <h2 id="canvas-scene-templates" className="text-sm font-semibold text-foreground">引导式场景模板</h2>
-                            <span className="hidden truncate text-xs text-muted-foreground sm:inline">点开即按步骤引导解锁，新手也能直接出大片</span>
-                        </div>
-                        {projects.length > 0 ? (
+                <TemplateSection id="canvas-scene-templates" title="引导式场景模板" hint="点开即按步骤引导解锁，新手也能直接出大片" icon={LayoutTemplate} collapsible={projects.length > 0}>
+                    {BUILTIN_SCENE_TEMPLATES.map((template) => {
+                        const busy = applyingTemplateId === template.id;
+                        const accent = TEMPLATE_ACCENT[template.category];
+                        return (
                             <button
+                                key={template.id}
                                 type="button"
-                                className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
-                                onClick={() => setTemplatesExpanded((open) => !open)}
+                                disabled={!hydrated || Boolean(applyingTemplateId)}
+                                aria-busy={busy}
+                                onClick={() => void createFromTemplate(template)}
+                                className={templateCard}
                             >
-                                <span>{templatesExpanded ? "收起" : "展开"}</span>
-                                {templatesExpanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                                        <span className={cn("grid size-6 place-items-center rounded-lg", accent.iconBg, accent.iconColor)}>
+                                            <TemplateCategoryIcon category={template.category} />
+                                        </span>
+                                        <span>{template.category}</span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                                        <span className="rounded-full bg-muted/90 px-2 py-0.5">{`${template.nodes.length} 步引导`}</span>
+                                        <ArrowUpRight className="size-3.5 opacity-0 transition group-hover:opacity-80 group-focus-visible:opacity-80" />
+                                    </span>
+                                </div>
+                                <div className="mt-2.5 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                                    {busy ? <LoaderCircle className="size-3.5 shrink-0 animate-spin" /> : null}
+                                    <span className="truncate">{template.title}</span>
+                                </div>
+                                <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{template.summary}</p>
+                                <div className="mt-auto truncate pt-3 text-[11px] text-muted-foreground/80">
+                                    {template.flowSteps.join("  →  ")}
+                                </div>
                             </button>
-                        ) : null}
-                    </div>
-                    {(templatesExpanded || !projects.length) ? (
-                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-                            {BUILTIN_SCENE_TEMPLATES.map((template) => {
-                                const busy = applyingTemplateId === template.id;
-                                const accent = TEMPLATE_ACCENT[template.category];
-                                return (
-                                    <button
-                                        key={template.id}
-                                        type="button"
-                                        disabled={!hydrated || Boolean(applyingTemplateId)}
-                                        aria-busy={busy}
-                                        onClick={() => void createFromTemplate(template)}
-                                        className="group flex flex-col rounded-2xl border border-border/75 bg-card/90 p-3.5 text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-200 hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-card hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] disabled:opacity-60 dark:hover:shadow-[0_10px_24px_rgba(0,0,0,0.28)]"
-                                    >
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                                                <span className={cn("grid size-6 place-items-center rounded-lg", accent.iconBg, accent.iconColor)}>
-                                                    <TemplateCategoryIcon category={template.category} />
-                                                </span>
-                                                <span>{template.category}</span>
-                                            </span>
-                                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                                                <span className="rounded-full bg-muted/90 px-2 py-0.5">{`${template.nodes.length} 步引导`}</span>
-                                                <ArrowUpRight className="size-3.5 opacity-0 transition group-hover:opacity-80" />
-                                            </span>
-                                        </div>
-                                        <div className="mt-2.5 flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                                            {busy ? <LoaderCircle className="size-3.5 shrink-0 animate-spin" /> : null}
-                                            <span className="truncate">{template.title}</span>
-                                        </div>
-                                        <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{template.summary}</p>
-                                        <div className="mt-auto truncate pt-3 text-[11px] text-muted-foreground/80">
-                                            {template.flowSteps.join("  →  ")}
-                                        </div>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    ) : null}
-                </section>
+                        );
+                    })}
+                </TemplateSection>
 
                 {/* 批量操作条：仅在选择模式或已勾选画布时展示 */}
                 {showBatchBar && visibleProjects.length > 0 ? (
@@ -470,6 +467,34 @@ export default function CanvasPage() {
             <CanvasDeleteProjectsDialog sharedProjectLabels={sharedProjectLabels} />
         </main>
     );
+}
+
+function nodeSummary(template: CanvasProject) {
+    const counts = new Map<string, number>();
+    for (const node of template.nodes) counts.set(node.type, (counts.get(node.type) ?? 0) + 1);
+    return [...counts].map(([type, count]) => `${getNodeSpec(type).title} × ${count}`).join(" · ");
+}
+
+function TemplateSection({ id, title, hint, icon: Icon, collapsible = true, children }: {
+    id: string; title: string; hint: string; icon: typeof LayoutTemplate; collapsible?: boolean; children: ReactNode;
+}) {
+    const [expanded, setExpanded] = useState(true);
+    return <section aria-labelledby={id} className="min-w-0 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+                <Icon className="size-4 shrink-0 text-muted-foreground" />
+                <h2 id={id} className="shrink-0 text-sm font-semibold text-foreground">{title}</h2>
+                <span className="hidden truncate text-xs text-muted-foreground sm:inline">{hint}</span>
+            </div>
+            {collapsible && <button type="button" aria-expanded={expanded} aria-label={`${expanded ? "收起" : "展开"}${title}`}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition hover:bg-accent hover:text-accent-foreground"
+                onClick={() => setExpanded(open => !open)}>
+                {expanded ? "收起" : "展开"}
+                {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+            </button>}
+        </div>
+        {(expanded || !collapsible) && <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">{children}</div>}
+    </section>;
 }
 
 function TemplateCategoryIcon({ category }: { category: SceneTemplateCategory }) {

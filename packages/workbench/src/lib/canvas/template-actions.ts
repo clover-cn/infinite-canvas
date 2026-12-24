@@ -40,19 +40,12 @@ export async function saveSceneTemplate(projectId: string, title: string, keepIm
     await store.flush(id);
 }
 
-export function templateGraph(template: CanvasSceneTemplate | CanvasProject) {
-    if ("schemaVersion" in template) {
-        // 新画布有独立的项目标识，保留图内标识以维持分组、提示词引用和插件节点关系。
-        return { nodes: template.nodes.map(cloneNodeForCopy), connections: template.connections };
-    }
-    return materializeSceneTemplate(template, () => nanoid(8));
-}
-
 /** 基于场景模板新建画布项目并等待落盘，自动计算全览居中视口。 */
 export async function createProjectFromTemplate(template: CanvasSceneTemplate | CanvasProject) {
     const store = useCanvasStore.getState();
     if (!store.hydrated) throw new PluginError("PLUGIN_OPERATION_FAILED");
-    const { nodes, connections } = templateGraph(template);
+    // 个人模板在新项目中保留图内标识，以维持分组和提示词引用。
+    const { nodes, connections } = "schemaVersion" in template ? template : materializeSceneTemplate(template, () => nanoid(8));
     const width = typeof window !== "undefined" ? Math.max(640, window.innerWidth - 80) : 1280;
     const height = typeof window !== "undefined" ? Math.max(480, window.innerHeight - 120) : 800;
     const viewport = fitNodesViewport(nodes, width, height);

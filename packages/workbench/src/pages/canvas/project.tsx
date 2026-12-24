@@ -9,8 +9,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { ChevronDown, ChevronUp, Group, LoaderCircle, Video } from "lucide-react";
 import mime from "mime";
 
-import { fitNodesViewport, isTemplateStepCompleted } from "@infinite-canvas/shared/canvas/templates";
-import { templateGraph } from "@workbench/lib/canvas/template-actions";
+import { isTemplateStepCompleted, materializeSceneTemplate } from "@infinite-canvas/shared/canvas/templates";
 import { SaveTemplateDialog } from "@workbench/components/canvas/save-template-dialog";
 import { CanvasEmptyTemplates, CanvasTemplateGuideBar, type GuidedCanvasStep } from "@workbench/components/canvas/canvas-template-guide-bar";
 
@@ -1486,14 +1485,13 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 {nodes.length === 0 && !nodeCreatePosition && !pendingConnectionCreate && !referencePickerNodeId ? (
                     <CanvasEmptyTemplates
                         onApplyTemplate={(template) => {
-                            const built = templateGraph(template);
+                            const built = materializeSceneTemplate(template, () => nanoid(8));
                             const ops: CanvasDocumentOp[] = [
                                 ...built.nodes.map((node) => ({ type: "add_node" as const, node })),
                                 ...built.connections.map((connection) => ({ type: "connect_nodes" as const, connection })),
                             ];
-                            const viewport = "schemaVersion" in template ? fitNodesViewport(built.nodes, size.width, size.height) : undefined;
                             try {
-                                session.transact(ops, { source: { kind: "ui" }, viewport, selection: { nodeIds: [], connectionId: null } });
+                                session.transact(ops, { source: { kind: "ui" }, selection: { nodeIds: [], connectionId: null } });
                             } catch (error) {
                                 console.error("[canvas] apply empty template", error);
                                 toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
