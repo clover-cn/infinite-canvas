@@ -16,3 +16,12 @@
 开发单个工作台插件可运行其目录的 `pnpm dev`。在仓库根目录运行 `pnpm build:node-plugins` 可以一起构建多格式渲染器和全景两个节点插件。[手动打包工作流](../.github/workflows/publish-plugins.yml) 分别提供各个正式 npm 包和最小插件模板。
 
 在本地预览导演台和 WebDAV 同步，运行 `pnpm --filter canvas-plugin-director-desk --filter canvas-plugin-webdav-sync run build`，刷新开发工作台，再到「设置 → 插件」分别启用。
+
+
+构建与打包：
+
+```bash
+# 示例：构建图像工具插件
+pnpm --dir plugins/image-tools build
+pnpm --dir plugins/image-tools pack
+```
