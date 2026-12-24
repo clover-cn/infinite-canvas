@@ -63,7 +63,8 @@ export default function ShareImageDialog({ session, selection, mode, close }: {
     }, [loaded, nodes, layout, graph, theme, mode, gap, radius, background, caption, labels]);
     useEffect(() => {
         if (!sheet || !preview.current) return;
-        paintSheet(preview.current, sheet, Math.min(1, 1200 / Math.max(sheet.width, sheet.height)));
+        void paintSheet(preview.current, sheet, Math.min(1, 1200 / Math.max(sheet.width, sheet.height)))
+            .catch(() => setError("无法绘制预览，请检查布局和尺寸。"));
     }, [sheet]);
     const scale = Number(resolution) * (nodes === images ? 1 : 2);
     async function download() {
@@ -73,7 +74,7 @@ export default function ShareImageDialog({ session, selection, mode, close }: {
         setError("");
         try {
             const canvas = document.createElement("canvas");
-            paintSheet(canvas, sheet, scale);
+            await paintSheet(canvas, sheet, scale, signal);
             const saved = await saveMediaDownload("images", undefined, () => pngBlob(canvas), nodes === images ? "拼图.png" : "画布工作流.png", signal, { kind: "image", contentId: sources.contentId });
             if (signal.aborted) return;
             if (saved) toast.success("文件已保存到「下载／星序画布」。", workbenchMessageOptions.success);

@@ -22,11 +22,11 @@ function Preview({ item, mode }: { item: CanvasMilestone; mode: CanvasBackground
     useEffect(() => {
         const controller = new AbortController();
         const { signal } = controller;
-        void readPictures(item.nodes, signal).then(({ pictures }) => {
+        void readPictures(item.nodes, signal).then(async ({ pictures }) => {
             if (!canvas.current || signal.aborted) return;
             const sheet = workflow(item, pictures, theme, mode);
-            paintSheet(canvas.current, sheet, Math.min(960 / sheet.width, 560 / sheet.height));
-            setStatus("");
+            await paintSheet(canvas.current, sheet, Math.min(960 / sheet.width, 560 / sheet.height));
+            if (!signal.aborted) setStatus("");
         }).catch(() => {
             if (!signal.aborted) setStatus("无法预览，请检查原始素材是否可用。");
         }).finally(() => controller.abort());

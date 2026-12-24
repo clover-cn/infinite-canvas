@@ -9,16 +9,13 @@ import type { CanvasBackgroundMode, CanvasTheme } from "../canvas-theme";
 import { captureVideoFrame } from "./canvas-video-frame";
 
 export type SheetLayout = "grid" | "row" | "column" | "workflow";
-type Picture = HTMLCanvasElement | ImageBitmap;
+type Picture = { width: number; height: number; preview: HTMLCanvasElement; original?: Blob };
 type Context = CanvasRenderingContext2D;
 
 export async function readPictures(nodes: CanvasNodeData[], signal: AbortSignal) {
     const pictures = new Map<string, Picture>();
     let contentId: string | undefined;
-    signal.addEventListener("abort", () => {
-        for (const source of pictures.values()) if (source instanceof ImageBitmap) source.close();
-        pictures.clear();
-    }, { once: true });
+    signal.addEventListener("abort", () => pictures.clear(), { once: true });
     for (const node of nodes) {
         signal.throwIfAborted();
         const meta = node.metadata;
@@ -27,7 +24,7 @@ export async function readPictures(nodes: CanvasNodeData[], signal: AbortSignal)
             canvas.width = SKETCH_WIDTH;
             canvas.height = SKETCH_HEIGHT;
             renderSketchCanvas(canvas, meta.sketchStrokes, meta.sketchBackground ?? "white");
-            pictures.set(node.id, canvas);
+            pictures.set(node.id, { width: canvas.width, height: canvas.height, preview: canvas });
             continue;
         }
         const video = node.type === "video";
@@ -36,29 +33,45 @@ export async function readPictures(nodes: CanvasNodeData[], signal: AbortSignal)
         const media = { kind: video ? "video" : "image", storageKey: item.storageKey, url: item.content };
         if (requiresGeneratedExport()) contentId ??= canvasAiContentId(node, media) ?? await resolveStoredAiContentId(media, signal);
         const blob = video ? await captureVideoFrame(media, "first", 0, signal) : await readImageBlob(media.storageKey, media.url, { signal });
+        // 预览只保留缩略图和压缩原件，导出时逐张解码，避免常驻整组原图像素。
         const picture = await createImageBitmap(blob);
-        if (signal.aborted) picture.close();
-        signal.throwIfAborted();
-        pictures.set(node.id, picture);
+        try {
+            signal.throwIfAborted();
+            const { width, height } = picture;
+            const scale = Math.min(1, 1200 / Math.sqrt(nodes.length) / Math.max(width, height));
+            const preview = document.createElement("canvas");
+            preview.width = Math.ceil(width * scale);
+            preview.height = Math.ceil(height * scale);
+            preview.getContext("2d")!.drawImage(picture, 0, 0, preview.width, preview.height);
+            pictures.set(node.id, { width, height, preview, original: blob });
+        } finally {
+            picture.close();
+        }
     }
     return { pictures, contentId };
 }
 
-function drawPicture(ctx: Context, source: Picture, x: number, y: number, width: number, height: number, radius: number) {
+async function drawPicture(ctx: Context, source: Picture, x: number, y: number, width: number, height: number, radius: number, exportSignal?: AbortSignal) {
     const k = Math.min(width / source.width, height / source.height);
     const w = source.width * k, h = source.height * k;
     const left = x + (width - w) / 2, top = y + (height - h) / 2;
+    exportSignal?.throwIfAborted();
+    const bitmap = exportSignal && source.original ? await createImageBitmap(source.original) : undefined;
     ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(left, top, w, h, radius);
-    ctx.clip();
-    ctx.drawImage(source, left, top, w, h);
-    ctx.restore();
+    try {
+        exportSignal?.throwIfAborted();
+        ctx.beginPath();
+        ctx.roundRect(left, top, w, h, radius);
+        ctx.clip();
+        ctx.drawImage(bitmap ?? source.preview, left, top, w, h);
+    } finally {
+        bitmap?.close();
+        ctx.restore();
+    }
 }
 
 export function collage(nodes: CanvasNodeData[], pictures: Map<string, Picture>, layout: SheetLayout, gap: number, radius: number, background: string, labels?: string[]) {
     const cols = layout === "column" ? 1 : layout === "row" ? nodes.length : Math.min(3, nodes.length);
-    const rows = Math.ceil(nodes.length / cols);
     const tile = 1024, caption = labels ? 88 : 0;
     const frames = nodes.map(node => {
         const image = pictures.get(node.id)!;
@@ -67,7 +80,7 @@ export function collage(nodes: CanvasNodeData[], pictures: Map<string, Picture>,
     });
     const width = frames.slice(0, cols).reduce((sum, frame) => sum + frame.w + gap, gap);
     const height = frames.reduce((sum, frame, i) => i % cols ? sum : sum + frame.h + caption + gap, gap);
-    return { width, height, draw(ctx: Context) {
+    return { width, height, async draw(ctx: Context, exportSignal?: AbortSignal) {
         ctx.fillStyle = background;
         ctx.fillRect(0, 0, width, height);
         const [r, g, b] = [1, 3, 5].map(i => parseInt(background.slice(i, i + 2), 16));
@@ -75,15 +88,15 @@ export function collage(nodes: CanvasNodeData[], pictures: Map<string, Picture>,
         ctx.textAlign = "center";
         ctx.font = "500 40px sans-serif";
         let x = gap, y = gap;
-        frames.forEach(({ image, w, h }, i) => {
-            drawPicture(ctx, image, x, y, w, h, radius);
+        for (const [i, { image, w, h }] of frames.entries()) {
+            await drawPicture(ctx, image, x, y, w, h, radius, exportSignal);
             if (labels) ctx.fillText(labels[i], x + w / 2, y + h + 56, w);
             x += w + gap;
             if ((i + 1) % cols === 0) {
                 x = gap;
                 y += h + caption + gap;
             }
-        });
+        }
     } };
 }
 
@@ -120,7 +133,7 @@ export function workflow({ nodes, connections }: CanvasGraph, pictures: Map<stri
     });
     const left = bounds.left - 64, top = bounds.top - 64;
     const width = bounds.right - left + 64, height = bounds.bottom - top + 64;
-    return { width, height, draw(ctx: Context) {
+    return { width, height, async draw(ctx: Context, exportSignal?: AbortSignal) {
         const probe = document.createElement("span");
         document.body.append(probe);
         function color(value: string) {
@@ -171,7 +184,7 @@ export function workflow({ nodes, connections }: CanvasGraph, pictures: Map<stri
             ctx.clip();
             const picture = pictures.get(node.id);
             ctx.fillStyle = text;
-            if (picture) drawPicture(ctx, picture, 0, 0, w, h, 0);
+            if (picture) await drawPicture(ctx, picture, 0, 0, w, h, 0, exportSignal);
             else if (node.type !== "group") {
                 const body = node.type === "text" ? m?.content : node.type === "audio" ? "音频" : "";
                 drawText(ctx, body || node.title, w, h, m?.fontSize || 18);
@@ -181,12 +194,12 @@ export function workflow({ nodes, connections }: CanvasGraph, pictures: Map<stri
     } };
 }
 
-export function paintSheet(canvas: HTMLCanvasElement, sheet: ReturnType<typeof workflow>, scale: number) {
+export async function paintSheet(canvas: HTMLCanvasElement, sheet: ReturnType<typeof workflow>, scale: number, exportSignal?: AbortSignal) {
     canvas.width = Math.ceil(sheet.width * scale);
     canvas.height = Math.ceil(sheet.height * scale);
     const ctx = canvas.getContext("2d");
     if (!ctx || !canvas.width || !canvas.height || canvas.width !== Math.ceil(sheet.width * scale) || canvas.height !== Math.ceil(sheet.height * scale)) throw new Error("无法创建图片");
     ctx.scale(scale, scale);
     ctx.imageSmoothingQuality = "high";
-    sheet.draw(ctx);
+    await sheet.draw(ctx, exportSignal);
 }
