@@ -1,6 +1,6 @@
 import { archiveThreadSchema, chatImageKeys } from "./chat.js";
 import { canvasDocumentSchema, pluginStandaloneWorkSchema, type CanvasNodeData } from "./canvas/schema/canvas.js";
-import { canvasNodeMedia, canvasVideoDraftMedia } from "./canvas/ops/archive-resources.js";
+import { canvasDocumentNodes, canvasNodeMedia, canvasVideoDraftMedia } from "./canvas/ops/archive-resources.js";
 import { extensionIdSchema } from "./plugins.js";
 import { StorageError } from "./storage-data.js";
 import { pluginSyncSnapshotSchema, pluginSyncStoragePrefix } from "./sync-data.js";
@@ -17,7 +17,7 @@ export type StorageReference = {
 };
 
 export function projectMediaResources(doc: { readonly nodes: readonly CanvasNodeData[]; readonly videoEditDrafts?: readonly { readonly assets: readonly { readonly storageKey?: string }[]; readonly exports?: readonly { readonly storageKey?: string }[] }[] }) {
-    const candidates = [...canvasNodeMedia(doc.nodes), ...canvasVideoDraftMedia(doc as never)];
+    const candidates = [...canvasNodeMedia(canvasDocumentNodes(doc)), ...canvasVideoDraftMedia(doc as never)];
     return [...new Map(candidates.map(resource => [archiveResourceId(resource), resource])).values()];
 }
 

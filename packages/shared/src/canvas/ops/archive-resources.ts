@@ -53,9 +53,13 @@ export function canvasVideoDraftMedia(doc: Pick<CanvasDocument, "videoEditDrafts
     return resources;
 }
 
+export function canvasDocumentNodes(doc: { readonly nodes: readonly CanvasNodeData[]; readonly milestones?: readonly { readonly nodes: readonly CanvasNodeData[] }[] }) {
+    return doc.milestones?.length ? [...doc.nodes, ...doc.milestones.flatMap(item => item.nodes)] : doc.nodes;
+}
+
 export function mapCanvasResources<T extends CanvasDocument>(doc: T, map: MapResource, requireFiles = true): T {
     const result = structuredClone(doc);
-    for (const node of result.nodes) {
+    for (const node of canvasDocumentNodes(result)) {
         const meta = node.metadata;
         if (!meta) continue;
         const kind = node.type === CanvasNodeType.Sketch ? "image" : builtinTypes.has(node.type) ? node.type : meta.mediaKind;

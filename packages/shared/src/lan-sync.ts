@@ -3,7 +3,7 @@ import { z } from "zod";
 import { canvasDocumentSchema } from "./canvas/schema/canvas.js";
 import { assetLibrarySchema, assetResources, generationResources, portableGenerationRecord } from "./sync-records.js";
 import { archiveThreadSchema, chatImageKeys } from "./chat.js";
-import { canvasNodeMedia } from "./canvas/ops/archive-resources.js";
+import { canvasDocumentNodes, canvasNodeMedia } from "./canvas/ops/archive-resources.js";
 import { serializeCanvasDocument, serializeStorageData, StorageError } from "./storage-data.js";
 import { channelsSchema } from "./channels.js";
 import { audioReferenceModes, modelCapabilities } from "./models.js";
@@ -197,7 +197,7 @@ export function portableLanValue(collection: LanSyncCollection, key: string, val
 export function lanMediaReferences(collection: LanSyncCollection, value: unknown): LanSyncMedia[] {
     if (collection === "scripts" || collection === "channels" || collection === "appPreferences") return [];
     if (!object(value)) return [];
-    if (collection === "projects") return canvasNodeMedia(canvasDocumentSchema.parse(value).nodes)
+    if (collection === "projects") return canvasNodeMedia(canvasDocumentNodes(canvasDocumentSchema.parse(value)))
         .filter((resource): resource is LanSyncMedia => resource.collection === "images" || resource.collection === "media");
     if (collection === "library") return assetLibrarySchema.parse(value).state.assets.flatMap(assetResources);
     if (collection === "chats") return [...chatImageKeys(archiveThreadSchema.parse(value))].map((key) => ({ collection: "images", key }));

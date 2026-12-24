@@ -51,8 +51,8 @@ const canvas: Domain<CanvasDocument> = {
     portable(value) {
         const parsed = canvasDocumentSchema.safeParse(value);
         if (!parsed.success) throw new StorageError("STORAGE_INVALID");
-        const { schemaVersion, id, title, createdAt, updatedAt, nodes, connections, pluginDomains } = value as CanvasDocument;
-        const document = { schemaVersion, id, title, createdAt, updatedAt, nodes: nodes.map(cloneNodeForCopy), connections, ...(pluginDomains && { pluginDomains }) };
+        const { schemaVersion, id, title, createdAt, updatedAt, nodes, connections, pluginDomains, milestones } = value as CanvasDocument;
+        const document = { schemaVersion, id, title, createdAt, updatedAt, nodes: nodes.map(cloneNodeForCopy), connections, ...(pluginDomains && { pluginDomains }), ...(milestones && { milestones }) };
         applyOps({ nodes: [], connections: [] }, [{ type: "replace_graph", graph: document }]);
         return mapCanvasResources(document, (ref) => ref.key);
     },

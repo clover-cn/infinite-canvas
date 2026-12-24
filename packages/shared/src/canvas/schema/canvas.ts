@@ -142,6 +142,11 @@ export const connectionSchema = z.object({ id: z.string(), fromNodeId: z.string(
 export type CanvasConnection = z.infer<typeof connectionSchema>;
 export const canvasGraphSchema = z.object({ nodes: z.array(canvasNodeSchema), connections: z.array(connectionSchema) });
 export type CanvasGraph = z.infer<typeof canvasGraphSchema>;
+export const canvasMilestoneSchema = canvasGraphSchema.extend({
+    id: z.string(), title: z.string(), createdAt: z.string(),
+    viewport: positionSchema.extend({ k: z.number().finite().positive() }),
+});
+export type CanvasMilestone = z.infer<typeof canvasMilestoneSchema>;
 // 校验 JSON 形状，但保留插件的原始键，包括 JSON 中合法的 __proto__。
 export const pluginProjectValueSchema = z.custom<PluginJsonValue>((value) => pluginJsonSchema.safeParse(value).success);
 export const pluginProjectResourceSchema = z.object({ slot: z.string().min(1), collection: z.literal("plugin-files"), owner: z.string().min(1), key: z.string().min(1), sha256: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
@@ -160,6 +165,7 @@ export const pluginStandaloneWorkSchema = z.object({
 }).strict();
 export type PluginStandaloneWork = z.infer<typeof pluginStandaloneWorkSchema>;
 export const canvasDocumentSchema = canvasGraphSchema.extend({
+    milestones: z.array(canvasMilestoneSchema).optional(),
     schemaVersion: z.literal(1), id: z.string(), title: z.string(), createdAt: z.string(), updatedAt: z.string(),
     pluginDomains: pluginDomainsSchema.optional(),
     videoEditDrafts: z.array(videoEditDraftSchema).optional(),
