@@ -9,7 +9,9 @@ import { useNavigate, useParams } from "react-router-dom";
 import { ChevronDown, ChevronUp, Group, LoaderCircle, Video } from "lucide-react";
 import mime from "mime";
 
-import { isTemplateStepCompleted, materializeSceneTemplate } from "@infinite-canvas/shared/canvas/templates";
+import { fitNodesViewport, isTemplateStepCompleted } from "@infinite-canvas/shared/canvas/templates";
+import { templateGraph } from "@workbench/lib/canvas/template-actions";
+import { SaveTemplateDialog } from "@workbench/components/canvas/save-template-dialog";
 import { CanvasEmptyTemplates, CanvasTemplateGuideBar, type GuidedCanvasStep } from "@workbench/components/canvas/canvas-template-guide-bar";
 
 import { useConfigStore } from "@workbench/stores/use-config-store";
@@ -151,7 +153,7 @@ export default function CanvasPage() {
     useEffect(() => {
         if (!shellPainted || !hydrated || deletionStatus) return;
         const project = useCanvasStore.getState().openProject(projectId);
-        if (!project) { navigate("/canvas", { replace: true }); return; }
+        if (!project || project.sceneTemplate) { navigate("/canvas", { replace: true }); return; }
         // 外部同步重载或协同连接中不重置生成中节点，避免把其他设备正在生成的节点误判为刷新中断并写回覆盖。
         const isExternalReload = openedRef.current?.projectId === projectId && openedRef.current.reloadVersion !== reloadVersion;
         openedRef.current = { projectId, reloadVersion };
@@ -1484,16 +1486,18 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 {nodes.length === 0 && !nodeCreatePosition && !pendingConnectionCreate && !referencePickerNodeId ? (
                     <CanvasEmptyTemplates
                         onApplyTemplate={(template) => {
-                            const built = materializeSceneTemplate(template, () => nanoid(8));
+                            const built = templateGraph(template);
                             const ops: CanvasDocumentOp[] = [
                                 ...built.nodes.map((node) => ({ type: "add_node" as const, node })),
                                 ...built.connections.map((connection) => ({ type: "connect_nodes" as const, connection })),
                             ];
-                            void session.transact(ops, { source: { kind: "ui" }, selection: { nodeIds: [], connectionId: null } })
-                                .catch((error) => {
-                                    console.error("[canvas] apply empty template", error);
-                                    toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
-                                });
+                            const viewport = "schemaVersion" in template ? fitNodesViewport(built.nodes, size.width, size.height) : undefined;
+                            try {
+                                session.transact(ops, { source: { kind: "ui" }, viewport, selection: { nodeIds: [], connectionId: null } });
+                            } catch (error) {
+                                console.error("[canvas] apply empty template", error);
+                                toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+                            }
                         }}
                         onUploadMedia={() => {
                             void hostActions.canvasOpenMediaPicker({ position: getCanvasCenter() }).catch((error) => {
@@ -1568,6 +1572,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
                 {imageEditors}
                 {videoEditorOverlay}
+                {dialog === "template" && currentProject && <SaveTemplateDialog project={currentProject} close={() => setDialog(undefined)} />}
                 {(dialog === "workflow" || dialog === "selection") && <Suspense fallback={null}><ShareImageDialog session={session} selection={dialog === "selection"} mode={currentProject!.backgroundMode} close={() => setDialog(undefined)} /></Suspense>}
                 {dialog === "milestones" && <Suspense fallback={null}><MilestoneDialog session={session} isGenerating={isGenerating} close={() => setDialog(undefined)} /></Suspense>}
 

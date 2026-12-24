@@ -28,7 +28,7 @@ import { readCloudAvailability } from "@workbench/services/cloud-collaboration";
 import { storage } from "@workbench/services/storage/runtime";
 import { canUseCanvas, isNativeWorkbench } from "@workbench/services/workbench-device";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
-import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { useCanvasProjects } from "@workbench/stores/canvas/use-canvas-store";
 import {
     cancelCloudInvite,
     clearCloudWorkspace,
@@ -87,7 +87,7 @@ type CloudSyncDialogProps = {
 export function CloudSyncDialog({ className, style, open, onOpenChange, onOpenAccount }: CloudSyncDialogProps) {
     const status = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const peerRoute = useSyncExternalStore(subscribeSyncPeer, syncPeerRoute);
-    const projects = useCanvasStore((state) => state.projects);
+    const projects = useCanvasProjects();
     const copyText = useCopyText();
     const native = isNativeWorkbench();
     const showCollaboration = canUseCanvas();

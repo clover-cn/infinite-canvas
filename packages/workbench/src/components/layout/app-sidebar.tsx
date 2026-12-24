@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { deleteProjects, renameProject } from "@workbench/lib/canvas/project-actions";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { useCanvasProjects, useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
 import { clearWorkOutcome, removeWork, useWorkStatusStore } from "@workbench/stores/use-work-status-store";
 import { WorkStatusIndicator } from "./work-status-indicator";
@@ -43,7 +43,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const sessions = canUseAgent ? allSessions : allSessions.filter((session) => !session.agent);
     const hydrated = useCreateSessionStore((state) => state.hydrated);
     const sessionsError = useCreateSessionStore((state) => state.loadError);
-    const projects = useCanvasStore((state) => state.projects);
+    const projects = useCanvasProjects();
     const projectsHydrated = useCanvasStore((state) => state.hydrated);
     const projectsError = useCanvasStore((state) => state.loadError);
     const workStatuses = useWorkStatusStore((state) => state.statuses);
@@ -74,7 +74,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         const conversations = useCreateSessionStore.getState();
         const canvases = useCanvasStore.getState();
         if (syncsConversations && !conversations.sessions.some((session) => canUseAgent || !session.agent)) pending.push("conversations");
-        if (showCanvases && !canvases.projects.length) pending.push("canvases");
+        if (showCanvases && !canvases.projects.some(project => !project.sceneTemplate)) pending.push("canvases");
         setReadingHistory(pending);
 
         let active = true;

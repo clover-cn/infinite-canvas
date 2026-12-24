@@ -26,7 +26,7 @@ import { savePromptAssets } from "@workbench/services/prompt-assets";
 import { stagePromptRecreate } from "@workbench/services/prompt-recreate";
 import { stageCreateDraft } from "@workbench/services/create/draft";
 import { greeting } from "@workbench/lib/greeting";
-import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { useCanvasProjects, useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useConfigStore, useEffectiveConfig } from "@workbench/stores/use-config-store";
 import type { CreateMode } from "@workbench/services/create/logs";
 
@@ -42,7 +42,7 @@ export default function HomePage() {
     const config = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
-    const projects = useCanvasStore((state) => state.projects);
+    const projects = useCanvasProjects();
     const hydrated = useCanvasStore((state) => state.hydrated);
     const [mode, setMode] = useState<HomeMode>("create");
     const canUseAgent = useCreateAgentEnabled();

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useMemo } from "react";
 import { nanoid } from "nanoid";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { canvasDocumentSchema, type CanvasDocument, type PluginProjectDomainRecord } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -595,3 +596,9 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
 }
 
 export const useCanvasStore = createCanvasStore(storage.projects, storage.preferences);
+
+/** 个人模板沿用画布文档的同步与素材引用，列表和最近访问只展示普通画布。 */
+export function useCanvasProjects(templates = false) {
+    const projects = useCanvasStore(state => state.projects);
+    return useMemo(() => projects.filter(project => Boolean(project.sceneTemplate) === templates), [projects, templates]);
+}

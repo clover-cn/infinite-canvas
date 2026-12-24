@@ -28,10 +28,10 @@ import { BUILTIN_SCENE_TEMPLATES, type CanvasSceneTemplate, type SceneTemplateCa
 import { ArchivePublishError, importProjectArchive } from "@workbench/lib/canvas/work-archive";
 import { createProjectFromTemplate } from "@workbench/lib/canvas/template-actions";
 import { CanvasDeleteProjectsDialog } from "@workbench/components/canvas/canvas-delete-projects-dialog";
-import { CanvasProjectCard } from "@workbench/components/canvas/canvas-project-card";
+import { CanvasProjectCard, ProjectGraphPreview } from "@workbench/components/canvas/canvas-project-card";
 import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
-import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { useCanvasProjects, useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@workbench/stores/canvas/use-canvas-ui-store";
 import { useProjectExport } from "@workbench/hooks/use-project-export";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
@@ -59,7 +59,10 @@ export default function CanvasPage() {
     const autoOpenRef = useRef<ScopeBinding | null>(null);
     const [failedAutoScope, setFailedAutoScope] = useState<ScopeBinding | null>(null);
     const hydrated = useCanvasStore((state) => state.hydrated);
-    const projects = useCanvasStore((state) => state.projects);
+    const projects = useCanvasProjects();
+    const templates = useCanvasProjects(true);
+    const deleting = useCanvasStore(state => state.projectDeletions);
+    const saves = useCanvasStore(state => state.saveStatus);
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const syncStatus = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
@@ -123,11 +126,11 @@ export default function CanvasPage() {
     const createAndEnter = useCallback(async () => {
         if (!scope || scope.signal.aborted) return;
         const query = agentQuery;
-        const id = await createProject(`画布 ${useCanvasStore.getState().projects.length + 1}`);
+        const id = await createProject(`画布 ${projects.length + 1}`);
         if (id && !scope.signal.aborted) navigate(`/canvas/${id}${query}`);
-    }, [agentQuery, createProject, navigate, scope]);
+    }, [agentQuery, createProject, navigate, scope, projects.length]);
 
-    const createFromTemplate = useCallback(async (template: CanvasSceneTemplate) => {
+    const createFromTemplate = useCallback(async (template: CanvasSceneTemplate | CanvasProject) => {
         if (!scope || scope.signal.aborted || applyingTemplateId) return;
         setApplyingTemplateId(template.id);
         try {
@@ -160,7 +163,7 @@ export default function CanvasPage() {
         const query = agentQuery;
         void Promise.resolve().then(async () => {
             if (scope.signal.aborted) return;
-            const id = recent ?? await createProject(`画布 ${useCanvasStore.getState().projects.length + 1}`);
+            const id = recent ?? await createProject(`画布 ${projects.length + 1}`);
             if (scope.signal.aborted) return;
             if (id) navigate(`/canvas/${id}${query}`);
             else setFailedAutoScope(scope);
@@ -290,6 +293,32 @@ export default function CanvasPage() {
                         </div>
                     ) : null}
                 </header>
+
+                {templates.length > 0 && <section aria-labelledby="personal-templates" className="min-w-0 space-y-3">
+                    <div className="flex items-baseline gap-2">
+                        <h2 id="personal-templates" className="text-sm font-semibold">我的模板</h2>
+                        <span className="text-xs text-muted-foreground">选择模板新建画布</span>
+                    </div>
+                    <div className="thin-scrollbar flex gap-3 overflow-x-auto pb-1">
+                        {templates.map(template => (
+                            <div key={template.id} className="flex w-72 shrink-0 items-center gap-1 rounded-xl border border-border/75 bg-card/90 pr-2">
+                                <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-xl p-2 text-left hover:bg-accent disabled:opacity-60"
+                                    disabled={!!applyingTemplateId || !!deleting[template.id]} onClick={() => void createFromTemplate(template)}>
+                                    <span className="h-14 w-20 shrink-0"><ProjectGraphPreview project={template} /></span>
+                                    <span className="min-w-0">
+                                        <span className="block truncate text-sm font-medium">{template.title}</span>
+                                        <span className="text-xs text-muted-foreground">
+                                            {applyingTemplateId === template.id ? "正在套用…" : deleting[template.id] === "error" ? "删除失败，请重试" : saves[template.id] === "error" ? "模板未保存" : `${template.nodes.length} 个节点 · ${template.connections.length} 条连线`}
+                                        </span>
+                                    </span>
+                                </button>
+                                <Button variant="ghost" size="icon-sm" title="删除模板" aria-label={`删除模板 ${template.title}`} onClick={() => setDeleteIds([template.id])} disabled={deleting[template.id] === "pending"}>
+                                    <Trash2 className="size-3.5" />
+                                </Button>
+                            </div>
+                        ))}
+                    </div>
+                </section>}
 
                 {/* 引导式场景模板精选区 */}
                 <section aria-labelledby="canvas-scene-templates" className="space-y-3">

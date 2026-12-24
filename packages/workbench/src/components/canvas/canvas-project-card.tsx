@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { Check, Download, LayoutGrid, LoaderCircle, Pencil, Sparkles, Trash2, Users, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Check, Download, LayoutGrid, LayoutTemplate, LoaderCircle, Pencil, Sparkles, Trash2, Users, X } from "lucide-react";
+import { SaveTemplateDialog } from "./save-template-dialog";
 import { useLocation } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -34,6 +35,7 @@ export function CanvasProjectCard({
     selectMode?: boolean;
 }) {
     const exportProjects = useProjectExport();
+    const [savingTemplate, setSavingTemplate] = useState(false);
     const { search } = useLocation();
     const { openingId, openCanvas } = useOpenCanvas();
     const opening = openingId === project.id;
@@ -223,6 +225,11 @@ export function CanvasProjectCard({
                             className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                             onClick={(event) => event.stopPropagation()}
                         >
+                            <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus) || !project.nodes.length}
+                                title="存为模板" aria-label="存为模板" onClick={() => setSavingTemplate(true)}>
+                                <LayoutTemplate className="size-3.5" />
+                            </Button>
+                            {savingTemplate && <SaveTemplateDialog project={project} close={() => setSavingTemplate(false)} />}
                             <Button
                                 variant="ghost"
                                 size="icon-xs"
@@ -289,7 +296,7 @@ function ProjectImageCollage({ urls, title }: { urls: readonly string[]; title: 
 }
 
 /** 暂无图片封面时，按画布真实节点坐标与连线绘制极简迷你拓扑图。 */
-function ProjectGraphPreview({ project }: { project: CanvasProject }) {
+export function ProjectGraphPreview({ project }: { project: CanvasProject }) {
     const view = useMemo(() => {
         const width = 280;
         const height = 158;

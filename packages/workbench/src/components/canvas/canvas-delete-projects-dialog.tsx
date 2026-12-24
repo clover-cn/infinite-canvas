@@ -9,6 +9,7 @@ import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-act
 
 export function CanvasDeleteProjectsDialog({ sharedProjectLabels }: { sharedProjectLabels?: ReadonlyMap<string, string> }) {
     const ids = useCanvasUiStore((state) => state.deleteProjectIds);
+    const template = useCanvasStore(state => ids.length === 1 && state.projects.find(project => project.id === ids[0] && project.sceneTemplate));
     const sharedCount = ids.filter((id) => sharedProjectLabels?.has(id)).length;
     const scope = sharedCount ? [ids.length > sharedCount && `个人空间 ${ids.length - sharedCount} 个`, `协作工作区 ${sharedCount} 个`].filter(Boolean).join("、") : "个人空间";
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
@@ -37,10 +38,12 @@ export function CanvasDeleteProjectsDialog({ sharedProjectLabels }: { sharedProj
                     <button type="button" aria-label="关闭" className="absolute right-3 top-3 grid size-8 cursor-pointer place-items-center rounded text-current/50 hover:bg-muted hover:text-current" onClick={() => setDeleteIds([])}>
                         <X aria-hidden className="size-5" strokeWidth={1.7} />
                     </button>
-                    <AlertDialog.Title className="mb-2 pr-8 text-base font-semibold leading-6">删除画布？</AlertDialog.Title>
-                    <AlertDialog.Description className="text-sm text-stone-500">
-                        {sharedProjectLabels && `涉及${scope}。`}
-                        {failed ? "部分画布尚未删除完成，请重试。" : `将删除 ${ids.length} 个画布，节点、连线和聊天记录也会一起移除。正在进行的聊天将停止。`}
+                    <AlertDialog.Title className="mb-2 pr-8 text-base font-semibold leading-6">{template ? "删除模板？" : "删除画布？"}</AlertDialog.Title>
+                    <AlertDialog.Description className="break-words text-sm text-muted-foreground">
+                        {template ? `将删除「${template.title}」。原画布和已经套用的画布不受影响。` : <>
+                            {sharedProjectLabels && `涉及${scope}。`}
+                            {failed ? "部分画布尚未删除完成，请重试。" : `将删除 ${ids.length} 个画布，节点、连线、版本快照和聊天记录也会一起移除。正在进行的聊天将停止。`}
+                        </>}
                     </AlertDialog.Description>
                     <footer className="mt-3 flex justify-end gap-2">
                         <AlertDialog.Cancel asChild><Button variant="outline" aria-label={deleting || failed ? "关闭" : "取消"}>{deleting || failed ? "关 闭" : "取 消"}</Button></AlertDialog.Cancel>
