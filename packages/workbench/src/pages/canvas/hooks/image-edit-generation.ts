@@ -38,6 +38,7 @@ type ImageEditGeneration = {
 };
 
 type AngleInput = { nodeId: string; params: ImageAngleParams };
+type ExpandInput = import("@workbench/lib/canvas/host-actions").HostActionMap["nodeExpandImage"][0];
 type MaskInput = { nodeId: string } & ImageMaskEditParams;
 
 export function createImageEditCommands(generation: ImageEditGeneration) {
@@ -52,12 +53,13 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         resource.signal.throwIfAborted();
         return { node, resource };
     };
-    const run = async (input: AngleInput | MaskInput, context: CommandContext): Promise<CanvasSnapshot> => {
+    const run = async (input: AngleInput | MaskInput | ExpandInput, context: CommandContext): Promise<CanvasSnapshot> => {
         const { nodeId } = input;
         const mask = "maskDataUrl" in input ? input : undefined;
-        const generate = mask ? mask.generate : true;
+        const expand = "guide" in input ? input : undefined;
+        const generate = "generate" in input ? input.generate : true;
         const { node, resource } = source(nodeId, context);
-        const config = generate ? { ...buildGenerationConfig(generation.getConfig(), node, "image"), count: "1", ...(mask ? { size: node.metadata?.size || "auto" } : {}) } : undefined;
+        const config = generate ? { ...buildGenerationConfig(generation.getConfig(), node, "image"), count: "1", ...(expand ? { size: expand.ratio } : mask ? { size: node.metadata?.size || "auto" } : {}) } : undefined;
         if (config && !useConfigStore.getState().isAiConfigReady(config, config.model)) {
             const settings = useConfigStore.getState();
             settings.openConfigDialog(true, "builtin:channels", config.model);
@@ -65,9 +67,9 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         }
         const metadata = (resource.storageKey ? resource.storageKey === node.metadata?.storageKey : resource.url === node.metadata?.content) ? node.metadata : undefined;
         const references = [{ id: node.id, name: `${node.title || node.id}.png`, type: metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey }];
-        const prompt = mask ? `参考${imageReferenceLabel(0)}为原图，${imageReferenceLabel(1)}是在原图上用蓝色半透明标注出的待修改区域。请只修改蓝色标注覆盖的区域，其余区域与原图保持完全一致，输出与原图相同尺寸的完整图片，并且结果中不要保留任何蓝色标注。修改要求：${mask.prompt}` : buildAnglePrompt((input as AngleInput).params);
+        const prompt = expand ? expand.prompt : mask ? `参考${imageReferenceLabel(0)}为原图，${imageReferenceLabel(1)}是在原图上用蓝色半透明标注出的待修改区域。请只修改蓝色标注覆盖的区域，其余区域与原图保持完全一致，输出与原图相同尺寸的完整图片，并且结果中不要保留任何蓝色标注。修改要求：${mask.prompt}` : buildAnglePrompt((input as AngleInput).params);
         const childId = nanoid();
-        const size = mask ? { width: node.width, height: node.height } : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+        let size = mask ? { width: node.width, height: node.height } : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
         const controller = new AbortController();
         const { signal } = controller;
         const parent = models.tasks
@@ -102,21 +104,23 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         try {
             const generationSnapshot = config ? imageGenerationSnapshot(config, prompt, "edit") : undefined;
             let generationMetadata: ReturnType<typeof buildImageGenerationMetadata> | undefined;
-            const image = mask && await prepareImage(mask.maskDataUrl, signal);
+            const guide = expand?.guide ?? mask?.maskDataUrl;
+            const image = guide && await prepareImage(guide, signal);
+            if (expand && image) size = fitNodeSize(image.width, image.height);
             {
                 checkNodes();
                 signal.throwIfAborted();
                 const nodes: CanvasNodeData[] = [];
                 if (image) {
                     const maskId = nanoid();
-                    nodes.push({ id: maskId, type: CanvasNodeType.Image, title: "遮罩标注", position: { x: node.position.x, y: node.position.y + node.height + 96 }, width: node.width, height: node.height, metadata: imageMetadata(image) });
-                    references.push({ id: maskId, name: "mask.png", type: image.mimeType || "image/png", dataUrl: image.url, storageKey: image.storageKey });
+                    nodes.push({ id: maskId, type: CanvasNodeType.Image, title: expand ? "扩图构图" : "遮罩标注", position: { x: node.position.x, y: node.position.y + node.height + 96 }, ...size, metadata: imageMetadata(image) });
+                    references.push({ id: maskId, name: expand ? "expand.png" : "mask.png", type: image.mimeType || "image/png", dataUrl: image.url, storageKey: image.storageKey });
                 }
                 generationMetadata = config ? buildImageGenerationMetadata("edit", config, 1, references) : undefined;
-                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: generate ? {
+                nodes.push({ id: childId, type: CanvasNodeType.Image, title: expand ? "AI 扩图" : mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: generate ? {
                     prompt, status: "loading", ...generationMetadata,
                     images: [{ id: childId, generationSnapshot, status: "loading", content: "", bytes: 0, naturalWidth: 0, naturalHeight: 0, mimeType: "" }],
-                } : { prompt } });
+                } : { prompt, ...(expand && { size: expand.ratio, count: 1 }) } });
                 signal.throwIfAborted();
                 if (generate) {
                     generation.startGenerationRequest(childId, node.id, childId, controller, context.signal);
@@ -153,7 +157,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 workOutcome = "success";
             }
         } catch (error) {
-            console.error("[canvas] image edit generation", mask ? "mask" : "angle", nodeId, childId, error);
+            console.error("[canvas] image edit generation", mask ? "mask" : expand ? "expand" : "angle", nodeId, childId, error);
             canceled = signal.aborted || isGenerationCanceled(error);
             if (generate && created && !resultAccepted && !canceled) {
                 workOutcome = "error";
@@ -178,5 +182,5 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         }
         return context.canvas!.getSnapshot();
     };
-    return { nodeGenerateImageAngle: run, nodeEditImageMask: run };
+    return { nodeGenerateImageAngle: run, nodeEditImageMask: run, nodeExpandImage: run };
 }

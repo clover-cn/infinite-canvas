@@ -1,5 +1,5 @@
 import { compareItems } from "../compare-items";
-import { Columns2, Brush, Camera, Upload, Copy, Download, FileText, FolderPlus, Grid2x2, Info, Lock, LockOpen, Maximize2, RefreshCw, Scissors, Trash2, ZoomIn } from "lucide-react";
+import { Columns2, Expand, Brush, Camera, Upload, Copy, Download, FileText, FolderPlus, Grid2x2, Info, Lock, LockOpen, Maximize2, RefreshCw, Scissors, Trash2, ZoomIn } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodePreviewImage, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -29,6 +29,7 @@ export function registerBuiltinImageTools() {
             run: () => hostActions.nodeSetImageFreeResize({ nodeId: ctx.node.id, freeResize: !ctx.node.metadata?.freeResize }),
         } : null],
         ["mask", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "添加蒙版遮罩后局部修改", label: "局部编辑", icon: <Brush className="size-4" />, run: () => hostActions.nodeOpenImageEditor({ nodeId: ctx.node.id, tool: "mask" }) } : null],
+        ["expand", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "向画面外延伸场景", label: "AI 扩图", icon: <Expand className="size-4" />, run: () => hostActions.nodeOpenImageEditor({ nodeId: ctx.node.id, tool: "expand" }) } : null],
         ["crop", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "裁剪并生成新节点", label: "裁剪", icon: <Scissors className="size-4" />, run: () => hostActions.nodeOpenImageEditor({ nodeId: ctx.node.id, tool: "crop" }) } : null],
         ["split", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "按行列切分图片", label: "切图", icon: <Grid2x2 className="size-4" />, run: () => hostActions.nodeOpenImageEditor({ nodeId: ctx.node.id, tool: "split" }) } : null],
         ["upscale", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "放大图片分辨率", label: "放大", icon: <ZoomIn className="size-4" />, run: () => hostActions.nodeOpenImageEditor({ nodeId: ctx.node.id, tool: "upscale" }) } : null],
