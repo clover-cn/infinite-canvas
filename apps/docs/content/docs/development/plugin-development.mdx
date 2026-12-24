@@ -341,6 +341,10 @@ export const signMenu: PluginMenu = {
 
 纯 Web 保存在浏览器，本地版保存在工作区。不要直接访问宿主内部 store、DOM 结构或 `localStorage`。
 
+## 后台任务与提示
+
+需要在工作台内切换页面后继续执行的任务，使用插件 `setup(ctx)` 收到的工作区上下文，页面只订阅状态。任务随插件停用取消。保存已完成的结果后，可调用 `ctx.notify?.({ type: "success", message: "已生成并保存", pageId: "my-plugin:studio" })`。类型可选 `info`、`success`、`error`。可选的 `pageId` 只能指向本插件的页面，用户点击通知按钮才跳转。刷新或关闭工作台会结束当前运行环境。
+
 ## 事件
 
 `ctx.on(event, handler)` 返回取消函数，插件停用时自动取消。

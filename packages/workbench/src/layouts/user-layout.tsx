@@ -2,7 +2,8 @@ import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/st
 import { refreshTrial, setTrialAccount } from "@workbench/stores/use-trial-store";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Link, useLocation, useMatch } from "react-router-dom";
+import { Link, useLocation, useMatch, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { motion } from "motion/react";
 import { Puzzle } from "lucide-react";
 import type { PluginLayout, PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
@@ -20,7 +21,7 @@ import { captureReferralCodeFromUrl } from "@workbench/components/layout/referra
 import { UserStatusActions } from "@workbench/components/layout/user-status-actions";
 import { PluginBoundary } from "@workbench/components/plugins/plugin-contributions";
 import { NavigationCatalogContext, NavigationContext } from "@workbench/constant/navigation-tools";
-import { getPluginContributions } from "@workbench/lib/plugins/runtime";
+import { bindPluginNotices, getPluginContributions } from "@workbench/lib/plugins/runtime";
 import { createLayoutViewScope, getSelectedLayout } from "@workbench/lib/plugins/layout";
 import { resolveNavigation } from "@workbench/lib/plugins/navigation";
 import { workspaceBinding } from "@workbench/lib/plugins/registry";
@@ -68,6 +69,15 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const { pathname } = useLocation();
     const canvas = useMatch("/canvas/:id");
     const extension = useMatch("/extensions/:pageId");
+    const navigate = useNavigate();
+    useLayoutEffect(() => bindPluginNotices(({ type, message, pageId }, signal) => {
+        const show = type === "success" ? toast.success : type === "error" ? toast.error : toast.info;
+        const action = pageId && extension?.params.pageId !== pageId ? {
+            label: type === "error" ? "查看详情" : "查看结果",
+            onClick: () => { if (!signal.aborted) void navigate("/extensions/" + encodeURIComponent(pageId)); },
+        } : undefined;
+        show(message, { action });
+    }), [navigate, extension?.params.pageId]);
     usePluginStore((state) => state.revision);
     usePluginStore((state) => state.layoutSelection);
     const viewId = useId();

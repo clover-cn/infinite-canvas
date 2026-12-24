@@ -620,6 +620,27 @@ test("取消订阅和停用立即阻止同一轮事件回调", async () => {
     } finally { console.error = original; await deactivatePlugin("test"); }
 });
 
+test("插件任务通知只能返回本插件，停用使旧通知失效", async (t) => {
+    const { bindPluginNotices } = await import("../src/lib/plugins/runtime");
+    const notices: AbortSignal[] = [];
+    const release = bindPluginNotices((notice, signal) => {
+        assert.equal(notice.pageId, "test:studio");
+        notices.push(signal);
+    });
+    t.after(release);
+    await activate("export default {};");
+    t.after(() => deactivatePlugin("test"));
+    const ctx = getPluginContext("test")!;
+    const notice = { type: "success" as const, message: "已完成", pageId: "test:studio" };
+    assert.throws(() => ctx.notify!({ ...notice, pageId: "other:studio" }), { code: "PLUGIN_INVALID" });
+    ctx.notify!(notice);
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].aborted, false);
+    await deactivatePlugin("test");
+    assert.equal(notices[0].aborted, true);
+    assert.throws(() => ctx.notify!(notice), { code: "PLUGIN_INACTIVE" });
+});
+
 test("独立页面登记与主题覆盖随插件停用清理，旧上下文不能重新应用", async () => {
     const pagePackage = structuredClone(pkg);
     const previousTheme = useThemeStore.getState().theme;

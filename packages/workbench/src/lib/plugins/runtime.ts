@@ -32,6 +32,14 @@ type Instance = { pkg: PluginPackage; scope: PluginScope; ctx: PluginContext; re
 type Handler = (payload: never) => void | Promise<void>;
 const instances = new Map<string, Instance>();
 const listeners = new Map<string, Set<Handler>>();
+type ShowNotice = (notice: Parameters<NonNullable<PluginContext["notify"]>>[0], signal: AbortSignal) => void;
+let showNotice: ShowNotice | undefined;
+
+export function bindPluginNotices(show: ShowNotice) {
+    showNotice = show;
+    return () => { if (showNotice === show) showNotice = undefined; };
+}
+
 let currentCanvas: WorkbenchCanvasSession | null = null;
 let releaseCanvas: (() => void) | undefined;
 export let pluginProjectBinding: ScopeBinding | null = null;
@@ -264,6 +272,11 @@ function createPluginInstance(pkg: PluginPackage, scope: PluginScope, registry =
     const ctx: PluginContext = {
         id,
         signal: scope.signal,
+        notify(notice) {
+            assertEnabled();
+            if (notice.pageId && !notice.pageId.startsWith(id + ":")) throw new PluginError("PLUGIN_INVALID");
+            showNotice?.(notice, scope.signal);
+        },
         scope: contextBinding,
         get models() { assertEnabled(); return pluginRegistry.getCapability<ModelsCapability>(models, contextBinding, scope, id)!; },
         commands: {

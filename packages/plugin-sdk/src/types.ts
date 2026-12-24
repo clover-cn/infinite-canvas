@@ -516,6 +516,8 @@ export type PluginWorks = {
 
 export type PluginContext = {
     readonly scope: ScopeBinding;
+    /** 在工作台显示任务提示，操作按钮只能返回本插件页面。 */
+    notify?: (notice: { type: "info" | "success" | "error"; message: string; pageId?: string }) => void;
     projectData: PluginProjectData;
     works: PluginWorks;
     extensions: PluginExtensions;
