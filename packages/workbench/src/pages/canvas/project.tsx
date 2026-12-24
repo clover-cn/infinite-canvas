@@ -455,7 +455,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
     const getCanvasCenter = view?.getCenter;
 
-    useCanvasProjectMenu(session, containerRef);
+    const { dialog, setDialog } = useCanvasProjectMenu(session, containerRef);
     useCanvasProjectExport(session);
     useMediaPicker(session, getCanvasCenter);
     useLayoutEffect(() => getCanvasCenter ? registerCanvasCreationMenus(session, getCanvasCenter) : undefined, [session, getCanvasCenter]);
@@ -1538,6 +1538,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     <CanvasSelectionToolbar
                         nodes={selectedNodes}
                         size={size}
+                        onShare={() => setDialog("selection")}
                         onArrange={(items) => { if (items.length) void commitCanvas([{ type: "move_nodes", items }]); }}
                         viewport={viewport}
                         showToolbar={!isNodeDragging && !isNodeResizing}
@@ -1567,6 +1568,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
                 {imageEditors}
                 {videoEditorOverlay}
+                {dialog && <Suspense fallback={null}><ShareImageDialog session={session} selection={dialog === "selection"} mode={currentProject!.backgroundMode} close={() => setDialog(undefined)} /></Suspense>}
 
                 {comparison && <Suspense fallback={null}><ImageCompare items={comparison} close={() => setComparison(undefined)} apply={async item => {
                     const node = session.getSnapshot().nodes.find(n => n.id === item.nodeId);
@@ -1631,3 +1633,4 @@ function CompactInputPanel({ node, renderPanel }: { node: CanvasNodeData; render
 }
 
 const ImageCompare = lazy(() => import("@workbench/components/canvas/image-compare"));
+const ShareImageDialog = lazy(() => import("@workbench/components/canvas/share-image-dialog"));

@@ -71,7 +71,7 @@ function drawCrop(image: HTMLImageElement, sx: number, sy: number, sw: number, s
     return pngBlob(canvas);
 }
 
-function pngBlob(canvas: HTMLCanvasElement) {
+export function pngBlob(canvas: HTMLCanvasElement) {
     return new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("图片处理失败")), "image/png"));
 }
 

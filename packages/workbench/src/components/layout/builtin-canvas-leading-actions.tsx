@@ -73,7 +73,7 @@ function CanvasProjectMenu({ ctx, canvasScope }: CanvasActionProps) {
                 <Menu className="size-4" />
             </button>
         </PopoverTrigger>
-        <PopoverContent align="start" sideOffset={4} aria-label="画布菜单" data-canvas-shortcuts-ignore className="z-[1000] w-auto max-w-[calc(100vw_-_16px)] rounded-xl border p-1.5 shadow-lg" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}>
+        <PopoverContent align="start" sideOffset={4} aria-label="画布菜单" data-canvas-shortcuts-ignore className="thin-scrollbar z-[1000] max-h-(--radix-popover-content-available-height) w-auto max-w-[calc(100vw_-_16px)] overflow-y-auto rounded-xl border p-1.5 shadow-lg" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}>
             <CanvasMenuContent target={{ location: "canvas.projectMenu" }} items={[]} onClose={() => setMenuOpen(false)} />
         </PopoverContent>
     </Popover>;

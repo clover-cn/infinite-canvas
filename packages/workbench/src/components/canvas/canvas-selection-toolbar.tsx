@@ -1,4 +1,4 @@
-import { AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, Puzzle } from "lucide-react";
+import { AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, Puzzle, Share2 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { alignNodes, layoutRoots } from "@infinite-canvas/shared/canvas/ops/layout";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
@@ -18,7 +18,8 @@ const alignment = [
     ["水平等距", "x", "space", AlignHorizontalSpaceBetween], ["垂直等距", "y", "space", AlignVerticalSpaceBetween],
 ] as const;
 
-export function CanvasSelectionToolbar({ nodes, viewport, showToolbar, size, onArrange }: {
+export function CanvasSelectionToolbar({ nodes, viewport, showToolbar, size, onArrange, onShare }: {
+    onShare: () => void;
     nodes: CanvasNodeData[]; viewport: ViewportTransform; showToolbar: boolean;
     size: { width: number; height: number }; onArrange: (items: ReturnType<typeof alignNodes>) => void;
 }) {
@@ -75,6 +76,9 @@ export function CanvasSelectionToolbar({ nodes, viewport, showToolbar, size, onA
                             </DropdownMenu.Content>
                         </DropdownMenu.Portal>
                     </DropdownMenu.Root>
+                    <button type="button" className="mr-1.5 grid size-9 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10" title="拼图与导出选区" aria-label="拼图与导出选区" onClick={onShare}>
+                        <Share2 className="size-4" />
+                    </button>
                     <TooltipProvider delayDuration={200} skipDelayDuration={0}>{items.map((item) => item.type === "separator"
                         ? <div key={item.id} role="separator" className="mx-1 h-5 border-l" style={{ borderColor: theme.toolbar.border }} />
                         : item.type === "content" ? <div key={item.id} className="inline-flex min-w-0 items-center" data-canvas-content={item.id}>{renderItemContent(item)}</div>

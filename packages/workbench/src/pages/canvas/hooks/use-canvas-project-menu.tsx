@@ -1,8 +1,8 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { Home, Images, Network, Redo2, Undo2 } from "lucide-react";
+import { Home, Images, Network, Redo2, Share2, Undo2 } from "lucide-react";
 import { arrangeGraph } from "@infinite-canvas/shared/canvas/ops/layout";
 import { fitNodesViewport } from "@infinite-canvas/shared/canvas/templates";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
@@ -11,7 +11,9 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 
-export function registerCanvasProjectMenu(session: CanvasSession, navigate: NavigateFunction, feedback: Pick<typeof toast, "error"> = toast, container?: React.RefObject<HTMLDivElement | null>) {
+type ProjectDialog = "workflow" | "selection";
+
+export function registerCanvasProjectMenu(session: CanvasSession, navigate: NavigateFunction, feedback: Pick<typeof toast, "error"> = toast, container?: React.RefObject<HTMLDivElement | null>, open?: (dialog: ProjectDialog) => void) {
     let active = true;
     const release = builtinPlugin.extensions.contribute(menus, {
         id: "builtin:canvas-project-menu",
@@ -42,6 +44,7 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
                             await session.transact([{ type: "move_nodes", items }], { source: { kind: "ui" }, viewport });
                         },
                     },
+                    { id: "builtin:share", type: "action", icon: <Share2 />, title: "导出分享图", disabled: !snapshot.nodes.length, run: () => open?.("workflow") },
                     { id: "builtin:history:separator", type: "separator" },
                     {
                         id: "builtin:undo", type: "action", disabled: !snapshot.canUndo || !ctx.commands.canExecute(canvasUndo, undefined, options), icon: <Undo2 />, title: "撤销", shortcut: "⌘ Z",
@@ -67,5 +70,7 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
 
 export function useCanvasProjectMenu(session: CanvasSession, container: React.RefObject<HTMLDivElement | null>) {
     const navigate = useNavigate();
-    useLayoutEffect(() => registerCanvasProjectMenu(session, navigate, toast, container), [session, navigate, container]);
+    const [dialog, setDialog] = useState<ProjectDialog>();
+    useLayoutEffect(() => registerCanvasProjectMenu(session, navigate, toast, container, setDialog), [session, navigate, container]);
+    return { dialog, setDialog };
 }
