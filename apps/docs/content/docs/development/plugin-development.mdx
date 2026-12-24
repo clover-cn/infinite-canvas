@@ -335,6 +335,7 @@ export const signMenu: PluginMenu = {
 | `ctx.storage` | `get / set / remove`，插件私有 JSON 数据 |
 | `ctx.files` | `read / write / remove`，插件私有文件（Blob） |
 | `ctx.images`、`ctx.media` | `images.store / preview / read`、`media.read`，按 `storageKey` 存取素材 |
+| `ctx.images.saveGenerated` | 原生工作台提供的可选方法，传入 PNG 或 ZIP 的 Blob 和文件名，等待系统保存。若 `ctx.images.canPackGenerated === false`，需按张保存生成图片，不能打包。 |
 | `ctx.projectData` | 按画布项目保存的数据，需先贡献 `projectData` 声明数据域 |
 | 节点 `metadata` | 节点自身的状态，随画布保存与撤销 |
 

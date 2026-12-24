@@ -1,3 +1,5 @@
+import { nanoid } from "nanoid";
+import { isNativeWorkbench, requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { generatedExportMessage } from "@workbench/services/harmony-generated-download";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import React from "react";
@@ -294,6 +296,19 @@ function createPluginInstance(pkg: PluginPackage, scope: PluginScope, registry =
             remove: async (key) => tracked(scope, () => { assertEnabled(); return storage.pluginFiles(id).removeItem(key); }),
         },
         images: {
+            ...(isNativeWorkbench() && {
+                canPackGenerated: !requiresGeneratedExport(),
+                saveGenerated: (file: Blob, name: string) => tracked(scope, async () => {
+                    assertEnabled();
+                    const { saveDownload, saveMediaDownload, checkGeneratedBatch } = await import("@workbench/services/save-download");
+                    if (file.type === "application/zip") {
+                        await checkGeneratedBatch(async () => true);
+                        await saveDownload(file, name, scope.signal);
+                    } else if (file.type === "image/png") {
+                        await saveMediaDownload("images", undefined, async () => file, name, scope.signal, { kind: "image", contentId: nanoid() });
+                    } else throw new PluginError("PLUGIN_INVALID");
+                }),
+            }),
             async store(file, signal) {
                 const active = AbortSignal.any([scope.signal, signal]);
                 return tracked(scope, async () => {

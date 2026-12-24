@@ -527,6 +527,9 @@ export type PluginContext = {
         remove(key: string): Promise<void>;
     };
     images: {
+        /** 原生工作台接管生成图片与压缩包的系统保存。 */
+        saveGenerated?: (file: Blob, name: string) => Promise<void>;
+        canPackGenerated?: boolean;
         store(file: Blob, signal: AbortSignal): Promise<{ url: string; storageKey?: string; width: number; height: number; bytes: number; mimeType: string }>;
         /** 只读取已有预览缓存；缺失返回 null，不自动读取原图。 */
         preview(storageKey: string, signal: AbortSignal): Promise<Blob | null>;
