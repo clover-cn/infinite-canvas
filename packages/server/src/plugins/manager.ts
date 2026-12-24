@@ -165,7 +165,7 @@ export class PluginManager implements PluginAdapter {
         const previousRegistry = state.installs[pluginIdFromName(request.name)]?.registry;
         const registry = previousRegistry ? resolvePluginRegistry(this.cloudServiceUrl, previousRegistry) : state.config.registry;
         try {
-            const { bytes } = await fetchPluginTarball(fetchResource, registry, request, cancellation);
+            const { bytes } = await fetchPluginTarball(fetchResource, registry, request, "desktop", cancellation);
             const files = await unpackFiles(bytes);
             if (readPluginArchive(files).name !== request.name) throw new PluginError("PLUGIN_INVALID");
             return await this.installFiles(files, registry, false, cancellation);

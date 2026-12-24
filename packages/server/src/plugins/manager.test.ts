@@ -56,13 +56,14 @@ test("上传与软件源安装解压到插件目录，同名替换保留启用�
         "dist/plugin.css": css, "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>', "GUIDE.md": "# 插件教程", "secret.txt": "private",
     });
     let origin = "";
+    let supportedClients = ["desktop"];
     const registry = createServer(async (req, res) => {
         if (disconnectedPath && req.url === disconnectedPath) { req.socket.destroy(); return; }
         const bytes = await bundle();
         if (req.url === "/fixture.tgz") { res.end(bytes); return; }
         if (req.url === "/index.json") {
             res.setHeader("content-type", "application/json");
-            res.end(JSON.stringify({ version: 1, plugins: [{ name: "canvas-plugin-fixture", title: "夹具", versions: { [version]: { tarball: "fixture.tgz", integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`, host: ">=1.0.0", pluginApi: 3 } } }] }));
+            res.end(JSON.stringify({ version: 1, plugins: [{ name: "canvas-plugin-fixture", title: "夹具", supportedClients, versions: { [version]: { tarball: "fixture.tgz", integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`, host: ">=1.0.0", pluginApi: 3 } } }] }));
             return;
         }
         res.writeHead(404).end();
@@ -82,6 +83,14 @@ test("上传与软件源安装解压到插件目录，同名替换保留启用�
     assert.match(await manager.asset("fixture", "1.0.0", "icon"), /^data:image\/svg\+xml;base64,/);
     await assert.rejects(manager.asset("fixture", "2.0.0", "readme"));
     const api = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
+    supportedClients = ["web", "tablet"];
+    const denied = await fetch(`${api}/api/plugins/install`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: first.package.name, version: "latest", host: "1.0.0" }),
+    });
+    assert.equal(denied.status, 400);
+    assert.deepEqual(await denied.json(), { code: "PLUGIN_CLIENT_UNSUPPORTED", supportedClients: ["tablet", "web"] });
+    supportedClients = ["desktop"];
     const headers = {};
     const resource = (generation: string) => `${api}/api/plugins/fixture/files/1.0.0/${generation}/${randomUUID()}`;
     const original = resource(first.clientFiles!.generation);

@@ -8,7 +8,7 @@ import { unpackTar } from "modern-tar";
 import { compare, valid, validRange } from "semver";
 import {
     CLOUD_PLUGIN_REGISTRY_PATH, DEFAULT_PLUGIN_REGISTRY, PLUGIN_API_VERSION, PLUGIN_PACKAGE_MAX_BYTES,
-    PluginError, pluginArchiveFiles, pluginIndexSchema, readPluginArchive, readPluginClientFiles,
+    PluginError, pluginArchiveFiles, pluginClientLabels, pluginIndexSchema, readPluginArchive, readPluginClientFiles,
 } from "@infinite-canvas/shared/plugins";
 
 const checkInterval = 60 * 60 * 1000;
@@ -213,6 +213,7 @@ export async function createCloudPluginRegistry(directory = "data/plugins") {
                 title: entry.title,
                 description: entry.description ?? "",
                 enabled: !disabled.has(entry.name),
+                supportedClients: entry.supportedClients ?? Object.keys(pluginClientLabels),
                 activeVersion: activeItem?.version ?? "",
                 pluginApi: activeItem?.pluginApi ?? PLUGIN_API_VERSION,
                 source: activeItem?.source ?? "github",
@@ -221,6 +222,7 @@ export async function createCloudPluginRegistry(directory = "data/plugins") {
         });
         return {
             indexPath: CLOUD_PLUGIN_REGISTRY_PATH,
+            clientLabels: pluginClientLabels,
             lastSync,
             syncError,
             syncing: Boolean(operation),
@@ -297,7 +299,7 @@ export async function createCloudPluginRegistry(directory = "data/plugins") {
                             icon = await storeObject(Buffer.from(await response.arrayBuffer()), extension);
                         }
                     }
-                    Object.assign(entry, metadata, { icon });
+                    Object.assign(entry, metadata, { icon, supportedClients: entry.supportedClients });
                 }
             }
             signal.throwIfAborted();
@@ -389,6 +391,18 @@ export async function createCloudPluginRegistry(directory = "data/plugins") {
         });
     }
 
+    function setClients(name, clients) {
+        return enqueue(async () => {
+            const next = structuredClone(index);
+            const entry = next.plugins.find((item) => item.name === name);
+            if (!entry) return false;
+            if (clients.length === Object.keys(pluginClientLabels).length) delete entry.supportedClients;
+            else entry.supportedClients = clients;
+            await save(next);
+            return true;
+        });
+    }
+
     function setEnabled(name, enabled) {
         return enqueue(async () => {
             if (!index.plugins.some((entry) => entry.name === name)) return false;
@@ -407,7 +421,7 @@ export async function createCloudPluginRegistry(directory = "data/plugins") {
     }
 
     return {
-        snapshot, sync, upload, activateVersion, setEnabled,
+        snapshot, sync, upload, activateVersion, setEnabled, setClients,
         start: () => void tick(),
         stop: () => { controller.abort(); clearTimeout(timer); },
         mount(app) {

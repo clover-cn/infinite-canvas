@@ -55,7 +55,7 @@ export function PluginMarket() {
     const installed = usePluginStore((state) => state.plugins);
     const [index, setIndex] = useState<PluginIndex>();
     const [busy, setBusy] = useState<string>();
-    const [error, setError] = useState<string>();
+    const [error, setError] = useState<{ name?: string; message: string }>();
     useEffect(() => {
         let active = true;
         adapter.index().then((value) => {
@@ -63,7 +63,7 @@ export function PluginMarket() {
             setIndex(value);
             void syncInstalledPlugins(value);
         }, (reason) => {
-            if (active) setError(getPluginErrorMessage(reason));
+            if (active) setError({ message: getPluginErrorMessage(reason) });
         });
         return () => { active = false; };
     }, []);
@@ -71,11 +71,11 @@ export function PluginMarket() {
         setBusy(name);
         setError(undefined);
         try { await installPlugin({ name, version: "latest" }); toast.success("插件已安装"); }
-        catch (reason) { setError(getPluginErrorMessage(reason)); }
+        catch (reason) { setError({ name, message: getPluginErrorMessage(reason) }); }
         finally { setBusy(undefined); }
     };
     return <div className="space-y-3">
-        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {error && !error.name ? <p role="alert" className="text-sm text-destructive">{error.message}</p> : null}
         {!index && !error ? <p className="py-6 text-center text-sm opacity-60">正在加载…</p> : null}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4">
             {index?.plugins.map((entry) => {
@@ -92,7 +92,8 @@ export function PluginMarket() {
                         </span>
                     </div>
                     <p className="m-0 line-clamp-2 min-h-10 text-sm leading-5 opacity-60">{entry.description}</p>
-                    <div className="flex justify-end">
+                    <div className="flex items-center justify-end gap-2">
+                        {error?.name === entry.name ? <p role="alert" className="m-0 mr-auto text-sm text-destructive">{error.message}</p> : null}
                         {latest
                             ? <Button size="sm" variant={current ? "outline" : "default"} disabled={Boolean(busy) || current === latest} onClick={() => void install(entry.name)}>{busy === entry.name ? "正在安装…" : current === latest ? "已安装" : current ? "更新" : "安装"}</Button>
                             : <span className="text-xs opacity-50">暂不支持当前版本</span>}

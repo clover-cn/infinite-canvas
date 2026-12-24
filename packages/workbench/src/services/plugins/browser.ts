@@ -5,6 +5,7 @@ import { PLUGIN_PACKAGE_MAX_BYTES, assertPluginConflicts, type InstalledPlugin, 
 import { storage } from "@workbench/services/storage/runtime";
 import { requestNetwork } from "@workbench/services/network/runtime";
 import { cloudServerAddress } from "../cloud-runtime";
+import { workbenchFormFactor } from "../workbench-device";
 
 type BrowserPlugin = InstalledPlugin & { sourceId?: string };
 
@@ -106,7 +107,7 @@ export function createBrowserPlugins(): PluginAdapter {
             try {
                 const previous = (await records()).find((item) => item.package.name === request.name);
                 const registry = previous?.registry ? resolvePluginRegistry(cloudServerAddress(), previous.registry) : (await config()).registry;
-                const { bytes } = await fetchPluginTarball(fetchResource, registry, request, signal);
+                const { bytes } = await fetchPluginTarball(fetchResource, registry, request, workbenchFormFactor(), signal);
                 const { record, files, source } = await archiveRecord(bytes, registry, signal, request.name);
                 return await commit(record, files, source, signal);
             } catch (error) {

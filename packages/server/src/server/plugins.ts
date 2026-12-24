@@ -40,7 +40,9 @@ export function mountPlugins(app: Express, manager: PluginManager) {
         logger.error("插件请求失败", { error });
         const tooLarge = (error as { type?: string } | null)?.type === "entity.too.large";
         const code = error instanceof PluginError ? error.code : tooLarge ? "PLUGIN_PACKAGE_TOO_LARGE" : "PLUGIN_OPERATION_FAILED";
-        res.status(tooLarge ? 413 : code === "PLUGIN_NOT_FOUND" ? 404 : 400).json({ code });
+        res.status(tooLarge ? 413 : code === "PLUGIN_NOT_FOUND" ? 404 : 400).json({
+            code, supportedClients: error instanceof PluginError ? error.supportedClients : undefined,
+        });
     });
     app.use("/api/plugins", router);
 }

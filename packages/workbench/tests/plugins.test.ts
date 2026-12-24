@@ -570,6 +570,26 @@ test("跨项目操作不能写回；订阅自动清理，模型响应不能跨�
     assert.equal(other.getSnapshot().revision, 0);
 });
 
+test("插件按客户端限制安装，拒绝时仅请求索引并提示支持范围", async () => {
+    const { fetchPluginTarball, pluginClientsSchema } = await import("@infinite-canvas/shared/plugins");
+    assert.equal(pluginClientsSchema.safeParse([]).success, false);
+    assert.equal(pluginClientsSchema.safeParse(["android"]).success, false);
+    const registry = "https://registry.example/index.json";
+    const request = { name: pkg.name, version: "latest", host: "1.0.0" };
+    const versions = { "1.0.0": { tarball: "test.tgz", integrity: "test", host: "*", pluginApi: 3 } };
+    for (const client of ["phone", "tablet", "desktop", "web"] as const) {
+        const supportedClients = client === "desktop" ? ["tablet", "phone"] : ["desktop"];
+        const fetchIndex = async (url: string) => {
+            assert.equal(url, registry);
+            return Response.json({ version: 1, plugins: [{ name: pkg.name, title: "测试", supportedClients, versions }] });
+        };
+        await assert.rejects(fetchPluginTarball(fetchIndex, registry, request, client), (error) => {
+            assert.equal(getPluginErrorMessage(error), client === "desktop" ? "当前插件仅支持手机端、平板端使用。" : "当前插件仅支持桌面端使用。");
+            return true;
+        });
+    }
+});
+
 test("浏览器从 npm 解析版本、验证包与完整性；失败保留原安装", async (t) => {
     assert.equal(pluginPackageSchema.safeParse({ ...pkg, infiniteCanvas: { ...pkg.infiniteCanvas, id: "plugin-manager" } }).success, false);
     const metadata = { ...pkg, infiniteCanvas: { ...pkg.infiniteCanvas, icon: "icon.svg", readme: "GUIDE.md" } };

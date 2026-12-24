@@ -1,4 +1,4 @@
-import { PluginError, pluginErrorMessages, type PluginAdapter, type PluginErrorCode } from "@infinite-canvas/shared/plugins";
+import { PluginError, pluginClientsSchema, pluginErrorMessages, type PluginAdapter, type PluginErrorCode } from "@infinite-canvas/shared/plugins";
 
 export function createHttpPlugins(): PluginAdapter {
     const request = async <T>(route: string, init?: RequestInit): Promise<T> => {
@@ -6,7 +6,7 @@ export function createHttpPlugins(): PluginAdapter {
         if (!response.ok) {
             const result = await response.json();
             const code: PluginErrorCode = Object.hasOwn(pluginErrorMessages, result.code) ? result.code : "PLUGIN_OPERATION_FAILED";
-            throw new PluginError(code);
+            throw new PluginError(code, undefined, pluginClientsSchema.safeParse(result.supportedClients).data);
         }
         return response.json();
     };

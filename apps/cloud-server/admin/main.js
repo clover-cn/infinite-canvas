@@ -384,6 +384,61 @@ async function loadSync() {
     }
 }
 
+function pluginClientsCell(plugin, labels) {
+    const cell = document.createElement("td");
+    const picker = document.createElement("div");
+    picker.className = "plugin-clients";
+    picker.setAttribute("role", "group");
+    picker.setAttribute("aria-label", `${plugin.title}支持的客户端`);
+    const save = element("button", "保存");
+    save.type = "button";
+    save.className = "secondary";
+    save.disabled = true;
+    const inputs = Object.entries(labels).map(([client, title]) => {
+        const label = document.createElement("label");
+        label.className = "toggle";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.value = client;
+        input.checked = plugin.supportedClients.includes(client);
+        label.append(input, title);
+        picker.append(label);
+        return input;
+    });
+    picker.addEventListener("change", () => {
+        save.disabled = inputs.every((input) => input.checked === plugin.supportedClients.includes(input.value));
+    });
+    save.addEventListener("click", async () => {
+        const supportedClients = inputs.filter((input) => input.checked).map((input) => input.value);
+        if (!supportedClients.length) {
+            status("plugin-visibility-message", "请至少选择一种客户端。暂停分发可关闭客户端可见。", true);
+            inputs[0].focus();
+            return;
+        }
+        const active = session;
+        save.disabled = true;
+        inputs.forEach((input) => input.disabled = true);
+        try {
+            await request("plugins/clients", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name: plugin.name, supportedClients }),
+            }, active);
+            plugin.supportedClients = supportedClients;
+            if (session === active) status("plugin-visibility-message", `已保存「${plugin.title}」支持的客户端。`);
+        } catch (error) {
+            save.disabled = false;
+            if (session === active) status("plugin-visibility-message", error.message, true);
+        } finally {
+            inputs.forEach((input) => input.disabled = false);
+            if (document.activeElement === document.body) inputs[0].focus();
+        }
+    });
+    picker.append(save);
+    cell.append(picker);
+    return cell;
+}
+
 function renderPlugins(data) {
     $("plugin-index-url").value = new URL(data.indexPath, location.href).href;
     const lastSync = data.lastSync ? new Date(data.lastSync).toLocaleString("zh-CN") : "";
@@ -458,7 +513,7 @@ function renderPlugins(data) {
         if (focusedPlugin === plugin.name) focusTarget = toggleButton;
         visibilityCell.append(toggleButton);
 
-        row.append(nameCell, currentCell, switchCell, sourceCell, visibilityCell);
+        row.append(nameCell, currentCell, switchCell, sourceCell, pluginClientsCell(plugin, data.clientLabels), visibilityCell);
         return row;
     });
     $("plugin-rows").replaceChildren(...rows);

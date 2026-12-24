@@ -5,7 +5,7 @@ import { mountCreditsAdmin, TrialError } from "./credits.mjs";
 import { mountReferralAdmin } from "./referral.mjs";
 import { mountPoolAdmin } from "./trial.mjs";
 import { cloudAnnouncementSchema, cloudPlatformSchema, cloudReleaseSchema, cloudUsageDay, releaseChannelSchema } from "@infinite-canvas/shared/cloud-service";
-import { PLUGIN_PACKAGE_MAX_BYTES, PluginError } from "@infinite-canvas/shared/plugins";
+import { PLUGIN_PACKAGE_MAX_BYTES, PluginError, pluginClientsSchema } from "@infinite-canvas/shared/plugins";
 import { publishAnnouncement, readAnnouncement, withdrawAnnouncement } from "./announcement.mjs";
 import { PluginUploadError } from "./plugin-registry.mjs";
 import { publishRelease, readReleases, withdrawRelease } from "./releases.mjs";
@@ -184,6 +184,15 @@ export function serveAdmin(app, { pool, token, secret, releasesFile, syncSetting
         }
     });
     admin.get("/plugins", (_req, res) => res.json(plugins.snapshot()));
+    admin.put("/plugins/clients", express.json(), async (req, res) => {
+        const { name, supportedClients } = req.body ?? {};
+        const clients = pluginClientsSchema.safeParse(supportedClients);
+        if (typeof name !== "string" || !name || !clients.success) {
+            return void res.status(400).json({ error: "请提供插件名称并至少选择一种有效的客户端。" });
+        }
+        if (!await plugins.setClients(name, clients.data)) return void res.status(404).json({ error: "找不到该插件。" });
+        res.json(plugins.snapshot());
+    });
     admin.put("/plugins/visibility", express.json(), async (req, res) => {
         const { name, enabled } = req.body ?? {};
         if (typeof name !== "string" || !name || typeof enabled !== "boolean") {

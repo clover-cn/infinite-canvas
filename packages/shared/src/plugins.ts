@@ -55,10 +55,19 @@ export const pluginMetaSchema = z.object({ name: z.string().min(1), description:
 /** host 为当前软件版本，用于挑选适配的插件版本。 */
 export const pluginInstallSchema = z.object({ name: z.string().min(1), version: z.string().min(1), host: z.string().min(1) }).strict();
 const pluginVersionSchema = z.object({ tarball: z.string().min(1), integrity: z.string().min(1), host: z.string().min(1), pluginApi: z.number().int().positive() }).strict();
+export const pluginClientLabels = { phone: "手机端", tablet: "平板端", desktop: "桌面端", web: "Web 端" };
+type PluginClient = keyof typeof pluginClientLabels;
+export const pluginClientsSchema = z.array(z.enum(["phone", "tablet", "desktop", "web"])).min(1)
+    .transform((clients) => (Object.keys(pluginClientLabels) as PluginClient[]).filter((client) => clients.includes(client)));
+
 /** 下载源 index.json：插件市场列表，也是安装依据；tarball 与 icon 可写完整地址，或相对 index.json 所在目录的路径。 */
 export const pluginIndexSchema = z.object({
     version: z.literal(1),
-    plugins: z.array(z.object({ name: z.string().min(1), title: z.string().min(1), description: z.string().optional(), author: z.string().optional(), icon: z.string().optional(), versions: z.record(z.string(), pluginVersionSchema) }).strict()),
+    plugins: z.array(z.object({
+        name: z.string().min(1), title: z.string().min(1), description: z.string().optional(),
+        author: z.string().optional(), icon: z.string().optional(), supportedClients: pluginClientsSchema.optional(),
+        versions: z.record(z.string(), pluginVersionSchema),
+    }).strict()),
 }).strict();
 export const pluginRegistrySchema = z.object({ registry: z.string().url().refine((value) => ["http:", "https:"].includes(new URL(value).protocol) && new URL(value).pathname.endsWith(".json")) }).strict();
 
@@ -120,6 +129,7 @@ export type PluginStorage = {
 export const pluginErrorMessages = {
     PLUGIN_INVALID: "这个软件包不是可用的画布插件，请检查包名和版本。",
     PLUGIN_INCOMPATIBLE: "这个插件暂时没有适配当前软件版本的版本，请更新软件后再安装。",
+    PLUGIN_CLIENT_UNSUPPORTED: "当前插件不支持此客户端使用。",
     PLUGIN_DOWNLOAD_FAILED: "无法获取插件，请检查下载源地址和网络后重试。",
     PLUGIN_INSTALL_FAILED: "插件安装未完成，请检查插件名称、版本和下载源后重试。",
     PLUGIN_PACKAGE_TOO_LARGE: "插件包超过 30 MB，请精简素材后重试。",
@@ -141,7 +151,7 @@ export const pluginErrorMessages = {
 export type PluginErrorCode = keyof typeof pluginErrorMessages;
 
 export class PluginError extends Error {
-    constructor(public code: PluginErrorCode, options?: ErrorOptions) { super(pluginErrorMessages[code], options); }
+    constructor(public code: PluginErrorCode, options?: ErrorOptions, public supportedClients?: PluginClient[]) { super(pluginErrorMessages[code], options); }
 }
 
 export function readPluginPackage(value: unknown): PluginPackage {
@@ -151,7 +161,11 @@ export function readPluginPackage(value: unknown): PluginPackage {
 }
 
 export function getPluginErrorMessage(error: unknown) {
-    return error instanceof PluginError ? pluginErrorMessages[error.code] : pluginErrorMessages.PLUGIN_OPERATION_FAILED;
+    if (!(error instanceof PluginError)) return pluginErrorMessages.PLUGIN_OPERATION_FAILED;
+    if (error.code === "PLUGIN_CLIENT_UNSUPPORTED" && error.supportedClients?.length) {
+        return `当前插件仅支持${error.supportedClients.map((client) => pluginClientLabels[client]).join("、")}使用。`;
+    }
+    return pluginErrorMessages[error.code];
 }
 
 /**
@@ -251,9 +265,12 @@ export function selectPluginVersion(entry: PluginIndexEntry, version: string, ho
 }
 
 /** 按 index.json 下载并校验指定版本的包（tgz 字节）。 */
-export async function fetchPluginTarball(fetchResource: FetchResource, registry: string, request: PluginInstall, signal?: AbortSignal) {
+export async function fetchPluginTarball(fetchResource: FetchResource, registry: string, request: PluginInstall, client: PluginClient, signal?: AbortSignal) {
     const entry = (await fetchPluginIndex(fetchResource, registry, signal)).plugins.find((item) => item.name === request.name);
     if (!entry) throw new PluginError("PLUGIN_INVALID");
+    if (entry.supportedClients && !entry.supportedClients.includes(client)) {
+        throw new PluginError("PLUGIN_CLIENT_UNSUPPORTED", undefined, entry.supportedClients);
+    }
     const version = selectPluginVersion(entry, request.version, request.host);
     if (!version) throw new PluginError("PLUGIN_INCOMPATIBLE");
     const selected = entry.versions[version];
