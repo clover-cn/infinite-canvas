@@ -1,64 +1,761 @@
+/* 表情包工厂工作台容器 */
 .sf-studio {
-    margin: auto;
-    max-width: 1130px;
-    padding: clamp(16px, 3vw, 42px);
+    margin: 0 auto;
+    max-width: 1180px;
+    padding: 20px 24px 32px;
     font-size: 14px;
     color: var(--foreground);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    box-sizing: border-box;
     container-type: inline-size;
 }
-.sf-studio .sf-bar, .sf-studio .sf-tools, .sf-studio .sf-caption {
+
+/* 顶部标题栏 */
+.sf-studio .sf-header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px 16px;
 }
-.sf-studio h1 { font-size: 25px; font-weight: 650; letter-spacing: -.04em; }
-.sf-studio h2 { font-size: 17px; font-weight: 600; }
-.sf-studio p { color: var(--muted-foreground); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-.sf-studio p[role=alert] { color: var(--destructive); }
-.sf-studio .sf-progress { display: flex; align-items: center; gap: 8px; line-height: 1.6; }
-.sf-studio .sf-progress svg { flex-shrink: 0; }
-.sf-studio .sf-layout { display: grid; grid-template-columns: minmax(258px, 32%) minmax(0, 1fr); gap: clamp(18px, 4cqw, 54px); margin-top: 26px; align-items: start; }
-.sf-studio .sf-controls, .sf-studio .sf-results { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.sf-studio .sf-controls label, .sf-studio .sf-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; font-weight: 500; }
-.sf-studio .sf-options > div { display: flex; flex-wrap: wrap; gap: 3px; }
-.sf-studio .sf-options button { font-size: 13px; padding: 0 9px; }
-.sf-studio .sf-options button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--border); }
-.sf-studio .sf-upload {
-    display: grid;
+
+.sf-studio .sf-brand {
+    display: flex;
+    align-items: center;
     gap: 12px;
+    min-width: 0;
+}
+
+.sf-studio .sf-brand-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--card) 85%, var(--muted));
+    color: var(--foreground);
+    display: grid;
     place-items: center;
-    align-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
+}
+
+.sf-studio .sf-title-block {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.sf-studio .sf-title-row,
+.sf-studio .sf-stage-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.sf-studio h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+}
+
+.sf-studio h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.sf-studio p {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
+.sf-studio .sf-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--muted) 70%, transparent);
+    color: var(--muted-foreground);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.sf-studio .sf-header-btn {
+    border-radius: 10px;
+    flex-shrink: 0;
+}
+
+/* 主双栏布局：左侧参数卡 + 右侧九宫格工作台卡 */
+.sf-studio .sf-layout {
+    display: grid;
+    grid-template-columns: 312px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+}
+
+.sf-studio .sf-panel {
+    min-width: 0;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--card) 72%, transparent);
+}
+
+/* 左侧参数卡片 */
+.sf-studio .sf-controls {
+    position: sticky;
+    top: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.sf-studio .sf-upload {
+    position: relative;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 168px;
+    padding: 16px;
+    border-radius: 12px;
+    border: 1.5px dashed var(--border);
+    background: color-mix(in srgb, var(--muted) 42%, transparent);
+    color: var(--foreground);
     cursor: pointer;
-    min-height: 160px;
-    padding: 14px;
-    border-radius: 14px;
-    border: 1px dashed var(--muted-foreground);
-    background: color-mix(in srgb, var(--muted) 58%, transparent);
+    overflow: hidden;
+    transition: border-color 150ms ease, background-color 150ms ease;
 }
-.sf-studio .sf-upload:hover { background: var(--accent); }
-.sf-studio .sf-upload img { max-height: 180px; max-width: 100%; border-radius: 8px; object-fit: contain; }
-.sf-studio .sf-tools { justify-content: start; gap: 16px; }
-.sf-studio .sf-tools label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; }
-.sf-studio input[type=range] { accent-color: var(--foreground); width: 100px; }
-.sf-studio .sf-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(6px, 1.6cqw, 18px); }
-.sf-studio .sf-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.sf-studio .sf-cell canvas, .sf-studio .sf-placeholder { width: 100%; aspect-ratio: 1; border-radius: 12px; }
-.sf-studio .sf-cell canvas { background: repeating-conic-gradient(var(--muted) 0 25%, transparent 0 50%) 0 0 / 18px 18px; }
-.sf-studio .sf-placeholder { display: grid; place-content: center; justify-items: center; gap: 9px; color: var(--muted-foreground); background: color-mix(in srgb, var(--muted) 62%, transparent); font-size: 13px; }
-.sf-studio .sf-placeholder svg { width: clamp(26px, 4cqw, 46px); height: auto; transform: rotate(-9deg); }
-.sf-studio .sf-cell:nth-child(2n) .sf-placeholder svg { transform: rotate(8deg); }
-.sf-studio .sf-caption { gap: 2px; flex-wrap: nowrap; justify-content: center; }
-.sf-studio .sf-caption input { min-width: 0; text-align: center; padding: 4px; height: 32px; box-shadow: none; background: transparent; }
-.sf-studio .sf-caption button { padding: 6px; }
-@container (max-width: 700px) {
-    .sf-studio .sf-layout { grid-template-columns: minmax(0, 1fr); gap: 30px; }
-    .sf-studio .sf-upload { min-height: 120px; }
-    .sf-studio .sf-controls { gap: 12px; }
+
+.sf-studio .sf-upload:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--foreground) 45%, var(--border));
+    background: color-mix(in srgb, var(--muted) 65%, transparent);
 }
-@container (max-width: 430px) {
-    .sf-studio .sf-caption { flex-direction: column; }
-    .sf-studio .sf-caption input { font-size: 13px; }
-    .sf-studio h1 { font-size: 21px; }
+
+.sf-studio .sf-upload:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.sf-studio .sf-upload.is-filled {
+    border-style: solid;
+    border-color: var(--border);
+    background: var(--background);
+    padding: 12px 12px 14px;
+    min-height: 184px;
+}
+
+.sf-studio .sf-upload-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    display: grid;
+    place-items: center;
+    color: var(--foreground);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 5%);
+}
+
+.sf-studio .sf-upload-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.sf-studio .sf-upload-desc {
+    font-size: 12px;
+    color: var(--muted-foreground);
+}
+
+.sf-studio .sf-upload-preview {
+    width: 100%;
+    height: 148px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.sf-studio .sf-upload-preview img {
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 8px;
+    object-fit: contain;
+}
+
+.sf-studio .sf-upload-badge {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--background) 92%, transparent);
+    backdrop-filter: blur(8px);
+    color: var(--foreground);
+    font-size: 11px;
+    font-weight: 500;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 8%);
+    transition: background-color 120ms ease;
+}
+
+.sf-studio .sf-upload.is-filled:hover:not(:disabled) .sf-upload-badge {
+    background: var(--muted);
+}
+
+/* 参数字段分组 */
+.sf-studio .sf-field {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.sf-studio .sf-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sf-studio .sf-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--foreground);
+}
+
+.sf-studio .sf-label-hint {
+    font-size: 11px;
+    color: var(--muted-foreground);
+}
+
+/* 主题分段切换器 */
+.sf-studio .sf-segmented {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--muted) 72%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.sf-studio .sf-segmented-btn {
+    height: 30px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.sf-studio .sf-segmented-btn:hover:not(:disabled) {
+    color: var(--foreground);
+}
+
+.sf-studio .sf-segmented-btn.is-active {
+    background: var(--background);
+    color: var(--foreground);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+}
+
+.sf-studio .sf-segmented-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* 风格 2×2 选项卡片 */
+.sf-studio .sf-style-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.sf-studio .sf-style-chip {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.sf-studio .sf-style-chip:hover:not(:disabled) {
+    color: var(--foreground);
+    background: color-mix(in srgb, var(--muted) 55%, var(--background));
+}
+
+.sf-studio .sf-style-chip.is-active {
+    border-color: var(--foreground);
+    background: color-mix(in srgb, var(--muted) 75%, var(--background));
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+.sf-studio .sf-style-chip:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.sf-studio .sf-note-input {
+    min-height: 76px;
+    border-radius: 10px;
+    background: var(--background);
+    font-size: 13px;
+    resize: vertical;
+}
+
+.sf-studio .sf-cta-block {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+
+.sf-studio .sf-generate-btn {
+    width: 100%;
+    height: 40px;
+    border-radius: 10px;
+    font-weight: 600;
+}
+
+.sf-studio .sf-controls-tip {
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+}
+
+/* 右侧九宫格工作台卡片 */
+.sf-studio .sf-results {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.sf-studio .sf-stage-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+.sf-studio .sf-stage-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sf-studio .sf-stage-actions button {
+    border-radius: 9px;
+}
+
+/* 切图与配字工具条 */
+.sf-studio .sf-tools-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 9px 16px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--muted) 40%, transparent);
+}
+
+.sf-studio .sf-tools-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.sf-studio .sf-switch-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--foreground);
+    cursor: pointer;
+    user-select: none;
+}
+
+.sf-studio .sf-tools-divider {
+    width: 1px;
+    height: 14px;
+    background: var(--border);
+}
+
+.sf-studio .sf-tolerance {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+}
+
+.sf-studio .sf-tolerance input[type=range] {
+    width: 112px;
+    height: 5px;
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+
+.sf-studio .sf-tolerance-value {
+    min-width: 28px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* 状态提示条 */
+.sf-studio .sf-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    border: 1px solid var(--border);
+}
+
+.sf-studio .sf-banner.is-muted {
+    background: color-mix(in srgb, var(--muted) 45%, transparent);
+    color: var(--muted-foreground);
+}
+
+.sf-studio .sf-banner.is-info {
+    border-color: color-mix(in srgb, var(--primary) 28%, transparent);
+    background: color-mix(in srgb, var(--primary) 8%, transparent);
+    color: var(--foreground);
+}
+
+.sf-studio .sf-banner.is-success {
+    border-color: color-mix(in srgb, #10b981 30%, transparent);
+    background: color-mix(in srgb, #10b981 10%, transparent);
+    color: #047857;
+}
+
+.dark .sf-studio .sf-banner.is-success {
+    color: #6ee7b7;
+}
+
+.sf-studio .sf-banner.is-error {
+    border-color: color-mix(in srgb, var(--destructive) 35%, transparent);
+    background: color-mix(in srgb, var(--destructive) 10%, transparent);
+    color: var(--destructive);
+}
+
+/* 主体内容与九宫格卡片 */
+.sf-studio .sf-stage-body {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.sf-studio .sf-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.sf-studio .sf-cell {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: 12px;
+    border: 1px dashed var(--border);
+    background: color-mix(in srgb, var(--muted) 32%, transparent);
+    overflow: hidden;
+    transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.sf-studio .sf-cell.is-ready {
+    border-style: solid;
+    border-color: var(--border);
+    background: var(--background);
+}
+
+.sf-studio .sf-cell.is-ready:hover {
+    border-color: color-mix(in srgb, var(--foreground) 32%, var(--border));
+    box-shadow: 0 4px 12px rgb(0 0 0 / 6%);
+    transform: translateY(-1px);
+}
+
+.dark .sf-studio .sf-cell.is-ready:hover {
+    box-shadow: 0 6px 16px rgb(0 0 0 / 28%);
+}
+
+.sf-studio .sf-cell-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.sf-studio .sf-cell-stage canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* 低对比度透明棋盘格，兼容浅色与深色主题 */
+.sf-studio .sf-checker {
+    background-color: #f6f6f7;
+    background-image:
+        linear-gradient(45deg, #ebebee 25%, transparent 25%),
+        linear-gradient(-45deg, #ebebee 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #ebebee 75%),
+        linear-gradient(-45deg, transparent 75%, #ebebee 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.dark .sf-studio .sf-checker {
+    background-color: #1f1d1b;
+    background-image:
+        linear-gradient(45deg, #2a2724 25%, transparent 25%),
+        linear-gradient(-45deg, #2a2724 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #2a2724 75%),
+        linear-gradient(-45deg, transparent 75%, #2a2724 75%);
+}
+
+.sf-studio .sf-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px;
+    text-align: center;
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+
+.sf-studio .sf-placeholder-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--background);
+    border: 1px solid var(--border);
+    display: grid;
+    place-items: center;
+    color: var(--muted-foreground);
+    transform: rotate(-7deg);
+}
+
+.sf-studio .sf-cell:nth-child(2n) .sf-placeholder-icon {
+    transform: rotate(7deg);
+}
+
+.sf-studio .sf-placeholder-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+/* 卡片底部一体化配字编辑与下载栏 */
+.sf-studio .sf-cell-footer {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--muted) 30%, var(--background));
+}
+
+.sf-studio .sf-caption-input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    box-shadow: none;
+    text-align: center;
+    font-size: 12px;
+    color: var(--foreground);
+}
+
+.sf-studio .sf-caption-input:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+
+.sf-studio .sf-caption-input:focus-visible {
+    background: var(--background);
+    box-shadow: 0 0 0 1px var(--ring);
+}
+
+.sf-studio .sf-cell-index {
+    flex: 1;
+    min-width: 0;
+    padding: 0 6px;
+    font-size: 11px;
+    color: var(--muted-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sf-studio .sf-cell-dl {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+}
+
+.sf-studio .sf-cell-dl:hover:not(:disabled) {
+    color: var(--foreground);
+    background: var(--muted);
+}
+
+/* 卡片底部说明与清空操作栏 */
+.sf-studio .sf-stage-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--muted) 25%, transparent);
+}
+
+.sf-studio .sf-stage-footer p {
+    font-size: 11px;
+    flex: 1 1 240px;
+}
+
+.sf-studio .sf-clear-btn {
+    border-radius: 8px;
+    color: var(--muted-foreground);
+    flex-shrink: 0;
+}
+
+.sf-studio .sf-clear-btn:hover:not(:disabled) {
+    color: var(--destructive);
+    background: color-mix(in srgb, var(--destructive) 10%, transparent);
+}
+
+/* 容器响应式：平板与手机端自适应 */
+@container (max-width: 780px) {
+    .sf-studio .sf-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sf-studio .sf-controls {
+        position: static;
+    }
+
+    .sf-studio .sf-upload {
+        min-height: 136px;
+    }
+
+    .sf-studio .sf-upload.is-filled {
+        min-height: 156px;
+    }
+}
+
+@container (max-width: 520px) {
+    .sf-studio .sf-grid {
+        gap: 8px;
+    }
+
+    .sf-studio .sf-stage-body {
+        padding: 10px;
+    }
+
+    .sf-studio .sf-stage-header,
+    .sf-studio .sf-tools-bar,
+    .sf-studio .sf-stage-footer {
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    .sf-studio .sf-cell-footer {
+        padding: 3px 4px;
+    }
+
+    .sf-studio .sf-caption-input {
+        height: 26px;
+        padding: 0 3px;
+        font-size: 11px;
+    }
+
+    .sf-studio .sf-cell-dl {
+        width: 24px;
+        height: 24px;
+    }
+
+    .sf-studio .sf-cell-index {
+        font-size: 10px;
+        padding: 0 4px;
+    }
+
+    .sf-studio .sf-tolerance input[type=range] {
+        width: 88px;
+    }
+
+    .sf-studio .sf-placeholder-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+    }
+
+    .sf-studio .sf-placeholder-icon svg {
+        width: 17px;
+        height: 17px;
+    }
+
+    .sf-studio .sf-placeholder {
+        gap: 5px;
+        padding: 6px;
+        font-size: 11px;
+    }
 }
