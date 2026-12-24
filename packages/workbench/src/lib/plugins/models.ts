@@ -4,7 +4,8 @@ import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { startMobileGeneration } from "@workbench/services/mobile-generation";
 import { requestVideoGeneration, storeGeneratedVideo } from "@workbench/services/api/video";
-import { imageToDataUrl } from "@workbench/services/image-storage";
+import { blobToDataUrl, imageToDataUrl } from "@workbench/services/image-storage";
+import { requestAudioGeneration } from "@workbench/services/api/audio";
 import { getModelConfigIssue, modelOptionLabel, selectableModelsByCapability, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { buildGenerationConfig } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { capabilityCaller } from "./capability-caller";
@@ -84,10 +85,24 @@ export const workspaceModelMethods: ModelsCapability = {
         const signal = input.signal ? AbortSignal.any([context.signal, input.signal]) : context.signal;
         signal.throwIfAborted();
         const config = modelConfig("text", input.model);
-        const messages: AiTextMessage[] = [...(input.system === undefined ? [] : [{ role: "system" as const, content: input.system }]), { role: "user", content: input.prompt }];
+        const content: AiTextMessage["content"] = input.references?.length ? [
+            { type: "text", text: input.prompt },
+            ...input.references.map(url => ({ type: "image_url" as const, image_url: { url } })),
+        ] : input.prompt;
+        const messages: AiTextMessage[] = [...(input.system === undefined ? [] : [{ role: "system" as const, content: input.system }]), { role: "user", content }];
         const text = await requestImageQuestion(config, messages, delta => { signal.throwIfAborted(); input.onDelta?.(delta); }, { signal });
         signal.throwIfAborted();
         return { text };
+    },
+    async generateAudio(input, context) {
+        const signal = input.signal ? AbortSignal.any([context.signal, input.signal]) : context.signal;
+        signal.throwIfAborted();
+        const config = modelConfig("audio", input.model, { audioVoice: input.voice ?? useConfigStore.getState().config.audioVoice });
+        const audios = input.referenceAudio ? [{ url: input.referenceAudio }] : [];
+        const result = await requestAudioGeneration(config, input.prompt, { signal }, audios);
+        const url = typeof result === "string" ? result : await blobToDataUrl(result);
+        signal.throwIfAborted();
+        return { url };
     },
     listModels({ capability }, { signal }) {
         signal.throwIfAborted();

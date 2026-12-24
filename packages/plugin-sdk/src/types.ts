@@ -122,6 +122,8 @@ export type TasksCapability = {
 
 export type GenerateTextInput = {
     prompt: string;
+    /** 依次作为用户消息的图片内容，需使用支持视觉输入的模型。 */
+    references?: string[];
     signal?: AbortSignal;
     model?: string;
     system?: string; // 附加系统提示词(拼在宿主系统提示之后)
@@ -132,12 +134,22 @@ export type GenerateTextResult = {
     text: string;
 };
 
+export type GenerateAudioInput = {
+    prompt: string;
+    model?: string;
+    signal?: AbortSignal;
+    voice?: string;
+    /** 声音克隆使用用户授权的参考音频。 */
+    referenceAudio?: string;
+};
+
 /** 工作区模型服务；取消信号来自取得能力时的作用域绑定。 */
 export type ModelsCapability = {
     generateImage: (input: GenerateImageInput, context: CapabilityCallContext) => Promise<GenerateImageResult>;
     generateVideo: (input: GenerateVideoInput, context: CapabilityCallContext) => Promise<GenerateVideoResult>;
     submitVideo: (input: SubmitVideoInput, context: CapabilityCallContext) => Promise<SubmitVideoResult>;
     generateText: (input: GenerateTextInput, context: CapabilityCallContext) => Promise<GenerateTextResult>;
+    generateAudio: (input: GenerateAudioInput, context: CapabilityCallContext) => Promise<{ url: string }>;
     listModels: (input: { capability?: ModelCapability }, context: CapabilityCallContext) => ReadonlySnapshot<ModelOption[]>;
     defaultModel: (input: { capability: ModelCapability }, context: CapabilityCallContext) => string;
 };
@@ -531,7 +543,7 @@ export type PluginContext = {
         remove(key: string): Promise<void>;
     };
     images: {
-        /** 原生工作台接管生成图片与压缩包的系统保存。 */
+        /** 原生工作台接管生成图片、视频、文档和压缩包的系统保存。 */
         saveGenerated?: (file: Blob, name: string) => Promise<void>;
         canPackGenerated?: boolean;
         store(file: Blob, signal: AbortSignal): Promise<{ url: string; storageKey?: string; width: number; height: number; bytes: number; mimeType: string }>;

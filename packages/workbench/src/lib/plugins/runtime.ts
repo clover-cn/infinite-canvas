@@ -314,9 +314,11 @@ function createPluginInstance(pkg: PluginPackage, scope: PluginScope, registry =
                 saveGenerated: (file: Blob, name: string) => tracked(scope, async () => {
                     assertEnabled();
                     const { saveDownload, saveMediaDownload, checkGeneratedBatch } = await import("@workbench/services/save-download");
-                    if (file.type === "application/zip") {
+                    if (file.type === "application/zip" || file.type === "application/pdf") {
                         await checkGeneratedBatch(async () => true);
                         await saveDownload(file, name, scope.signal);
+                    } else if (file.type === "video/mp4" || file.type === "video/webm") {
+                        await saveMediaDownload("media", undefined, async () => file, name, scope.signal, { kind: "video", contentId: nanoid() });
                     } else if (file.type === "image/png") {
                         await saveMediaDownload("images", undefined, async () => file, name, scope.signal, { kind: "image", contentId: nanoid() });
                     } else throw new PluginError("PLUGIN_INVALID");

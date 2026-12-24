@@ -194,8 +194,12 @@ export const models = defineCapability<ModelsCapability>({
             z.object({ kind: z.literal("completed"), result: videoResult }).strict(),
         ]) },
         generateText: {
-            input: z.object({ ...generationInput, system: z.string().optional(), onDelta: z.custom<(text: string) => void>((value) => typeof value === "function").optional() }).strict(),
+            input: z.object({ ...generationInput, references: z.array(z.string()).optional(), system: z.string().optional(), onDelta: z.custom<(text: string) => void>((value) => typeof value === "function").optional() }).strict(),
             output: z.object({ text: z.string() }),
+        },
+        generateAudio: {
+            input: z.object({ ...generationInput, voice: z.string().optional(), referenceAudio: z.string().optional() }).strict(),
+            output: z.object({ url: z.string().min(1) }),
         },
     },
 });

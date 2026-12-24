@@ -500,9 +500,48 @@ test("无节点插件启动、业务事件、失败回收和重复停用", async
     assert.equal(usePluginStore.getState().states.test.status, "failed");
 });
 
+async function pluginModelFixture() {
+    const runtime = await import("../src/services/api/models/runtime");
+    const unused = async (): Promise<never> => { throw new Error("未预期的请求"); };
+    if (!runtime.models) runtime.initializeModels({
+        generateText: unused, generateAudio: unused, generateImages: unused,
+        createVideoTask: unused, queryVideoTask: unused, fetchText: unused,
+    });
+    return runtime.models;
+}
+
+test("页面插件把分镜草稿和声音样本按类型传给工作区模型", async t => {
+    await activate("export default {};");
+    const adapter = await pluginModelFixture();
+    const { defaultConfig, useConfigStore } = await import("../src/stores/use-config-store");
+    await (await import("../src/stores/use-call-script-store")).callScriptsReady;
+    const config = useConfigStore.getState().config;
+    t.after(async () => { await deactivatePlugin("test"); useConfigStore.setState({ config }); });
+    const models = [
+        { name: "writer", capability: "text" as const, scriptId: "openai-chat-text" },
+        { name: "voice", capability: "audio" as const, scriptId: "mimo-voiceclone" },
+    ];
+    useConfigStore.setState({ config: { ...defaultConfig, textModel: "g::writer", audioModel: "g::voice", channels: [
+        { id: "c", name: "测试", baseUrl: "https://model.invalid", groups: [{ id: "g", name: "组", apiKey: "test", models }] },
+    ] } });
+    const image = "data:image/png;base64,AA==", audio = "data:audio/wav;base64,AA==";
+    t.mock.method(adapter, "generateText", async (request: Parameters<typeof adapter.generateText>[0]) => {
+        assert.deepEqual(request.messages.at(-1)?.content, [{ type: "text", text: "拆分" }, { type: "image_url", image_url: { url: image } }]);
+        return "分镜";
+    });
+    t.mock.method(adapter, "generateAudio", async (request: Parameters<typeof adapter.generateAudio>[0]) => {
+        assert.equal(request.audios?.[0].url, audio);
+        assert.equal(request.options.voice, "");
+        return audio;
+    });
+    const model = getPluginContext("test")!.models;
+    assert.equal((await model.generateText({ prompt: "拆分", references: [image] })).text, "分镜");
+    assert.equal((await model.generateAudio({ prompt: "晚安", referenceAudio: audio })).url, audio);
+});
+
 test("跨项目操作不能写回；订阅自动清理，模型响应不能跨项目返回", async (t) => {
     await activate("export default {};");
-    const { initializeModels } = await import("../src/services/api/models/runtime");
+    const adapter = await pluginModelFixture();
     const { defaultConfig, useConfigStore } = await import("../src/stores/use-config-store");
     const { callScriptsReady } = await import("../src/stores/use-call-script-store");
     await callScriptsReady;
@@ -510,7 +549,7 @@ test("跨项目操作不能写回；订阅自动清理，模型响应不能跨�
     useConfigStore.setState({ config: { ...defaultConfig, textModel: "group::writer", channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid", groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text" }] }] }] } });
     const entered = deferred();
     const finish = deferred<string>();
-    initializeModels({ generateText: async () => { entered.resolve(); return finish.promise; }, generateImages: async () => [], generateAudio: async () => new Blob(), createVideoTask: async () => { throw new Error("UNUSED"); }, queryVideoTask: async () => { throw new Error("UNUSED"); }, fetchText: async () => { throw new Error("UNUSED"); } });
+    t.mock.method(adapter, "generateText", async () => { entered.resolve(); return finish.promise; });
     const canvas = canvasFixture("one");
     const other = canvasFixture("two");
     t.after(async () => { finish.resolve("late"); await deactivatePlugin("test"); setPluginCanvas(null); await Promise.all([canvas.close(), other.close()]); useConfigStore.setState({ config: previousConfig }); });
