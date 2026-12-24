@@ -6,6 +6,7 @@ import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import {
     ArrowUpRight,
     Bookmark,
+    Check,
     ChevronDown,
     ChevronUp,
     Download,
@@ -68,6 +69,7 @@ export default function CanvasPage() {
     const deleting = useCanvasStore(state => state.projectDeletions);
     const saves = useCanvasStore(state => state.saveStatus);
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
+    const toggleSelected = useCanvasUiStore(state => state.toggleSelectedProjectId);
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const syncStatus = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
 
@@ -108,19 +110,25 @@ export default function CanvasPage() {
     }, [keyword, projects, sharedProjectLabels, sort, spaceFilter]);
 
     const selected = new Set(selectedIds);
+    const selectableTemplates = templates.filter(template => deleting[template.id] !== "pending");
+    const selectedTemplates = selectableTemplates.filter(template => selected.has(template.id));
+    const allTemplatesSelected = selectableTemplates.length > 0 && selectedTemplates.length === selectableTemplates.length;
     const selectedProjects = visibleProjects.filter((project) => selected.has(project.id));
     const allVisibleSelected = visibleProjects.length > 0 && visibleProjects.every((project) => selected.has(project.id));
-    const showBatchBar = selectMode || selectedProjects.length > 0;
+    const showBatchBar = selectMode || selectedProjects.length > 0 || templates.some(template => selected.has(template.id));
 
     const exitSelectMode = () => {
         setSelectMode(false);
         useCanvasUiStore.setState({ selectedProjectIds: [] });
     };
 
-    const toggleSelectAll = () => {
-        useCanvasUiStore.setState({
-            selectedProjectIds: allVisibleSelected ? [] : visibleProjects.map((project) => project.id),
-        });
+    const toggleSelectAll = (items: CanvasProject[], allSelected: boolean) => {
+        const next = new Set(selectedIds);
+        for (const item of items) {
+            if (allSelected) next.delete(item.id);
+            else next.add(item.id);
+        }
+        useCanvasUiStore.setState({ selectedProjectIds: [...next] });
     };
 
     const mode = searchParams.get("mode");
@@ -192,7 +200,7 @@ export default function CanvasPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                            {projects.length > 0 ? (
+                            {projects.length > 0 || templates.length > 0 || selectMode ? (
                                 <Button
                                     type="button"
                                     variant={showBatchBar ? "secondary" : "outline"}
@@ -266,7 +274,7 @@ export default function CanvasPage() {
                                                 type="button"
                                                 onClick={() => {
                                                     if (spaceFilter === key) return;
-                                                    useCanvasUiStore.setState({ selectedProjectIds: [] });
+                                                    useCanvasUiStore.setState({ selectedProjectIds: selectedTemplates.map(template => template.id) });
                                                     setSpaceFilter(key);
                                                 }}
                                                 className={cn(
@@ -298,23 +306,43 @@ export default function CanvasPage() {
                 </header>
 
                 {templates.length > 0 && (
-                    <TemplateSection id="personal-templates" title="我的模板" hint="选择模板新建画布" icon={Bookmark}>
+                    <TemplateSection id="personal-templates" title="我的模板" hint={showBatchBar ? "点击卡片选择模板" : "选择模板新建画布"} icon={Bookmark}>
+                        {showBatchBar && (
+                            <div className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-card/90 px-3.5 py-2 text-xs">
+                                <div className="flex items-center gap-3">
+                                    <button type="button" className="font-medium underline-offset-2 hover:underline" disabled={!selectableTemplates.length}
+                                        onClick={() => toggleSelectAll(selectableTemplates, allTemplatesSelected)}>
+                                        {allTemplatesSelected ? "取消全选模板" : "全选模板"}
+                                    </button>
+                                    <span aria-live="polite" className="tabular-nums text-muted-foreground">已选 {selectedTemplates.length} / {selectableTemplates.length} 个模板</span>
+                                </div>
+                                <Button type="button" size="xs" variant="outline" className="text-destructive hover:text-destructive"
+                                    disabled={!selectedTemplates.length} onClick={() => setDeleteIds(selectedTemplates.map(template => template.id), "template")}>
+                                    <Trash2 className="size-3.5" />删除选中模板
+                                </Button>
+                            </div>
+                        )}
                         {templates.map(template => {
                             const busy = applyingTemplateId === template.id;
+                            const checked = selected.has(template.id);
                             const status = deleting[template.id] === "pending" ? "正在删除…" : deleting[template.id] === "error" ? "删除失败，请重试" : saves[template.id] === "error" ? "模板未保存" : "";
                             return <div key={template.id} className="group/personal relative min-w-0">
-                                <button type="button" className={cn(templateCard, "h-full")} disabled={!hydrated || !!applyingTemplateId || !!deleting[template.id]}
-                                    aria-busy={busy} onClick={() => void createFromTemplate(template)}>
+                                <button type="button" className={cn(templateCard, "h-full", checked && "border-foreground/50 ring-2 ring-foreground/20")}
+                                    disabled={!hydrated || !!applyingTemplateId || deleting[template.id] === "pending" || (!showBatchBar && !!deleting[template.id])}
+                                    aria-busy={busy} aria-pressed={showBatchBar ? checked : undefined}
+                                    onClick={() => showBatchBar ? toggleSelected(template.id, !checked) : void createFromTemplate(template)}>
                                     <span className="flex w-full items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                                         <span className="inline-flex items-center gap-1.5">
-                                            <span className="grid size-6 place-items-center rounded-lg bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
+                                            {showBatchBar ? <span className={cn("grid size-6 place-items-center rounded-full border", checked ? "border-foreground bg-foreground text-background" : "border-border bg-background")}>
+                                                {checked && <Check className="size-3.5" />}
+                                            </span> : <span className="grid size-6 place-items-center rounded-lg bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
                                                 <Bookmark className="size-3.5" />
-                                            </span>
+                                            </span>}
                                             个人模板
                                         </span>
                                         <span className="inline-flex items-center gap-1 text-[11px]">
                                             <span className="rounded-full bg-muted/90 px-2 py-0.5">{template.nodes.length} 个节点</span>
-                                            <ArrowUpRight className="size-3.5 opacity-0 transition group-hover:opacity-80 group-focus-visible:opacity-80" />
+                                            {!showBatchBar && <ArrowUpRight className="size-3.5 opacity-0 transition group-hover:opacity-80 group-focus-visible:opacity-80" />}
                                         </span>
                                     </span>
                                     <span className="mt-2.5 flex w-full items-center gap-1.5 text-sm font-semibold">
@@ -329,10 +357,10 @@ export default function CanvasPage() {
                                         {status || `${template.connections.length} 条连线 · ${new Date(template.updatedAt).toLocaleDateString("zh-CN")} 保存`}
                                     </span>
                                 </button>
-                                <Button variant="ghost" size="icon-sm" className="absolute right-2 bottom-1.5 text-muted-foreground opacity-0 transition-opacity group-hover/personal:opacity-100 group-focus-within/personal:opacity-100 hover:text-destructive [@media(any-pointer:coarse)]:opacity-100"
-                                    title="删除模板" aria-label={`删除模板 ${template.title}`} onClick={() => setDeleteIds([template.id])} disabled={deleting[template.id] === "pending" || busy}>
+                                {!showBatchBar && <Button variant="ghost" size="icon-sm" className="absolute right-2 bottom-1.5 text-muted-foreground opacity-0 transition-opacity group-hover/personal:opacity-100 group-focus-within/personal:opacity-100 hover:text-destructive [@media(any-pointer:coarse)]:opacity-100"
+                                    title="删除模板" aria-label={`删除模板 ${template.title}`} onClick={() => setDeleteIds([template.id], "template")} disabled={deleting[template.id] === "pending" || busy}>
                                     <Trash2 className="size-3.5" />
-                                </Button>
+                                </Button>}
                             </div>;
                         })}
                     </TemplateSection>
@@ -383,7 +411,7 @@ export default function CanvasPage() {
                         <div className="flex items-center gap-3">
                             <button
                                 type="button"
-                                onClick={toggleSelectAll}
+                                onClick={() => toggleSelectAll(visibleProjects, allVisibleSelected)}
                                 className="font-medium text-foreground underline-offset-2 hover:underline"
                             >
                                 {allVisibleSelected ? "取消全选" : "全选当前列表"}
@@ -444,7 +472,7 @@ export default function CanvasPage() {
                                         key={project.id}
                                         project={project}
                                         sharedWorkspaceName={sharedProjectLabels.get(project.id)}
-                                        selectMode={selectMode}
+                                        selectMode={showBatchBar}
                                     />
                                 ))}
                             </div>

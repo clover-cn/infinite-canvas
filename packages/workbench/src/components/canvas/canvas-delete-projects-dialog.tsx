@@ -9,7 +9,10 @@ import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-act
 
 export function CanvasDeleteProjectsDialog({ sharedProjectLabels }: { sharedProjectLabels?: ReadonlyMap<string, string> }) {
     const ids = useCanvasUiStore((state) => state.deleteProjectIds);
-    const template = useCanvasStore(state => ids.length === 1 && state.projects.find(project => project.id === ids[0] && project.sceneTemplate));
+    const template = useCanvasUiStore(state => state.deleteProjectKind === "template");
+    const projects = useCanvasStore(state => ids.length ? state.projects : undefined);
+    const targets = new Set(ids);
+    const remaining = projects?.filter(project => targets.has(project.id) && Boolean(project.sceneTemplate) === template) ?? [];
     const sharedCount = ids.filter((id) => sharedProjectLabels?.has(id)).length;
     const scope = sharedCount ? [ids.length > sharedCount && `个人空间 ${ids.length - sharedCount} 个`, `协作工作区 ${sharedCount} 个`].filter(Boolean).join("、") : "个人空间";
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
@@ -20,7 +23,7 @@ export function CanvasDeleteProjectsDialog({ sharedProjectLabels }: { sharedProj
     const failed = ids.some((id) => deletions[id] === "error");
     const opener = useRef<HTMLElement | null>(null);
     const confirm = async () => {
-        if (!await deleteProjects(ids) || useCanvasUiStore.getState().deleteProjectIds !== ids) return;
+        if (!await deleteProjects(remaining.map(project => project.id)) || useCanvasUiStore.getState().deleteProjectIds !== ids) return;
         removeSelectedIds(ids);
         setDeleteIds([]);
     };
@@ -40,14 +43,17 @@ export function CanvasDeleteProjectsDialog({ sharedProjectLabels }: { sharedProj
                     </button>
                     <AlertDialog.Title className="mb-2 pr-8 text-base font-semibold leading-6">{template ? "删除模板？" : "删除画布？"}</AlertDialog.Title>
                     <AlertDialog.Description className="break-words text-sm text-muted-foreground">
-                        {template ? `将删除「${template.title}」。原画布和已经套用的画布不受影响。` : <>
+                        {template ? <>
+                            {failed ? `还有 ${remaining.length} 个模板未删除，请重试。` : ids.length === 1 && remaining.length ? `将删除「${remaining[0].title}」。` : `将删除选中的 ${remaining.length} 个个人模板。`}
+                            原画布和已经套用的画布不受影响。
+                        </> : <>
                             {sharedProjectLabels && `涉及${scope}。`}
                             {failed ? "部分画布尚未删除完成，请重试。" : `将删除 ${ids.length} 个画布，节点、连线、版本快照和聊天记录也会一起移除。正在进行的聊天将停止。`}
                         </>}
                     </AlertDialog.Description>
                     <footer className="mt-3 flex justify-end gap-2">
                         <AlertDialog.Cancel asChild><Button variant="outline" aria-label={deleting || failed ? "关闭" : "取消"}>{deleting || failed ? "关 闭" : "取 消"}</Button></AlertDialog.Cancel>
-                        <Button variant="destructive" className="bg-(--workbench-message-error) enabled:text-white! hover:bg-(--workbench-message-error)" aria-label={failed ? "重试删除" : "删除"} aria-busy={deleting} disabled={deleting} onClick={confirm}>
+                        <Button variant="destructive" className="bg-(--workbench-message-error) enabled:text-white! hover:bg-(--workbench-message-error)" aria-label={failed ? "重试删除" : "删除"} aria-busy={deleting} disabled={deleting || !remaining.length} onClick={confirm}>
                             {deleting && <LoaderCircle aria-hidden className="size-4 animate-spin" />}{failed ? "重试删除" : "删 除"}
                         </Button>
                     </footer>

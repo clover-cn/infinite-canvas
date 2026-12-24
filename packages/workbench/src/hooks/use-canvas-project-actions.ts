@@ -72,7 +72,7 @@ export function useCanvasProjectActions(viewKey: string, parentSignal?: AbortSig
             await deleteCanvasProjects(projectIds);
             return !scope.signal.aborted;
         } catch (error) {
-            reportFailure(error, scope, "画布尚未删除完成，请重试。");
+            reportFailure(error, scope, "删除未完成，请重试。");
             return false;
         }
     }, [reportFailure, scope]);
