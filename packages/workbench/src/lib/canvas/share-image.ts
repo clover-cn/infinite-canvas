@@ -133,7 +133,7 @@ export function workflow({ nodes, connections }: CanvasGraph, pictures: Map<stri
     });
     const left = bounds.left - 64, top = bounds.top - 64;
     const width = bounds.right - left + 64, height = bounds.bottom - top + 64;
-    return { width, height, left, top, async draw(ctx: Context, exportSignal?: AbortSignal) {
+    return { width, height, async draw(ctx: Context, exportSignal?: AbortSignal) {
         const probe = document.createElement("span");
         document.body.append(probe);
         function color(value: string) {
@@ -194,7 +194,7 @@ export function workflow({ nodes, connections }: CanvasGraph, pictures: Map<stri
     } };
 }
 
-export async function paintSheet(canvas: HTMLCanvasElement, sheet: ReturnType<typeof workflow | typeof collage>, scale: number, exportSignal?: AbortSignal) {
+export async function paintSheet(canvas: HTMLCanvasElement, sheet: ReturnType<typeof workflow>, scale: number, exportSignal?: AbortSignal) {
     canvas.width = Math.ceil(sheet.width * scale);
     canvas.height = Math.ceil(sheet.height * scale);
     const ctx = canvas.getContext("2d");
