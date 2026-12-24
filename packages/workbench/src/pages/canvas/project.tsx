@@ -1572,6 +1572,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 {videoEditorOverlay}
                 {dialog === "template" && currentProject && <SaveTemplateDialog project={currentProject} close={() => setDialog(undefined)} />}
                 {(dialog === "workflow" || dialog === "selection") && <Suspense fallback={null}><ShareImageDialog session={session} selection={dialog === "selection"} mode={currentProject!.backgroundMode} close={() => setDialog(undefined)} /></Suspense>}
+                {dialog === "replay" && <Suspense fallback={null}><ReplayDialog session={session} mode={currentProject!.backgroundMode} close={() => setDialog(undefined)} /></Suspense>}
                 {dialog === "milestones" && <Suspense fallback={null}><MilestoneDialog session={session} isGenerating={isGenerating} close={() => setDialog(undefined)} /></Suspense>}
 
                 {comparison && <Suspense fallback={null}><ImageCompare items={comparison} close={() => setComparison(undefined)} apply={async item => {
@@ -1637,5 +1638,6 @@ function CompactInputPanel({ node, renderPanel }: { node: CanvasNodeData; render
 }
 
 const ImageCompare = lazy(() => import("@workbench/components/canvas/image-compare"));
+const ReplayDialog = lazy(() => import("@workbench/components/canvas/replay-dialog"));
 const ShareImageDialog = lazy(() => import("@workbench/components/canvas/share-image-dialog"));
 const MilestoneDialog = lazy(() => import("@workbench/components/canvas/milestone-dialog"));

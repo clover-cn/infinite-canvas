@@ -2,7 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { History, Home, Images, LayoutTemplate, Network, Redo2, Share2, Undo2 } from "lucide-react";
+import { Film, History, Home, Images, LayoutTemplate, Network, Redo2, Share2, Undo2 } from "lucide-react";
 import { arrangeGraph } from "@infinite-canvas/shared/canvas/ops/layout";
 import { fitNodesViewport } from "@infinite-canvas/shared/canvas/templates";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
@@ -11,7 +11,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 
-type ProjectDialog = "workflow" | "selection" | "milestones" | "template";
+type ProjectDialog = "workflow" | "selection" | "replay" | "milestones" | "template";
 
 export function registerCanvasProjectMenu(session: CanvasSession, navigate: NavigateFunction, feedback: Pick<typeof toast, "error"> = toast, container?: React.RefObject<HTMLDivElement | null>, open?: (dialog: ProjectDialog) => void) {
     let active = true;
@@ -44,6 +44,7 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
                             await session.transact(items.length ? [{ type: "move_nodes", items }] : [], { source: { kind: "ui" }, viewport });
                         },
                     },
+                    { id: "builtin:replay", type: "action", icon: <Film />, title: "创作过程回放", disabled: !snapshot.nodes.length, run: () => open?.("replay") },
                     { id: "builtin:share", type: "action", icon: <Share2 />, title: "导出分享图", disabled: !snapshot.nodes.length, run: () => open?.("workflow") },
                     { id: "builtin:history:separator", type: "separator" },
                     { id: "builtin:milestones", type: "action", icon: <History />, title: "版本快照", run: () => open?.("milestones") },
