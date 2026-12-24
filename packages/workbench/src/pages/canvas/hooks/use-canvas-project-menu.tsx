@@ -38,11 +38,10 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
                         id: "builtin:arrange", type: "action", icon: <Network />, title: "一键整理画布", disabled: snapshot.nodes.length < 2,
                         run: async () => {
                             const current = session.getSnapshot();
-                            const roots = arrangeGraph(current);
+                            const { arranged, items } = arrangeGraph(current);
                             const rect = container?.current?.getBoundingClientRect();
-                            const viewport = rect && fitNodesViewport(roots, rect.width, rect.height);
-                            const items = roots.map(({ id, position }) => ({ id, ...position }));
-                            await session.transact([{ type: "move_nodes", items }], { source: { kind: "ui" }, viewport });
+                            const viewport = rect && fitNodesViewport(arranged, rect.width, rect.height);
+                            await session.transact(items.length ? [{ type: "move_nodes", items }] : [], { source: { kind: "ui" }, viewport });
                         },
                     },
                     { id: "builtin:share", type: "action", icon: <Share2 />, title: "导出分享图", disabled: !snapshot.nodes.length, run: () => open?.("workflow") },

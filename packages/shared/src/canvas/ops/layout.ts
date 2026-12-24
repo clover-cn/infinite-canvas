@@ -76,5 +76,11 @@ export function arrangeGraph({ nodes, connections }: CanvasGraph) {
         x += widths[i % count] + 80;
         bottom = Math.max(bottom, y + node.height + 80);
     });
-    return roots.map(node => ({ ...node, position: positions.get(node.id)! }));
+    const items: { id: string; x: number; y: number }[] = [];
+    const arranged = roots.map(node => {
+        const position = positions.get(node.id)!;
+        if (position.x !== node.position.x || position.y !== node.position.y) items.push({ id: node.id, ...position });
+        return { ...node, position };
+    });
+    return { arranged, items };
 }
