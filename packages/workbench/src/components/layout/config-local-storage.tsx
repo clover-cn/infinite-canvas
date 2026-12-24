@@ -1,3 +1,4 @@
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { CircleAlert, FolderOpen, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -8,13 +9,40 @@ import { storageInspection } from "@workbench/services/storage-inspection/runtim
 import { hasVideoEditor, videoEditor } from "@workbench/services/video-editor/runtime";
 import { formatStorageBytes } from "@workbench/lib/local-storage-utils";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { ChannelRemoveConfirmation } from "./channel-remove-confirmation";
 import "./config-network.css";
 import "./config-local-storage.css";
 
 const assetCategories = new Set(["images", "media", "previews", "library"]);
 const assetColor = "light-dark(#4096ff, #3b82f6)";
 const otherColor = "var(--storage-tertiary)";
+
+function CleanupButton({ label, question, description, disabled, onConfirm }: {
+    label: string; question: string; description: string; disabled: boolean; onConfirm: () => Promise<void>;
+}) {
+    const [open, setOpen] = useState(false);
+    const [pending, setPending] = useState(false);
+    return <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" disabled={disabled || pending}>
+                <Trash2 aria-hidden className="size-3.5" />{label}
+            </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+            <AlertDialogHeader>
+                <AlertDialogTitle>{question}</AlertDialogTitle>
+                <AlertDialogDescription>{description}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+                <AlertDialogCancel>{pending ? "关闭" : "取消"}</AlertDialogCancel>
+                <AlertDialogAction disabled={pending} onClick={async (event) => {
+                    event.preventDefault();
+                    setPending(true);
+                    try { await onConfirm(); } finally { setPending(false); setOpen(false); }
+                }}>{pending ? "正在清理…" : "确定"}</AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
+    </AlertDialog>;
+}
 
 export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
     const [usage, setUsage] = useState<StorageUsage | null>(null);
@@ -107,13 +135,11 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
                         <div className="flex flex-wrap items-center gap-1">
                             {storageInspection.openFolder && <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" onClick={openFolder}><FolderOpen aria-hidden className="size-3.5" />打开存储文件夹</Button>}
                             {videoCacheBytes > 0 && hasVideoEditor() && (
-                                <ChannelRemoveConfirmation question="清理视频剪辑缓存？" description="将删除本机生成的代理视频、缩略图和预渲染片段，不影响草稿与原始素材，下次剪辑时可自动重建。" onConfirm={cleanupVideoCache}>
-                                    <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" disabled={loading}><Trash2 aria-hidden className="size-3.5" />清理剪辑缓存</Button>
-                                </ChannelRemoveConfirmation>
+                                <CleanupButton label="清理剪辑缓存" question="清理视频剪辑缓存？" disabled={loading} onConfirm={cleanupVideoCache}
+                                    description="将删除本机生成的代理视频、缩略图和预渲染片段，不影响草稿与原始素材，下次剪辑时可自动重建。" />
                             )}
-                            <ChannelRemoveConfirmation question="清理未使用的文件？" description="将删除没有被画布、资产、生成记录、聊天和插件使用的图片与音视频。已删除内容的撤销记录可能无法再恢复其中的文件。" onConfirm={cleanup}>
-                                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" disabled={loading}><Trash2 aria-hidden className="size-3.5" />清理未使用文件</Button>
-                            </ChannelRemoveConfirmation>
+                            <CleanupButton label="清理未使用文件" question="清理未使用的文件？" disabled={loading} onConfirm={cleanup}
+                                description="将删除没有被画布、资产、生成记录、聊天和插件使用的图片与音视频。已删除内容的撤销记录可能无法再恢复其中的文件。" />
                             <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs sm:h-9 sm:px-3 sm:text-sm" aria-busy={loading} aria-disabled={loading} onClick={() => void refresh()}>
                                 {loading ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden className="size-3.5" />}刷新统计
                             </Button>
