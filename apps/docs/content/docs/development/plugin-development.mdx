@@ -186,7 +186,7 @@ export default definePlugin({
 | `nodeResources`（`node-resources`） | `{ resolve(node, slotId?) => { kind, text?, url?, storageKey? } \| null }`，自定义节点作为上游时输出给下游的内容 |
 | `panels`（`panels`） | `{ id, title, Content }`，从画布底栏扩展菜单打开的面板，`Content` 接收 `{ ctx, canvas, onClose }` |
 | `canvasSideTabs`（`canvas-side-tabs`） | `{ title, icon?, hidden?, Content }`，画布左侧面板标签，`Content` 接收 `{ ctx, view }` |
-| `pages`（`pages`） | `{ id, title, icon?, navigation?, Content }`，独立页面；`navigation: true` 时进入主导航 |
+| `pages`（`pages`） | `{ id, title, icon?, navigation?, Content }`，独立页面；`navigation: true` 时进入主导航。前台任务可通过页面属性 `setNavigationBlocked?.(true)` 暂停站内跳转，结束或卸载时应传入 `false` 解除。 |
 | `settings`（`settings`） | `{ id, title, Content }`，显示在「设置 → 插件 → 插件详情」，多个贡献即多个标签 |
 
 ### 列表改写

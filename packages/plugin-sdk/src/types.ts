@@ -401,6 +401,8 @@ export type PluginNavigation = {
 
 export type PluginPageProps = {
     ctx: PluginContext;
+    /** 在前台任务期间阻止站内跳转，任务结束或页面卸载时解除。 */
+    setNavigationBlocked?: (blocked: boolean) => void;
     /** 全部主导航入口，包括已隐藏的入口，可用于配置界面。 */
     navigation: readonly PluginNavigationEntry[];
 };

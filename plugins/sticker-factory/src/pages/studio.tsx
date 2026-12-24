@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Archive, Download, Grid3X3, ImagePlus, LoaderCircle, Sparkles, Sticker } from "lucide-react";
 import { zipSync } from "fflate";
 import type { PluginPage, PluginPageProps } from "@infinite-canvas/plugin-sdk";
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
@@ -11,6 +12,7 @@ import { labels, packs, paintSticker, sheetPrompt, splitSheet, type Pack } from 
 
 const styles = ["手绘贴纸", "软萌黏土", "夸张漫画", "保留原貌"];
 const themes = Object.keys(packs) as Pack[];
+const generationJob = "正在生成九宫格";
 
 async function decode(src: string) {
     const image = new Image();
@@ -33,7 +35,7 @@ function png(canvas: HTMLCanvasElement) {
     return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("无法导出图片。")), "image/png"));
 }
 
-function Studio({ ctx }: PluginPageProps) {
+function Studio({ ctx, setNavigationBlocked }: PluginPageProps) {
     const [reference, setReference] = useState("");
     const [model, setModel] = useState("");
     const [style, setStyle] = useState(styles[0]);
@@ -52,11 +54,27 @@ function Studio({ ctx }: PluginPageProps) {
     const grid = useRef<HTMLInputElement>(null);
     const output = useRef<Array<HTMLCanvasElement | null>>([]);
     const request = useRef<AbortController | null>(null);
+    const generateButton = useRef<HTMLButtonElement>(null);
+    const dialogTitle = useRef<HTMLHeadingElement>(null);
+    const generating = job === generationJob;
     const models = ctx.models.listModels({ capability: "image" });
     const busy = !!job;
     const canZip = ctx.images.canPackGenerated !== false;
 
     useEffect(() => () => request.current?.abort(), []);
+    useEffect(() => {
+        if (!generating) return;
+        const warn = (event: BeforeUnloadEvent) => {
+            event.preventDefault();
+            event.returnValue = "";
+        };
+        setNavigationBlocked?.(true);
+        window.addEventListener("beforeunload", warn);
+        return () => {
+            setNavigationBlocked?.(false);
+            window.removeEventListener("beforeunload", warn);
+        };
+    }, [generating, setNavigationBlocked]);
     useEffect(() => {
         if (!sheet) return;
         try {
@@ -111,7 +129,7 @@ function Studio({ ctx }: PluginPageProps) {
     }
 
     function generate() {
-        void run("正在生成九宫格", async signal => {
+        void run(generationJob, async signal => {
             const { images } = await ctx.models.generateImage({
                 model: model || undefined,
                 prompt: sheetPrompt(pack, style, note),
@@ -187,8 +205,23 @@ function Studio({ ctx }: PluginPageProps) {
                     <div>{styles.map(s => <Button size="sm" variant={style === s ? "secondary" : "ghost"} disabled={busy} aria-pressed={s === style} key={s} onClick={() => setStyle(s)}>{s}</Button>)}</div>
                 </div>
                 <Textarea disabled={busy} aria-label="补充要求" placeholder="补充要求，例如保留红围巾和圆框眼镜" value={note} onChange={e => setNote(e.target.value)} />
-                {job === "正在生成九宫格" ? <Button variant="outline" onClick={() => request.current?.abort()}><LoaderCircle className="animate-spin" />停止生成</Button> :
-                    <Button disabled={!reference || busy} onClick={generate}><Sparkles />{sheet ? "重新生成" : "一键生成表情包"}</Button>}
+                <Button ref={generateButton} disabled={!reference || busy} onClick={generate}><Sparkles />{sheet ? "重新生成" : "一键生成表情包"}</Button>
+                <AlertDialog open={generating}>
+                    <AlertDialogContent
+                        onEscapeKeyDown={e => e.preventDefault()}
+                        onOpenAutoFocus={e => { e.preventDefault(); dialogTitle.current?.focus(); }}
+                        onCloseAutoFocus={e => { e.preventDefault(); generateButton.current?.focus(); }}>
+                        <AlertDialogTitle ref={dialogTitle} tabIndex={-1} className="flex items-center gap-2 outline-none">
+                            <LoaderCircle className="size-5 animate-spin" aria-hidden="true" />正在生成表情包
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                            <strong className="text-foreground">请留在当前页面。</strong>切换页面、刷新或关闭窗口会中断生成，无法取回本次结果。
+                        </AlertDialogDescription>
+                        <AlertDialogFooter>
+                            <Button variant="outline" onClick={() => request.current?.abort()}>停止生成</Button>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
                 <p>每次向所选模型提交一张参考图，生成一张九宫格，按渠道计费。切图和配字在本地完成。</p>
             </section>
             <section className="sf-results" aria-label="表情预览与导出">
