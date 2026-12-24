@@ -526,10 +526,14 @@ export type PluginWorks = {
     copy(workId: string, title: string, signal: AbortSignal): Promise<PluginWorkInfo>;
 };
 
+export type PluginNoticeType = "info" | "success" | "error";
+export type PluginNoticeUnread = "success" | "error";
+export type PluginNotice = { type: PluginNoticeType; message: string; pageId?: string };
+
 export type PluginContext = {
     readonly scope: ScopeBinding;
     /** 在工作台显示任务提示，操作按钮只能返回本插件页面。 */
-    notify?: (notice: { type: "info" | "success" | "error"; message: string; pageId?: string }) => void;
+    notify?: (notice: PluginNotice) => void;
     projectData: PluginProjectData;
     works: PluginWorks;
     extensions: PluginExtensions;

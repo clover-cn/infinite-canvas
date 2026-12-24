@@ -2,6 +2,7 @@
 export * from "./types";
 export { definePlugin } from "./define-plugin";
 export { defineCommand } from "./commands";
+export { createPluginNotifier } from "./notice";
 export { defineExtensionPoint, contribute, defineCapability } from "./runtime/contracts";
 export type { ExtensionPoint, Contribution, Capability, CapabilityHandle, CapabilityCallContext, ScopeBinding, RegisteredContribution, PluginExtensions, PluginCapabilities } from "./runtime/contracts";
 

@@ -1,4 +1,4 @@
-import type { PluginContext } from "@infinite-canvas/plugin-sdk";
+import { createPluginNotifier, type PluginContext, type PluginNoticeUnread } from "@infinite-canvas/plugin-sdk";
 import { labels, sheetPrompt, type Pack } from "./sheet";
 
 export const pageId = "sticker-factory:studio";
@@ -13,7 +13,7 @@ type State = {
     reference: string;
     sheet?: HTMLImageElement;
     job: "loading" | "importing" | "generating" | "saving" | "clearing" | "idle";
-    unread?: "success" | "error";
+    unread?: PluginNoticeUnread;
     error: string;
     message: string;
     saveError: string;
@@ -37,16 +37,10 @@ async function decode(file: Blob, grid: boolean) {
     return image;
 }
 
-function warnOnClose(event: BeforeUnloadEvent) {
-    event.preventDefault();
-    event.returnValue = "";
-}
-
 // 模型请求使用插件启用时的工作区上下文，页面只订阅结果，退出页面不会取消请求。
 export function createStudio(ctx: PluginContext) {
     let state: State = { settings: defaults, reference: "", job: "loading", message: "", error: "", saveError: "" };
     let opened = false;
-    let visible = false;
     let request: AbortController | undefined;
     let writing = Promise.resolve();
     const listeners = new Set<() => void>();
@@ -55,6 +49,7 @@ export function createStudio(ctx: PluginContext) {
         state = { ...state, ...patch };
         listeners.forEach(listener => listener());
     }
+    const notifier = createPluginNotifier(ctx, pageId, unread => update({ unread }));
 
     async function restore() {
         const [settings, reference, sheet] = await Promise.allSettled([
@@ -123,8 +118,9 @@ export function createStudio(ctx: PluginContext) {
             ctx.files.remove("reference"), ctx.files.remove("sheet"), ctx.storage.remove("settings"),
         ]);
         const failed = [reference, sheet, settings].some(item => item.status === "rejected");
+        notifier.clearUnread();
         update({
-            job: "idle", unread: undefined,
+            job: "idle",
             ...(reference.status === "fulfilled" && { reference: "" }),
             ...(sheet.status === "fulfilled" && { sheet: undefined }),
             ...(settings.status === "fulfilled" && { settings: defaults, saveError: "" }),
@@ -133,9 +129,9 @@ export function createStudio(ctx: PluginContext) {
         });
     }
 
-    function finish(type: "success" | "error", message: string) {
-        update({ job: "idle", unread: visible ? undefined : type, ...(type === "error" ? { error: message } : { message }) });
-        ctx.notify?.({ type, message: type === "success" ? "表情包已生成并保存" : "表情包生成或保存失败，请查看详情", pageId });
+    function finish(type: PluginNoticeUnread, message: string) {
+        notifier.notify(type, type === "success" ? "表情包已生成并保存" : "表情包生成或保存失败，请查看详情");
+        update({ job: "idle", ...(type === "error" ? { error: message } : { message }) });
     }
 
     async function generate() {
@@ -143,10 +139,10 @@ export function createStudio(ctx: PluginContext) {
         if (job !== "idle" || !reference || ctx.signal.aborted) return;
         request = new AbortController();
         const signal = AbortSignal.any([request.signal, ctx.signal]);
-        update({ job: "generating", error: "", message: "", unread: undefined });
-        window.addEventListener("beforeunload", warnOnClose, { signal: ctx.signal });
+        notifier.clearUnread();
+        update({ job: "generating", error: "", message: "" });
+        const end = notifier.begin("已开始生成表情包，可以切换页面继续创作。");
         try {
-            ctx.notify?.({ type: "info", message: "已开始生成表情包，可以切换页面继续创作。" });
             const { images } = await ctx.models.generateImage({
                 model: settings.model || undefined,
                 prompt: sheetPrompt(settings.pack, settings.style, settings.note),
@@ -171,7 +167,7 @@ export function createStudio(ctx: PluginContext) {
                 finish("error", problem instanceof Error ? problem.message : "生成失败，请重试。");
             }
         } finally {
-            window.removeEventListener("beforeunload", warnOnClose);
+            end();
             request = undefined;
         }
     }
@@ -183,16 +179,15 @@ export function createStudio(ctx: PluginContext) {
             return () => { listeners.delete(listener); };
         },
         enter() {
-            visible = true;
-            if (state.unread) update({ unread: undefined });
+            const leave = notifier.enter();
             if (!opened) { opened = true; void restore(); }
-            return () => { visible = false; };
+            return leave;
         },
         edit, upload, generate, clear,
         stop() { if (state.job === "generating") request?.abort(); },
         dispose() {
             request?.abort();
-            if (request) window.removeEventListener("beforeunload", warnOnClose);
+            notifier.dispose();
             listeners.clear();
             return writing;
         },
