@@ -1,5 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { ArrowUp, LoaderCircle, Maximize2, Square } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowUp, LoaderCircle, Maximize2, Sparkles, Square, Undo2 } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { toast } from "sonner";
@@ -9,7 +9,8 @@ import { CanvasDialog } from "./canvas-dialog";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { getGenerationCount } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { defaultAudioCloneInstructions } from "@workbench/lib/audio-generation";
-import { defaultConfig, findGroupModel, officialVoices, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { defaultConfig, findGroupModel, getModelConfigIssue, officialVoices, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { requestImageQuestion } from "@workbench/services/api/image";
 import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
 import { audioReferenceError, modelErrorMessages, ModelExecutionError } from "@infinite-canvas/shared/model-http";
@@ -76,10 +77,15 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
     const audioIssue = missingAudio ? "MODEL_REFERENCE_MISSING" : script && audioReferenceError(script, audioCount);
     const cloneMode = audioCount ? (scriptId === "mimo-voiceclone" ? "mimo" : "reference") : undefined;
     const hasPrompt = mode === "audio" ? parseComposerTokens(prompt).some((token) => token.type === "text" && token.value.trim()) : Boolean(prompt);
+    const canPolishMode = mode === "image" || mode === "video" || mode === "audio";
+    const hasTypedPrompt = canPolishMode && parseComposerTokens(prompt).some((token) => token.type === "text" && token.value.trim().length > 0);
     const canSubmit = !audioIssue && (hasPrompt || canUseReferences);
     const audioNotice = audioIssue ? modelErrorMessages[audioIssue] : cloneMode ? "声音克隆 · 生成时将参考音频发送至所选模型，请仅使用已获授权的声音。" : "";
     const notice = audioNotice && <p role="status" className="mb-1 px-1 text-xs leading-5" style={{ color: audioIssue && !missingAudio ? "var(--destructive)" : theme.node.muted }}>{audioNotice}</p>;
     const [expanded, setExpanded] = useState(false);
+    const [isPolishing, setIsPolishing] = useState(false);
+    const [polishUndoPrompt, setPolishUndoPrompt] = useState<string | null>(null);
+    const polishAbortRef = useRef<AbortController | null>(null);
     const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error), workbenchMessageOptions.error); };
     const onConfigChange = (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {
         const current = ctx.getNode(nodeId);
@@ -94,24 +100,131 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
         void ctx.commands.execute(canvasApply, { ops: [{ type: "delete_connections", ids }] }, { scope: ctx.scope }).catch(report);
     };
 
-    // Restore prompts only when switching nodes; preserve the current input after generation on the same node.
+    // 切换节点或卸载时中止进行中的润色请求，并恢复目标节点草稿。
     useEffect(() => {
+        polishAbortRef.current?.abort();
+        polishAbortRef.current = null;
+        setIsPolishing(false);
+        setPolishUndoPrompt(null);
         setPrompt(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
+        return () => {
+            polishAbortRef.current?.abort();
+            polishAbortRef.current = null;
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [node.id]);
 
-    const updatePrompt = (value: string) => {
+    const updatePrompt = (value: string, keepUndo = false) => {
+        if (!keepUndo) setPolishUndoPrompt(null);
         setPrompt(value);
         onConfigChange(node.id, { composerContent: value });
     };
 
+    // 对图像、视频、音频节点中已输入的提示词调用文本模型进行就地 AI 润色。
+    const handlePolishPrompt = async () => {
+        if (!canPolishMode) return;
+        if (isPolishing) {
+            polishAbortRef.current?.abort();
+            return;
+        }
+        const rawPrompt = prompt;
+        const refTokens: string[] = [];
+        const sanitizedInput = parseComposerTokens(rawPrompt).map((token) => {
+            if (token.type === "text") return token.value;
+            const index = refTokens.push(token.value);
+            return `[[REF_${index}]]`;
+        }).join("").trim();
+        if (!sanitizedInput || !hasTypedPrompt) return;
+
+        const textModel = resolveModelForCapability(globalConfig, globalConfig.textModel, "text");
+        if (!textModel) {
+            toast.error("请先在「设置 → 渠道」配置可用的文本模型后再使用 AI 润色", workbenchMessageOptions.error);
+            openConfigDialog(true, "builtin:channels");
+            return;
+        }
+        const textConfig: AiConfig = { ...globalConfig, model: textModel, textModel, systemPrompt: "" };
+        const issue = getModelConfigIssue(textConfig, textModel);
+        if (issue) {
+            toast.error(issue.message, workbenchMessageOptions.error);
+            openConfigDialog(true, "builtin:channels", textModel);
+            return;
+        }
+
+        const controller = new AbortController();
+        polishAbortRef.current = controller;
+        const signal = AbortSignal.any([ctx.scope.signal, controller.signal]);
+        setIsPolishing(true);
+        try {
+            const systemPrompt = buildPolishSystemPrompt(mode, { hasImageContent, cloneMode });
+            const answer = await requestImageQuestion(
+                textConfig,
+                [{ role: "system", content: systemPrompt }, { role: "user", content: sanitizedInput }],
+                () => {},
+                { signal },
+            );
+            if (signal.aborted || polishAbortRef.current !== controller) return;
+            let polished = answer.trim();
+            if (!polished) {
+                toast.error("AI 润色返回为空，请重试", workbenchMessageOptions.error);
+                return;
+            }
+            // 还原内部节点引用令牌，若模型遗漏则自动补回开头，避免丢失 @ 引用。
+            const missingRefs: string[] = [];
+            refTokens.forEach((rawToken, idx) => {
+                const placeholder = `[[REF_${idx + 1}]]`;
+                if (polished.includes(placeholder)) polished = polished.split(placeholder).join(rawToken);
+                else missingRefs.push(rawToken);
+            });
+            if (missingRefs.length) polished = `${missingRefs.join(" ")} ${polished}`;
+            setPolishUndoPrompt(rawPrompt);
+            updatePrompt(polished, true);
+        } catch (error) {
+            if (!controller.signal.aborted && !isNodeGenerationStopped(error)) report(error);
+        } finally {
+            if (polishAbortRef.current === controller) {
+                polishAbortRef.current = null;
+                setIsPolishing(false);
+            }
+        }
+    };
+
     const submit = () => {
         const text = prompt;
-        if (!canSubmit || isBusy) return;
+        if (!canSubmit || isBusy || isPolishing) return;
+        setPolishUndoPrompt(null);
         void onGenerate(text).catch((error) => {
             if (!isNodeGenerationStopped(error)) report(error);
         });
     };
+
+    const showPolishBar = canPolishMode && (hasTypedPrompt || isPolishing);
+    const polishBar = showPolishBar ? (
+        <div className="flex h-7 items-center justify-end gap-1 px-1">
+            {polishUndoPrompt !== null && !isPolishing ? (
+                <button
+                    type="button"
+                    className="inline-flex h-7 items-center gap-1 rounded-full bg-transparent px-2 text-xs font-medium transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+                    style={{ color: theme.node.muted }}
+                    onClick={() => updatePrompt(polishUndoPrompt)}
+                    title="还原润色前的原文"
+                >
+                    <Undo2 className="size-3.5" />
+                    <span>还原</span>
+                </button>
+            ) : null}
+            <button
+                type="button"
+                disabled={isBusy}
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-transparent px-2.5 text-xs font-medium transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-45 dark:hover:bg-white/10"
+                style={{ color: theme.node.text }}
+                onClick={() => void handlePolishPrompt()}
+                title={isPolishing ? "点击取消润色" : "使用 AI 润色当前输入内容"}
+            >
+                {isPolishing ? <LoaderCircle className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                <span>{isPolishing ? "润色中" : "AI 润色"}</span>
+            </button>
+        </div>
+    ) : null;
 
     const openExpandedEditor = () => {
         setExpanded(true);
@@ -133,19 +246,20 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
             <CanvasPromptChipInput
                 value={prompt}
                 references={mentionReferences}
-                onChange={updatePrompt}
+                onChange={(value) => updatePrompt(value)}
                 onSubmit={submit}
-                className="thin-scrollbar h-40 w-full cursor-text resize-none rounded-xl px-3 py-2 text-sm leading-5 outline-none"
+                className={`thin-scrollbar w-full cursor-text resize-none rounded-xl px-3 py-2 text-sm leading-5 outline-none ${showPolishBar ? "h-[132px]" : "h-40"}`}
                 style={{ background: "transparent", color: theme.node.text }}
                 placeholder={cloneMode ? "输入要用参考声音朗读的文案" : promptPlaceholder}
             />
+            {polishBar}
 
             <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                     <Tooltip><TooltipTrigger asChild>
                         <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 rounded-full" style={{ color: theme.node.text }} onClick={openExpandedEditor} aria-label="放大编辑"><Maximize2 className="size-3.5" /></Button>
                     </TooltipTrigger><TooltipContent>放大编辑</TooltipContent></Tooltip>
-                    <CanvasPromptLibrary onSelect={updatePrompt} />
+                    <CanvasPromptLibrary onSelect={(value) => updatePrompt(value)} />
                     {mode === "image" ? (
                         <>
                             <ModelPicker config={config} value={config.model} imageCount={getGenerationCount(config.count)} onChange={(model) => onConfigChange(node.id, { model })} capability="image" onMissingConfig={() => openConfigDialog(true)} className="max-w-[190px]" />
@@ -184,7 +298,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                 <Button
                     type="button" variant={canStop ? "destructive" : isBusy ? "secondary" : "default"}
                     className="h-10 min-w-16 shrink-0 rounded-full px-3"
-                    disabled={isBusy ? !canStop : !canSubmit}
+                    disabled={isBusy ? !canStop : !canSubmit || isPolishing}
                     title={isBusy && !canStop ? "其他设备正在生成中" : undefined}
                     onClick={() => (canStop ? void ctx.commands.execute(nodeStop, { nodeId: node.id, confirm: true }, { scope: ctx.scope }).catch(report) : submit())}
                     aria-label={canStop ? "停止生成" : isBusy ? "其他设备正在生成中" : "生成"}
@@ -214,11 +328,12 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                     <CanvasPromptChipInput
                         value={prompt}
                         references={mentionReferences}
-                        onChange={updatePrompt}
+                        onChange={(value) => updatePrompt(value)}
                         className="thin-scrollbar h-[52dvh] min-h-80 w-full cursor-text overflow-y-auto rounded-xl border p-4 text-[15px] leading-6 outline-none"
                         style={{ background: "transparent", borderColor: theme.toolbar.border, color: theme.node.text }}
                         placeholder={cloneMode ? "输入要用参考声音朗读的文案" : promptPlaceholder}
                     />
+                    {polishBar ? <div className="mt-2">{polishBar}</div> : null}
                 </div>
             </CanvasDialog>
         </div>
@@ -261,4 +376,21 @@ function audioConfigPatch(key: CanvasAudioSettingKey, value: string, cloning: bo
     if (key === "audioFormat") return { audioFormat: value };
     if (key === "audioSpeed") return { audioSpeed: value };
     return cloning ? { audioCloneInstructions: value } : { audioInstructions: value };
+}
+
+function buildPolishSystemPrompt(mode: "image" | "video" | "audio", options: { hasImageContent: boolean; cloneMode?: string }) {
+    const common = "要求：1. 只输出润色后的最终文本，不要解释、不加引号或标题前缀；2. 保持原意与输入语种；3. 如原文包含 [[REF_1]] 等占位符，必须原样保留在合理位置。";
+    if (mode === "image") {
+        if (options.hasImageContent) {
+            return `你是专业的 AI 图像编辑提示词润色助手。请将用户的简短改图描述润色为清晰、具体、可直接执行的改图提示词，明确需要修改的细节、光影、质感、色彩与风格，并保持主体与未提及区域自然一致。${common}`;
+        }
+        return `你是专业的 AI 绘画提示词润色助手。请将用户的简短画面描述润色为富有表现力、可直接用于生图模型的完整提示词，自然补充主体细节、构图、光线、色彩、材质质感、镜头视角与画面氛围，避免堆砌无意义词藻。${common}`;
+    }
+    if (mode === "video") {
+        return `你是专业的 AI 视频生成提示词润色助手。请将用户的简短描述润色为画面感强、可直接用于视频生成模型的分镜级提示词，自然补充主体动作变化、运镜方式（如推拉摇移或跟拍）、光影氛围、场景层次与节奏感。${common}`;
+    }
+    if (options.cloneMode) {
+        return `你是专业的配音与口播文案润色助手。请将用户输入的朗读文案润色得更加自然顺口、节奏流畅、富有情感起伏与恰当标点停顿，适合直接进行语音合成朗读，不添加旁白注释或舞台指示。${common}`;
+    }
+    return `你是专业的音频与配音文本润色助手。如果用户输入的是待朗读文案，请优化口语流畅度、情绪节奏与标点停顿使其更适合直接朗读；如果用户输入的是音效或音乐描述，请补充音色质感、节奏、氛围与空间感。不添加额外说明。${common}`;
 }
