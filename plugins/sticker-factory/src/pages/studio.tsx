@@ -1,82 +1,43 @@
-import { useEffect, useRef, useState } from "react";
-import { Archive, Download, Grid3X3, ImagePlus, LoaderCircle, Sparkles, Sticker } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Archive, CircleAlert, CircleCheck, Download, Grid3X3, ImagePlus, LoaderCircle, Sparkles, Sticker } from "lucide-react";
 import { zipSync } from "fflate";
 import type { PluginPage, PluginPageProps } from "@infinite-canvas/plugin-sdk";
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, AlertDialogTrigger } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
-import { labels, packs, paintSticker, sheetPrompt, splitSheet, type Pack } from "../lib/sheet";
+import { labels, packs, paintSticker, splitSheet, type Pack } from "../lib/sheet";
+import { pageId, styles } from "../lib/studio";
+import { studio } from "../setup";
 
-const styles = ["手绘贴纸", "软萌黏土", "夸张漫画", "保留原貌"];
 const themes = Object.keys(packs) as Pack[];
-const generationJob = "正在生成九宫格";
-
-async function decode(src: string) {
-    const image = new Image();
-    image.src = src;
-    try { await image.decode(); }
-    catch { throw new Error("图片无法打开，请检查文件格式或生成结果。"); }
-    return image;
-}
-
-function readFile(file: Blob) {
-    return new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error("读取图片失败。"));
-        reader.onload = () => resolve(String(reader.result));
-        reader.readAsDataURL(file);
-    });
-}
+const jobs = { idle: "", loading: "正在恢复作品…", importing: "正在读取图片…", generating: "正在后台生成，可切换到画布继续创作。", saving: "正在保存图片…", clearing: "正在清空作品…" };
 
 function png(canvas: HTMLCanvasElement) {
     return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("无法导出图片。")), "image/png"));
 }
 
-function Studio({ ctx, setNavigationBlocked }: PluginPageProps) {
-    const [reference, setReference] = useState("");
-    const [model, setModel] = useState("");
-    const [style, setStyle] = useState(styles[0]);
-    const [pack, setPack] = useState<Pack>("日常聊天");
-    const [note, setNote] = useState("");
-    const [captions, setCaptions] = useState(labels[pack]);
-    const [paper, setPaper] = useState(true);
-    const [tolerance, setTolerance] = useState(22);
-    const [text, setText] = useState(true);
-    const [sheet, setSheet] = useState<HTMLImageElement>();
+function Studio({ ctx }: PluginPageProps) {
+    const state = useSyncExternalStore(studio.subscribe, studio.getSnapshot, studio.getSnapshot);
+    useEffect(studio.enter, []);
+    const { reference, sheet, settings, job } = state;
+    const { model, style, pack, note, captions, paper, tolerance, text } = settings;
     const [tiles, setTiles] = useState<HTMLCanvasElement[]>([]);
-    const [job, setJob] = useState("");
+    const [exporting, setExporting] = useState(false);
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
     const file = useRef<HTMLInputElement>(null);
     const grid = useRef<HTMLInputElement>(null);
     const output = useRef<Array<HTMLCanvasElement | null>>([]);
-    const request = useRef<AbortController | null>(null);
-    const generateButton = useRef<HTMLButtonElement>(null);
-    const dialogTitle = useRef<HTMLHeadingElement>(null);
-    const generating = job === generationJob;
+    const generating = job === "generating";
     const models = ctx.models.listModels({ capability: "image" });
-    const busy = !!job;
+    const busy = job !== "idle" || exporting;
     const canZip = ctx.images.canPackGenerated !== false;
 
-    useEffect(() => () => request.current?.abort(), []);
     useEffect(() => {
-        if (!generating) return;
-        const warn = (event: BeforeUnloadEvent) => {
-            event.preventDefault();
-            event.returnValue = "";
-        };
-        setNavigationBlocked?.(true);
-        window.addEventListener("beforeunload", warn);
-        return () => {
-            setNavigationBlocked?.(false);
-            window.removeEventListener("beforeunload", warn);
-        };
-    }, [generating, setNavigationBlocked]);
-    useEffect(() => {
-        if (!sheet) return;
+        if (!sheet) { setTiles([]); return; }
         try {
             setTiles(splitSheet(sheet, paper ? tolerance : null));
             setError("");
@@ -92,59 +53,23 @@ function Studio({ ctx, setNavigationBlocked }: PluginPageProps) {
         });
     }, [tiles, captions, text]);
 
-    async function run(title: string, action: (signal: AbortSignal) => Promise<void>) {
-        if (request.current) return;
-        const controller = new AbortController();
-        request.current = controller;
-        const signal = AbortSignal.any([controller.signal, ctx.signal]);
-        setJob(title);
+    async function exportImage(action: (signal: AbortSignal) => Promise<void>) {
+        if (busy) return;
+        setExporting(true);
         setError("");
         setMessage("");
-        try { await action(signal); }
-        catch (e) {
-            if (!signal.aborted) {
-                const problem = e instanceof Error && e.cause instanceof Error ? e.cause : e;
-                setError(problem instanceof Error ? problem.message : "操作失败，请重试。");
-            }
-        } finally {
-            request.current = null;
-            setJob("");
-        }
+        try { await action(ctx.signal); }
+        catch (e) { if (!ctx.signal.aborted) setError(e instanceof Error ? e.message : "导出失败，请重试。"); }
+        finally { setExporting(false); }
     }
 
     function upload(element: HTMLInputElement, ready: boolean) {
         const selected = element.files?.[0];
         element.value = "";
         if (!selected) return;
-        void run("正在读取图片", async signal => {
-            const src = await readFile(selected);
-            const image = await decode(src);
-            signal.throwIfAborted();
-            if (ready) {
-                setSheet(image);
-                setText(false);
-                setMessage("已在本地切图。打开配字即可添加文字。");
-            } else setReference(src);
-        });
-    }
-
-    function generate() {
-        void run(generationJob, async signal => {
-            const { images } = await ctx.models.generateImage({
-                model: model || undefined,
-                prompt: sheetPrompt(pack, style, note),
-                references: [reference],
-                count: 1,
-                size: "1:1",
-                signal,
-            });
-            if (!images[0]) throw new Error("模型没有返回图片。");
-            const src = images[0].startsWith("data:") ? images[0] : await readFile(await ctx.images.read(undefined, images[0], signal));
-            const image = await decode(src);
-            signal.throwIfAborted();
-            setSheet(image);
-            setMessage("已生成并切分九格，可直接编辑下方配字。");
-        });
+        setError("");
+        setMessage("");
+        void studio.upload(selected, ready);
     }
 
     async function download(blob: Blob, name: string, signal: AbortSignal) {
@@ -161,7 +86,7 @@ function Studio({ ctx, setNavigationBlocked }: PluginPageProps) {
     }
 
     function save(index?: number) {
-        void run("正在导出", async signal => {
+        void exportImage(async signal => {
             const name = (i: number) => "表情-" + (i + 1) + ".png";
             if (index !== undefined) return download(await png(output.current[index]!), name(index), signal);
             const files: Record<string, Uint8Array> = {};
@@ -188,7 +113,7 @@ function Studio({ ctx, setNavigationBlocked }: PluginPageProps) {
                     <span>{reference ? "更换参考图" : "选择人物、宠物或角色"}</span>
                 </button>
                 <label>图片模型
-                    <Select disabled={busy} value={model || "default-model"} onValueChange={v => setModel(v === "default-model" ? "" : v)}>
+                    <Select disabled={busy} value={model || "default-model"} onValueChange={v => studio.edit({ model: v === "default-model" ? "" : v })}>
                         <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value="default-model">工作台默认模型</SelectItem>
@@ -198,30 +123,20 @@ function Studio({ ctx, setNavigationBlocked }: PluginPageProps) {
                 </label>
                 <div className="sf-options">表情主题
                     <div>{themes.map(key => <Button size="sm" variant={pack === key ? "secondary" : "ghost"} aria-pressed={pack === key} disabled={busy} key={key} onClick={() => {
-                        if (key !== pack) { setPack(key); setCaptions(labels[key]); }
+                        if (key !== pack) studio.edit({ pack: key, captions: labels[key] });
                     }}>{key}</Button>)}</div>
                 </div>
                 <div className="sf-options">画面风格
-                    <div>{styles.map(s => <Button size="sm" variant={style === s ? "secondary" : "ghost"} disabled={busy} aria-pressed={s === style} key={s} onClick={() => setStyle(s)}>{s}</Button>)}</div>
+                    <div>{styles.map(s => <Button size="sm" variant={style === s ? "secondary" : "ghost"} disabled={busy} aria-pressed={s === style} key={s} onClick={() => studio.edit({ style: s })}>{s}</Button>)}</div>
                 </div>
-                <Textarea disabled={busy} aria-label="补充要求" placeholder="补充要求，例如保留红围巾和圆框眼镜" value={note} onChange={e => setNote(e.target.value)} />
-                <Button ref={generateButton} disabled={!reference || busy} onClick={generate}><Sparkles />{sheet ? "重新生成" : "一键生成表情包"}</Button>
-                <AlertDialog open={generating}>
-                    <AlertDialogContent
-                        onEscapeKeyDown={e => e.preventDefault()}
-                        onOpenAutoFocus={e => { e.preventDefault(); dialogTitle.current?.focus(); }}
-                        onCloseAutoFocus={e => { e.preventDefault(); generateButton.current?.focus(); }}>
-                        <AlertDialogTitle ref={dialogTitle} tabIndex={-1} className="flex items-center gap-2 outline-none">
-                            <LoaderCircle className="size-5 animate-spin" aria-hidden="true" />正在生成表情包
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                            <strong className="text-foreground">请留在当前页面。</strong>切换页面、刷新或关闭窗口会中断生成，无法取回本次结果。
-                        </AlertDialogDescription>
-                        <AlertDialogFooter>
-                            <Button variant="outline" onClick={() => request.current?.abort()}>停止生成</Button>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <Textarea disabled={busy} aria-label="补充要求" placeholder="补充要求，例如保留红围巾和圆框眼镜" value={note} onChange={e => studio.edit({ note: e.target.value })} />
+                {generating ? <>
+                    <div className="sf-progress" role="status"><LoaderCircle className="size-4 animate-spin" />{jobs.generating}</div>
+                    <Button variant="outline" onClick={studio.stop}>停止生成</Button>
+                </> : <Button disabled={!reference || busy} onClick={() => { setError(""); setMessage(""); void studio.generate(); }}>
+                    <Sparkles />{sheet ? "重新生成" : "一键生成表情包"}
+                </Button>}
+                {state.saveError && <p role="alert">{state.saveError}</p>}
                 <p>每次向所选模型提交一张参考图，生成一张九宫格，按渠道计费。切图和配字在本地完成。</p>
             </section>
             <section className="sf-results" aria-label="表情预览与导出">
@@ -230,40 +145,65 @@ function Studio({ ctx, setNavigationBlocked }: PluginPageProps) {
                     {canZip && <Button size="sm" variant="outline" disabled={!tiles.length || busy} onClick={() => save()}><Archive />打包下载</Button>}
                 </div>
                 <div className="sf-tools">
-                    <label><Switch disabled={busy} checked={text} onCheckedChange={setText} />配字</label>
-                    <label><Switch disabled={busy} checked={paper} onCheckedChange={setPaper} />去白底</label>
-                    {paper && <label>容差 <input type="range" min={0} max={255} disabled={busy} value={tolerance} onChange={e => setTolerance(e.target.valueAsNumber)} />{tolerance}</label>}
+                    <label><Switch disabled={busy} checked={text} onCheckedChange={value => studio.edit({ text: value })} />配字</label>
+                    <label><Switch disabled={busy} checked={paper} onCheckedChange={value => studio.edit({ paper: value })} />去白底</label>
+                    {paper && <label>容差 <input type="range" min={0} max={255} disabled={busy} value={tolerance} onChange={e => studio.edit({ tolerance: e.target.valueAsNumber })} />{tolerance}</label>}
                 </div>
-                {error && <p role="alert">{error}</p>}
-                <p role="status">{job || message || (tiles.length ? "" : "选择主题或修改配字。也可以导入现成的三行三列图片，直接切图。")}</p>
+                {(error || state.error) && <p role="alert">{error || state.error}</p>}
+                <p role="status">{(exporting && "正在导出…") || (!generating && jobs[job]) || message || state.message || (busy || tiles.length || state.error ? "" : "选择主题或修改配字。也可以导入现成的三行三列图片，直接切图。")}</p>
                 <div className="sf-grid">
                     {captions.map((caption, i) => <div className="sf-cell" key={i}>
                         {tiles[i] ? <canvas ref={c => { output.current[i] = c; }} aria-label={"第 " + (i + 1) + " 张表情"} /> :
                             <div className="sf-placeholder"><Sticker strokeWidth={1.4} /><span>{packs[pack][i]}</span></div>}
                         <div className="sf-caption">
                             {text && <Input aria-label={"第 " + (i + 1) + " 张配字"} disabled={busy} value={caption} placeholder="留空不配字"
-                                onChange={e => setCaptions(captions.map((c, j) => j === i ? e.target.value : c))} />}
+                                onChange={e => studio.edit({ captions: captions.map((c, j) => j === i ? e.target.value : c) })} />}
                             {tiles[i] && <Button variant="ghost" size="sm" aria-label={"下载第 " + (i + 1) + " 张"} disabled={busy} onClick={() => save(i)}><Download /></Button>}
                         </div>
                     </div>)}
                 </div>
-                {sheet && <Button variant="ghost" size="sm" disabled={busy} onClick={() => run("正在导出", async signal => {
+                {sheet && <Button variant="ghost" size="sm" disabled={busy} onClick={() => exportImage(async signal => {
                     const canvas = document.createElement("canvas");
                     canvas.width = sheet.naturalWidth;
                     canvas.height = sheet.naturalHeight;
                     canvas.getContext("2d")!.drawImage(sheet, 0, 0);
                     await download(await png(canvas), "原始九宫格.png", signal);
                 })}><Download />保存原始九宫格</Button>}
-                <p>{canZip ? "" : "当前设备需逐张保存带生成标识的图片。"}请在离开页面前保存需要的结果。</p>
+                <div className="sf-bar">
+                    <p>{canZip ? "" : "当前设备需逐张保存带生成标识的图片。"}自动保存当前一套作品。重新生成成功或导入九宫格会替换当前图片。</p>
+                    <AlertDialog>
+                        <AlertDialogTrigger asChild><Button size="sm" variant="ghost" disabled={busy}>清空作品</Button></AlertDialogTrigger>
+                        <AlertDialogContent>
+                            <AlertDialogTitle>清空当前作品？</AlertDialogTitle>
+                            <AlertDialogDescription>将移除插件保存的参考图、九宫格和配字，并重置生成设置。已下载的图片不受影响。</AlertDialogDescription>
+                            <AlertDialogFooter>
+                                <AlertDialogCancel>取消</AlertDialogCancel>
+                                <AlertDialogAction variant="destructive" onClick={() => { setError(""); setMessage(""); void studio.clear(); }}>清空作品</AlertDialogAction>
+                            </AlertDialogFooter>
+                        </AlertDialogContent>
+                    </AlertDialog>
+                </div>
             </section>
         </div>
     </main>;
 }
 
+function StudioIcon() {
+    const status = () => {
+        const { job, unread } = studio.getSnapshot();
+        return job === "generating" || job === "saving" ? "running" : unread;
+    };
+    const value = useSyncExternalStore(studio.subscribe, status, status);
+    if (value === "running") return <LoaderCircle className="size-4 animate-spin" aria-label="生成中" />;
+    if (value === "success") return <CircleCheck className="size-4" style={{ color: "var(--workbench-message-success)" }} aria-label="生成完成" />;
+    if (value === "error") return <CircleAlert className="size-4 text-destructive" aria-label="任务失败" />;
+    return <Sticker className="size-4" />;
+}
+
 export const stickerPage: PluginPage = {
-    id: "sticker-factory:studio",
+    id: pageId,
     title: "表情包工厂",
     navigation: true,
-    icon: <Sticker className="size-4" />,
+    icon: <StudioIcon />,
     Content: Studio,
 };

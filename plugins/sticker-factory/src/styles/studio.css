@@ -17,6 +17,8 @@
 .sf-studio h2 { font-size: 17px; font-weight: 600; }
 .sf-studio p { color: var(--muted-foreground); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .sf-studio p[role=alert] { color: var(--destructive); }
+.sf-studio .sf-progress { display: flex; align-items: center; gap: 8px; line-height: 1.6; }
+.sf-studio .sf-progress svg { flex-shrink: 0; }
 .sf-studio .sf-layout { display: grid; grid-template-columns: minmax(258px, 32%) minmax(0, 1fr); gap: clamp(18px, 4cqw, 54px); margin-top: 26px; align-items: start; }
 .sf-studio .sf-controls, .sf-studio .sf-results { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .sf-studio .sf-controls label, .sf-studio .sf-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; font-weight: 500; }
