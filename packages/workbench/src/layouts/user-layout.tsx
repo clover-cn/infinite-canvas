@@ -20,6 +20,7 @@ import { StorageNotice } from "@workbench/components/layout/storage-notice";
 import { captureReferralCodeFromUrl } from "@workbench/components/layout/referral-dialog";
 import { UserStatusActions } from "@workbench/components/layout/user-status-actions";
 import { PluginBoundary } from "@workbench/components/plugins/plugin-contributions";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { NavigationCatalogContext, NavigationContext } from "@workbench/constant/navigation-tools";
 import { bindPluginNotices, getPluginContributions } from "@workbench/lib/plugins/runtime";
 import { createLayoutViewScope, getSelectedLayout } from "@workbench/lib/plugins/layout";
@@ -72,11 +73,17 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const navigate = useNavigate();
     useLayoutEffect(() => bindPluginNotices(({ type, message, pageId }, signal) => {
         const show = type === "success" ? toast.success : type === "error" ? toast.error : toast.info;
+        const base = workbenchMessageOptions[type];
         const action = pageId && extension?.params.pageId !== pageId ? {
             label: type === "error" ? "查看详情" : "查看结果",
             onClick: () => { if (!signal.aborted) void navigate("/extensions/" + encodeURIComponent(pageId)); },
         } : undefined;
-        show(message, { action });
+        show(message, {
+            ...base,
+            className: "workbench-message workbench-notice",
+            action,
+            duration: action ? 5000 : 3500,
+        });
     }), [navigate, extension?.params.pageId]);
     usePluginStore((state) => state.revision);
     usePluginStore((state) => state.layoutSelection);

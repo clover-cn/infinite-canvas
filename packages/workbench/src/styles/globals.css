@@ -104,10 +104,77 @@
     outline-offset: 2px;
 }
 
+/* 带跳转按钮的插件后台任务提示：贴合内容的胶囊卡片与圆角操作按钮，浅深主题共用语义色。 */
+[data-sonner-toaster] > .workbench-notice[data-sonner-toast] {
+    display: flex;
+    align-items: center;
+    padding: 7px 8px 7px 11px;
+    gap: 9px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+    background: color-mix(in srgb, var(--workbench-elevated-panel) 92%, transparent);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 10%), 0 2px 6px rgb(0 0 0 / 6%);
+}
+
+[data-sonner-toaster] > .workbench-notice[data-sonner-toast] [data-icon] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    color: var(--workbench-message-success);
+    background: color-mix(in srgb, var(--workbench-message-success) 15%, transparent);
+}
+
+[data-sonner-toaster] > .workbench-notice[data-type="error"] [data-icon] {
+    color: var(--workbench-message-error);
+    background: color-mix(in srgb, var(--workbench-message-error) 15%, transparent);
+}
+
+[data-sonner-toaster] > .workbench-notice[data-type="info"] [data-icon] {
+    color: var(--generation-primary);
+    background: color-mix(in srgb, var(--generation-primary) 15%, transparent);
+}
+
+[data-sonner-toaster] > .workbench-notice[data-sonner-toast] [data-title] {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 20px;
+    letter-spacing: -.005em;
+}
+
+[data-sonner-toaster] > .workbench-notice[data-sonner-toast] [data-button] {
+    height: 28px;
+    padding: 0 12px;
+    margin-left: 4px;
+    border-radius: 999px;
+    border: 0;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: opacity 140ms ease, transform 120ms ease;
+}
+
+[data-sonner-toaster] > .workbench-notice[data-sonner-toast] [data-button]:hover {
+    opacity: .88;
+}
+
+[data-sonner-toaster] > .workbench-notice[data-sonner-toast] [data-button]:active {
+    transform: scale(.97);
+}
+
 @media (max-width: 600px) {
     [data-sonner-toaster] > .workbench-message[data-sonner-toast] {
         top: calc(8px - var(--mobile-offset-top));
         left: calc(50% - var(--mobile-offset-left));
+    }
+    [data-sonner-toaster] > .workbench-notice[data-sonner-toast] {
+        border-radius: 14px;
+        max-width: calc(100vw - 24px);
     }
 }
 
