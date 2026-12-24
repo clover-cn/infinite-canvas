@@ -1,0 +1,23 @@
+{
+  "name": "canvas-plugin-comic-book",
+  "version": "1.0.0",
+  "author": "clover",
+  "type": "module",
+  "files": ["dist/client.js", "dist/client.js.files.json", "plugin.json", "icon.svg", "GUIDE.md"],
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@infinite-canvas/plugin-sdk": "workspace:*",
+    "@types/react": "19.1.12",
+    "fflate": "^0.8.3",
+    "lucide-react": "^1.16.0",
+    "pdf-lib": "^1.17.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5",
+    "zod": "^3.25.76"
+  },
+  "license": "MIT"
+}
