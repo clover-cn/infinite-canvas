@@ -1,4 +1,6 @@
-import { Puzzle } from "lucide-react";
+import { AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, Puzzle } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
+import { alignNodes, layoutRoots } from "@infinite-canvas/shared/canvas/ops/layout";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 
@@ -9,7 +11,17 @@ import type { ViewportTransform } from "@workbench/types/canvas";
 
 const SELECTION_PAD = 14;
 
-export function CanvasSelectionToolbar({ nodes, viewport, showToolbar }: { nodes: CanvasNodeData[]; viewport: ViewportTransform; showToolbar: boolean }) {
+const alignment = [
+    ["左对齐", "x", 0, AlignHorizontalJustifyStart], ["顶对齐", "y", 0, AlignVerticalJustifyStart],
+    ["水平居中", "x", 0.5, AlignHorizontalJustifyCenter], ["垂直居中", "y", 0.5, AlignVerticalJustifyCenter],
+    ["右对齐", "x", 1, AlignHorizontalJustifyEnd], ["底对齐", "y", 1, AlignVerticalJustifyEnd],
+    ["水平等距", "x", "space", AlignHorizontalSpaceBetween], ["垂直等距", "y", "space", AlignVerticalSpaceBetween],
+] as const;
+
+export function CanvasSelectionToolbar({ nodes, viewport, showToolbar, size, onArrange }: {
+    nodes: CanvasNodeData[]; viewport: ViewportTransform; showToolbar: boolean;
+    size: { width: number; height: number }; onArrange: (items: ReturnType<typeof alignNodes>) => void;
+}) {
     const { items, theme, execute, renderItemContent } = usePluginMenu({ location: "canvas.selectionToolbar", nodeIds: nodes.map((node) => node.id) }, []);
     if (nodes.length < 2) return null;
 
@@ -18,7 +30,9 @@ export function CanvasSelectionToolbar({ nodes, viewport, showToolbar }: { nodes
     const top = viewport.y + bounds.top * viewport.k - SELECTION_PAD;
     const width = (bounds.right - bounds.left) * viewport.k + SELECTION_PAD * 2;
     const height = (bounds.bottom - bounds.top) * viewport.k + SELECTION_PAD * 2;
-    const showActions = showToolbar && (items.length > 0);
+    const count = layoutRoots(nodes).length;
+    const showActions = showToolbar && left < size.width && top < size.height && left + width > 0 && top + height > 0;
+    const margin = Math.min(240, size.width / 2);
 
     return (
         <>
@@ -40,11 +54,27 @@ export function CanvasSelectionToolbar({ nodes, viewport, showToolbar }: { nodes
             </svg>
             {showActions ? (
                 <div
-                    className="absolute z-[70] flex h-12 -translate-x-1/2 -translate-y-full items-center overflow-visible rounded-[18px] border text-[15px] shadow-[0_8px_28px_rgba(15,23,42,.12)]"
-                    style={{ left: left + width / 2, top: top - 8, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.item }}
+                    data-canvas-no-zoom
+                    className="absolute z-[70] flex h-12 max-w-[calc(100%_-_16px)] -translate-x-1/2 -translate-y-full items-center overflow-x-auto rounded-[18px] border text-[15px] shadow-[0_8px_28px_rgba(15,23,42,.12)] [&>*]:shrink-0"
+                    style={{ left: Math.max(margin, Math.min(size.width - margin, left + width / 2)), top: Math.max(56, top - 8), background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.item }}
                     onMouseDown={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
+                    <DropdownMenu.Root modal={false}>
+                        <DropdownMenu.Trigger disabled={count < 2} aria-label="对齐与分布" title="对齐与分布" className="mx-1.5 grid size-9 place-items-center rounded-lg hover:bg-black/5 disabled:opacity-40 dark:hover:bg-white/10">
+                            <AlignHorizontalJustifyStart className="size-4" />
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Portal>
+                            <DropdownMenu.Content data-canvas-no-zoom data-canvas-shortcuts-ignore sideOffset={6} collisionPadding={8} className="z-[1100] grid grid-cols-2 gap-1 rounded-xl border p-1.5 shadow-md" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.item }}>
+                                {alignment.map(([label, axis, anchor, Icon]) => (
+                                    <DropdownMenu.Item key={label} disabled={anchor === "space" && count < 3} onSelect={() => onArrange(alignNodes(nodes, axis, anchor))}
+                                        className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2.5 text-sm outline-none data-disabled:opacity-40 data-highlighted:bg-accent">
+                                        <Icon className="size-4" />{label}
+                                    </DropdownMenu.Item>
+                                ))}
+                            </DropdownMenu.Content>
+                        </DropdownMenu.Portal>
+                    </DropdownMenu.Root>
                     <TooltipProvider delayDuration={200} skipDelayDuration={0}>{items.map((item) => item.type === "separator"
                         ? <div key={item.id} role="separator" className="mx-1 h-5 border-l" style={{ borderColor: theme.toolbar.border }} />
                         : item.type === "content" ? <div key={item.id} className="inline-flex min-w-0 items-center" data-canvas-content={item.id}>{renderItemContent(item)}</div>

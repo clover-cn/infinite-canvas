@@ -455,7 +455,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
     const getCanvasCenter = view?.getCenter;
 
-    useCanvasProjectMenu(session);
+    useCanvasProjectMenu(session, containerRef);
     useCanvasProjectExport(session);
     useMediaPicker(session, getCanvasCenter);
     useLayoutEffect(() => getCanvasCenter ? registerCanvasCreationMenus(session, getCanvasCenter) : undefined, [session, getCanvasCenter]);
@@ -1537,6 +1537,8 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 {hasMultipleSelectedNodes && !selectionBox ? (
                     <CanvasSelectionToolbar
                         nodes={selectedNodes}
+                        size={size}
+                        onArrange={(items) => { if (items.length) void commitCanvas([{ type: "move_nodes", items }]); }}
                         viewport={viewport}
                         showToolbar={!isNodeDragging && !isNodeResizing}
                     />

@@ -2,14 +2,16 @@ import { useLayoutEffect } from "react";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { Home, Images, Redo2, Undo2 } from "lucide-react";
+import { Home, Images, Network, Redo2, Undo2 } from "lucide-react";
+import { arrangeGraph } from "@infinite-canvas/shared/canvas/ops/layout";
+import { fitNodesViewport } from "@infinite-canvas/shared/canvas/templates";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasUndo, canvasRedo, menus } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 
-export function registerCanvasProjectMenu(session: CanvasSession, navigate: NavigateFunction, feedback: Pick<typeof toast, "error"> = toast) {
+export function registerCanvasProjectMenu(session: CanvasSession, navigate: NavigateFunction, feedback: Pick<typeof toast, "error"> = toast, container?: React.RefObject<HTMLDivElement | null>) {
     let active = true;
     const release = builtinPlugin.extensions.contribute(menus, {
         id: "builtin:canvas-project-menu",
@@ -29,6 +31,17 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
                     { id: "builtin:home", type: "action", icon: <Home />, title: "主页", run: () => navigate("/") },
                     { id: "builtin:projects", type: "action", icon: <Images />, title: "我的画布", run: () => navigate("/canvas") },
                     { id: "builtin:project:separator", type: "separator" },
+                    {
+                        id: "builtin:arrange", type: "action", icon: <Network />, title: "一键整理画布", disabled: snapshot.nodes.length < 2,
+                        run: async () => {
+                            const current = session.getSnapshot();
+                            const roots = arrangeGraph(current);
+                            const rect = container?.current?.getBoundingClientRect();
+                            const viewport = rect && fitNodesViewport(roots, rect.width, rect.height);
+                            const items = roots.map(({ id, position }) => ({ id, ...position }));
+                            await session.transact([{ type: "move_nodes", items }], { source: { kind: "ui" }, viewport });
+                        },
+                    },
                     { id: "builtin:history:separator", type: "separator" },
                     {
                         id: "builtin:undo", type: "action", disabled: !snapshot.canUndo || !ctx.commands.canExecute(canvasUndo, undefined, options), icon: <Undo2 />, title: "撤销", shortcut: "⌘ Z",
@@ -52,7 +65,7 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
     return () => { active = false; release(); };
 }
 
-export function useCanvasProjectMenu(session: CanvasSession) {
+export function useCanvasProjectMenu(session: CanvasSession, container: React.RefObject<HTMLDivElement | null>) {
     const navigate = useNavigate();
-    useLayoutEffect(() => registerCanvasProjectMenu(session, navigate), [session, navigate]);
+    useLayoutEffect(() => registerCanvasProjectMenu(session, navigate, toast, container), [session, navigate, container]);
 }
