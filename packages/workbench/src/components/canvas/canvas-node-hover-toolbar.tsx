@@ -15,7 +15,7 @@ import { type ViewportTransform } from "@workbench/types/canvas";
 import type { CanvasNodeToolbarItem, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { CanvasToolbarContent } from "./canvas-toolbar-content";
 import { ImageToolSettingsModal } from "./canvas-image-toolbar-settings-modal";
-import { IMAGE_TOOLBAR_PREFERENCES_KEY, isImageToolbarToolVisible, type ImageToolbarPreferences } from "./canvas-image-toolbar-preferences";
+import { IMAGE_TOOLBAR_PREFERENCES_KEY, isImageToolbarToolVisible, mergeImageToolOrder, orderedImageTools, type ImageToolbarPreferences } from "./canvas-image-toolbar-preferences";
 
 type CanvasNodeHoverToolbarProps = {
     node: CanvasNodeData | null;
@@ -91,8 +91,9 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
         setImageToolSettingsOpen(true);
     }
 
+    const tools = isImage ? orderedImageTools(extraTools, preferences.order) : extraTools;
     const toolbarTools: PluginMenuItem[] = [
-        ...extraTools.map((tool): PluginMenuItem => ({ id: tool.id, type: "action", title: tool.label, tooltip: tool.title, icon: tool.icon, active: tool.active, danger: tool.danger, disabled: tool.disabled, hidden: isImage && !isImageToolbarToolVisible(tool, preferences.visibility), run: tool.onClick })),
+        ...tools.map((tool): PluginMenuItem => ({ id: tool.id, type: "action", title: tool.label, tooltip: tool.title, icon: tool.icon, active: tool.active, danger: tool.danger, disabled: tool.disabled, hidden: isImage && !isImageToolbarToolVisible(tool, preferences.visibility), run: tool.onClick })),
         { id: "builtin:more", type: "action", title: "更多", tooltip: "配置快捷工具", icon: <Ellipsis />, hidden: !hasImage, active: imageToolSettingsOpen, run: openImageToolSettings },
     ];
 
@@ -106,6 +107,7 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
     };
 
     const saveImageToolSettings = () => {
+        if (scrollerRef.current && preferences.order !== draftPreferences.order) scrollerRef.current.scrollLeft = 0;
         setPreferences(draftPreferences);
         window.localStorage.setItem(IMAGE_TOOLBAR_PREFERENCES_KEY, JSON.stringify(draftPreferences));
         closeImageToolSettings();
@@ -183,7 +185,11 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
             {isImage ? (
                 <ImageToolSettingsModal
                     open={imageToolSettingsOpen}
-                    tools={extraTools}
+                    tools={orderedImageTools(extraTools, draftPreferences.order)}
+                    onOrderChange={order => setDraftPreferences(current => ({
+                        ...current,
+                        order: mergeImageToolOrder(current.order, order),
+                    }))}
                     visibility={draftPreferences.visibility}
                     showLabels={draftPreferences.showLabels}
                     onToggle={setDraftImageToolVisible}
