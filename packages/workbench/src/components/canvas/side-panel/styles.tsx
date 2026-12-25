@@ -7,6 +7,7 @@ import { nanoid } from "nanoid";
 import { toast } from "sonner";
 import type { CanvasAssetInput, PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
 import { canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
@@ -27,9 +28,9 @@ type Insert = (asset: CanvasAssetInput, signal: AbortSignal) => Promise<void>;
 
 function Swatches({ style }: { style: Style }) {
     const copy = useCopyText();
-    return <div className="flex flex-wrap overflow-hidden rounded-md">
+    return <div className="flex flex-wrap overflow-hidden rounded-lg border border-black/10 dark:border-white/10">
         {style.colors.map(({ label, value }, index) => <button key={index} type="button" title={label + " · " + value + " · 点击复制"}
-            aria-label={"复制" + label + " " + value} className="h-9 min-w-6 flex-1 hover:opacity-80 focus-visible:outline-offset-[-3px]"
+            aria-label={"复制" + label + " " + value} className="h-9 min-w-6 flex-1 cursor-pointer transition hover:opacity-85 focus-visible:outline-offset-[-3px]"
             style={{ backgroundColor: hex.test(value) ? value : undefined }} disabled={!hex.test(value)}
             onClick={() => void copy(value, "已复制 " + value)} />)}
     </div>;
@@ -136,36 +137,72 @@ async function readImageStyle(key: string) {
 }
 
 function StyleFields({ style, change, image }: { style: Style; change: (next: Style) => void; image: string }) {
+    const theme = canvasThemes[useThemeStore(state => state.theme)];
     const { colors } = style;
     const update = (index: number, patch: Partial<Style["colors"][number]>) =>
         change({ ...style, colors: colors.map((color, i) => i === index ? { ...color, ...patch } : color) });
-    return <div className="thin-scrollbar max-h-[65dvh] space-y-3 overflow-y-auto p-1 text-xs">
-        <div className="flex items-center gap-3">
-            {image && <img src={image} alt="参考原图" className="size-20 rounded object-contain sm:size-28" />}
+    return <div className="thin-scrollbar max-h-[62dvh] space-y-3 overflow-y-auto pr-1 text-xs">
+        <div
+            className="flex items-center gap-3 rounded-xl border bg-muted/35 p-3"
+            style={{ borderColor: theme.node.stroke }}
+        >
+            {image ? (
+                <span
+                    className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-lg border bg-background/70 p-1 sm:size-24"
+                    style={{ borderColor: theme.node.stroke }}
+                >
+                    <img src={image} alt="参考原图" className="max-h-full max-w-full rounded object-contain" />
+                </span>
+            ) : null}
             <div className="min-w-0 flex-1 space-y-2">
-                <Input aria-label="风格名称" placeholder="风格名称" value={style.name} onChange={e => change({ ...style, name: e.target.value })} />
+                <Input aria-label="风格名称" placeholder="输入风格名称" value={style.name} onChange={e => change({ ...style, name: e.target.value })} />
                 <Swatches style={style} />
             </div>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-            <label>分类<Input className="mt-1" value={style.category} onChange={e => change({ ...style, category: e.target.value })} /></label>
-            <label>子分类<Input className="mt-1" value={style.subcategory} onChange={e => change({ ...style, subcategory: e.target.value })} /></label>
+        <div className="grid grid-cols-2 gap-2.5">
+            <label className="space-y-1">
+                <span className="text-[11px] font-medium" style={{ color: theme.node.muted }}>分类</span>
+                <Input value={style.category} placeholder="如：摄影 / 插画" onChange={e => change({ ...style, category: e.target.value })} />
+            </label>
+            <label className="space-y-1">
+                <span className="text-[11px] font-medium" style={{ color: theme.node.muted }}>子分类</span>
+                <Input value={style.subcategory} placeholder="如：胶片 / 水彩" onChange={e => change({ ...style, subcategory: e.target.value })} />
+            </label>
         </div>
-        <label className="block">风格提示词<Textarea className="mt-1 min-h-24" value={style.prompt} onChange={e => change({ ...style, prompt: e.target.value })} /></label>
-        <div className="flex items-center justify-between">
-            <span>色卡 · 点击上方色块复制色值</span>
-            <button className={action} onClick={() => change({ ...style, colors: [...colors, { label: "", value: colors.at(-1)?.value ?? "#808080" }] })}><Plus className="size-4" />添加颜色</button>
+        <label className="block space-y-1">
+            <span className="text-[11px] font-medium" style={{ color: theme.node.muted }}>风格提示词</span>
+            <Textarea className="min-h-24 leading-6" value={style.prompt} onChange={e => change({ ...style, prompt: e.target.value })} />
+        </label>
+        <div className="space-y-2 rounded-xl border p-3" style={{ borderColor: theme.node.stroke }}>
+            <div className="flex items-center justify-between gap-2">
+                <span className="font-medium" style={{ color: theme.node.text }}>
+                    色卡 <span className="ml-1 font-normal" style={{ color: theme.node.muted }}>点击顶部色块可复制</span>
+                </span>
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => change({ ...style, colors: [...colors, { label: "", value: colors.at(-1)?.value ?? "#808080" }] })}>
+                    <Plus className="size-3.5" />添加颜色
+                </Button>
+            </div>
+            <div className="space-y-1.5">
+                {colors.map(({ label, value }, i) => <div key={i} className="flex items-center gap-2">
+                    <span
+                        className="relative size-8 shrink-0 overflow-hidden rounded-full border-2 shadow-xs"
+                        style={{ borderColor: theme.node.panel, boxShadow: `0 0 0 1px ${theme.node.stroke}`, backgroundColor: hex.test(value) ? value : "#808080" }}
+                    >
+                        <input type="color" className="absolute -inset-2 size-12 cursor-pointer opacity-0" aria-label={"选择颜色 " + (i + 1)} value={hex.test(value) ? value : "#808080"} onChange={e => update(i, { value: e.target.value.toUpperCase() })} />
+                    </span>
+                    <Input className="h-8 min-w-0 flex-1 text-xs" aria-label={"色名 " + (i + 1)} placeholder="色名或用途" value={label} onChange={e => update(i, { label: e.target.value })} />
+                    <Input className="h-8 w-24 font-mono text-xs" aria-label={"色值 " + (i + 1)} aria-invalid={!hex.test(value)} value={value} onChange={e => update(i, { value: e.target.value.toUpperCase() })} />
+                    <Button size="icon-sm" variant="ghost" aria-label={"移除颜色 " + (i + 1)} onClick={() => change({ ...style, colors: colors.filter((_, index) => index !== i) })}>
+                        <X className="size-3.5" />
+                    </Button>
+                </div>)}
+            </div>
         </div>
-        {colors.map(({ label, value }, i) => <div key={i} className="flex items-center gap-1.5">
-            <input type="color" className="size-8 shrink-0 cursor-pointer bg-transparent" aria-label={"选择颜色 " + (i + 1)} value={hex.test(value) ? value : "#808080"} onChange={e => update(i, { value: e.target.value.toUpperCase() })} />
-            <Input className="min-w-0 flex-1" aria-label={"色名 " + (i + 1)} placeholder="色名或用途" value={label} onChange={e => update(i, { label: e.target.value })} />
-            <Input className="w-24 font-mono" aria-label={"色值 " + (i + 1)} aria-invalid={!hex.test(value)} value={value} onChange={e => update(i, { value: e.target.value.toUpperCase() })} />
-            <button className={action} aria-label={"移除颜色 " + (i + 1)} onClick={() => change({ ...style, colors: colors.filter((_, index) => index !== i) })}><X className="size-4" /></button>
-        </div>)}
     </div>;
 }
 
 export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
+    const theme = canvasThemes[useThemeStore(state => state.theme)];
     const client = useQueryClient();
     const config = useEffectiveConfig();
     const options = selectableModelsByCapability(config, "text");
@@ -300,33 +337,102 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
 
     const title = deleting ? "删除提取结果？" : entry ? "编辑风格" : draft ? "确认风格与色卡" : "提取风格与色卡";
     const saving = busy && Boolean(draft);
-    return <CanvasDialog open title={title} width={560} onClose={() => { if (!saving) void finish("close"); }}>
+    const analyzing = busy && !draft;
+    return <CanvasDialog open title={title} hideTitle width={560} onClose={() => { if (!saving) void finish("close"); }}>
+        <div className="mb-3 flex items-center gap-2.5 pr-10">
+            <span
+                className="grid size-8 shrink-0 place-items-center rounded-lg border"
+                style={{
+                    background: deleting ? "color-mix(in srgb, var(--workbench-message-error) 12%, transparent)" : theme.node.fill,
+                    borderColor: deleting ? "color-mix(in srgb, var(--workbench-message-error) 30%, transparent)" : theme.node.stroke,
+                    color: deleting ? "var(--workbench-message-error)" : theme.node.text,
+                }}
+            >
+                {deleting ? <Trash2 className="size-4" /> : <Palette className="size-4" />}
+            </span>
+            <div className="min-w-0">
+                <h2 className="truncate text-base font-semibold leading-5">{title}</h2>
+                {!deleting && !draft && <p className="mt-0.5 text-xs" style={{ color: theme.node.muted }}>识别画面氛围、质感与主配色，生成可复用色卡</p>}
+            </div>
+        </div>
         <fieldset disabled={saving} className="min-w-0">
-        {deleting ? <p className="break-words py-3 text-sm">删除这张图片的提取结果「{draft?.name}」？风格库和画布中的副本会保留。</p>
+        {deleting ? <p className="break-words rounded-xl border p-3.5 text-sm leading-6" style={{ borderColor: theme.node.stroke, color: theme.node.text }}>
+                确定删除这张图片的提取结果「{draft?.name}」？已收藏到风格库和添加到画布的副本会继续保留。
+            </p>
             : draft ? <StyleFields style={draft} change={setDraft} image={image} />
-            : <div className="space-y-3 pt-2 text-sm">
-                {image ? <img src={image} alt="待分析的图片" className="mx-auto max-h-[38dvh] rounded-md object-contain" /> : !error && <p>正在读取图片…</p>}
-                {options.length ? <Select value={model} onValueChange={setSelected} disabled={busy}>
-                    <SelectTrigger aria-label="看图文本模型" className="w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent>{options.map(value => <SelectItem key={value} value={value}>{modelOptionLabel(config, value)}</SelectItem>)}</SelectContent>
-                </Select> : <p>请先在渠道设置中配置支持看图的文本模型。</p>}
-                <p className="text-xs leading-5 opacity-65">开始提取后会将原图发送给所选文本模型，可能产生调用费用。色值由模型估算，可在保存前调整。</p>
+            : <div className="space-y-3 text-sm">
+                <div
+                    className="relative flex min-h-[210px] items-center justify-center overflow-hidden rounded-xl border bg-muted/35 p-4"
+                    style={{ borderColor: theme.node.stroke }}
+                >
+                    {image ? (
+                        <img src={image} alt="待分析的图片" className="max-h-[38dvh] max-w-full rounded-lg object-contain shadow-sm" />
+                    ) : !error ? (
+                        <div className="flex flex-col items-center gap-2 py-8 text-xs" style={{ color: theme.node.muted }}>
+                            <LoaderCircle className="size-5 animate-spin" />
+                            <span>正在读取图片…</span>
+                        </div>
+                    ) : (
+                        <span className="text-xs" style={{ color: theme.node.muted }}>图片暂不可用</span>
+                    )}
+                    {analyzing && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[2px]">
+                            <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/75 px-4 py-2 text-xs font-medium text-white shadow-lg">
+                                <LoaderCircle className="size-3.5 animate-spin" />
+                                <span>正在分析画面风格与配色…</span>
+                            </div>
+                        </div>
+                    )}
+                </div>
+                <div className="space-y-2 rounded-xl border p-3" style={{ borderColor: theme.node.stroke }}>
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium" style={{ color: theme.node.text }}>分析模型</span>
+                        <span className="text-[11px]" style={{ color: theme.node.muted }}>需支持识图能力</span>
+                    </div>
+                    {options.length ? (
+                        <Select value={model} onValueChange={setSelected} disabled={busy}>
+                            <SelectTrigger aria-label="看图文本模型" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>{options.map(value => <SelectItem key={value} value={value}>{modelOptionLabel(config, value)}</SelectItem>)}</SelectContent>
+                        </Select>
+                    ) : (
+                        <p className="rounded-lg px-3 py-2 text-xs" style={{ background: theme.node.fill, color: theme.node.muted }}>
+                            请先在渠道设置中配置支持看图的文本模型。
+                        </p>
+                    )}
+                    <p className="text-[11px] leading-5" style={{ color: theme.node.muted }}>
+                        开始提取后会将原图发送给所选文本模型，可能产生调用费用；色值由模型估算，可在保存前自由调整。
+                    </p>
+                </div>
             </div>}
         </fieldset>
-        {changedElsewhere ? <p role="alert" className="mt-2 text-sm text-destructive">图片风格已在其他设备更新。可将当前内容加入风格库保留副本，关闭后将使用同步结果。</p>
-            : source && draft && !deleting && <p className="mt-2 text-xs opacity-60">提取结果随图片保留。只有点击「加入风格库」才会收藏副本。</p>}
-        {error && <p role="alert" className="mt-3 break-words text-sm text-destructive">{error}</p>}
-        <div className="mt-4 flex flex-wrap items-center justify-end gap-1">
-            {source && draft && !deleting && !changedElsewhere && <button className={action + " mr-auto text-destructive"} disabled={busy} onClick={() => { setError(""); setDeleting(true); }}><Trash2 className="size-4" />删除结果</button>}
-            {saving && <LoaderCircle className="size-4 animate-spin" aria-label="正在保存更改" />}
-            <button className={action} disabled={saving} onClick={() => deleting ? setDeleting(false) : void finish("close")}>{busy && !draft ? "停止提取" : source && draft && !deleting ? "关闭" : "取消"}</button>
-            {deleting ? <button className={action + " text-destructive"} disabled={busy} onClick={() => void finish("delete")}>确认删除</button>
-                : draft ? <>
-                    <button className={action} disabled={busy} onClick={() => void finish("library")}>{entry ? "保存修改" : "加入风格库"}</button>
-                    <button className={action + " font-semibold"} disabled={busy} onClick={() => void finish("canvas")}><Plus className="size-4" />添加到画布</button>
-                </> : <button className={action + " font-semibold"} disabled={!imageKey || !image || !options.length || busy} onClick={() => void analyze()}>
-                    {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Palette className="size-4" />}{busy ? "正在提取…" : "开始提取"}
-                </button>}
+        {changedElsewhere ? <p role="alert" className="mt-2.5 text-xs text-destructive">图片风格已在其他设备更新。可将当前内容加入风格库保留副本，关闭后将使用同步结果。</p>
+            : source && draft && !deleting && <p className="mt-2.5 text-[11px]" style={{ color: theme.node.muted }}>提取结果随图片保留；点击「加入风格库」即可跨项目复用。</p>}
+        {error && <div role="alert" className="mt-3 break-words rounded-lg border px-3 py-2 text-xs" style={{
+            borderColor: "color-mix(in srgb, var(--workbench-message-error) 35%, transparent)",
+            background: "color-mix(in srgb, var(--workbench-message-error) 8%, transparent)",
+            color: "var(--workbench-message-error)",
+        }}>{error}</div>}
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t pt-3.5" style={{ borderColor: theme.node.stroke }}>
+            {source && draft && !deleting && !changedElsewhere && (
+                <Button size="sm" variant="ghost" className="mr-auto text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={() => { setError(""); setDeleting(true); }}>
+                    <Trash2 className="size-3.5" />删除结果
+                </Button>
+            )}
+            {saving && <LoaderCircle className="size-4 animate-spin" style={{ color: theme.node.muted }} aria-label="正在保存更改" />}
+            <Button size="sm" variant={analyzing ? "destructive" : "outline"} disabled={saving} onClick={() => deleting ? setDeleting(false) : void finish("close")}>
+                {analyzing ? "停止提取" : source && draft && !deleting ? "关闭" : "取消"}
+            </Button>
+            {deleting ? (
+                <Button size="sm" variant="destructive" disabled={busy} onClick={() => void finish("delete")}>确认删除</Button>
+            ) : draft ? <>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void finish("library")}>{entry ? "保存修改" : "加入风格库"}</Button>
+                <Button size="sm" disabled={busy} onClick={() => void finish("canvas")}><Plus className="size-3.5" />添加到画布</Button>
+            </> : (
+                <Button size="sm" disabled={!imageKey || !image || !options.length || busy} onClick={() => void analyze()}>
+                    {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Palette className="size-3.5" />}
+                    {busy ? "正在提取…" : "开始提取"}
+                </Button>
+            )}
         </div>
     </CanvasDialog>;
 }
