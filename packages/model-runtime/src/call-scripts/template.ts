@@ -19,6 +19,7 @@ const optionDocs: Record<ModelCapability, string[]> = {
         "@param {boolean} params.options.watermark 是否添加水印",
     ],
     text: [
+        "@param {function():void} params.utils.onReasoning 收到推理事件时调用，无需传入推理内容",
         "@param {object|undefined} params.tools 聊天使用的画布工具；存在时 messages 使用 AI SDK ModelMessage 格式",
         "@param {function(string, object=):Promise<object>} params.utils.runTextAgent 使用 responses / chat-completions / anthropic / gemini 协议返回 {text,messages}，保留工具调用上下文；第二个参数提供协议专属 providerOptions 和 maxOutputTokens",
     ],

@@ -9,6 +9,7 @@ import { CanvasResourceMentionTextarea } from "../canvas-resource-mention-textar
 import { CanvasNodeBatchFrame } from "../canvas-node-batch-frame";
 import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
 import { requiresGeneratedExport } from "@workbench/services/workbench-device";
+import { useTextReasoning } from "@workbench/stores/canvas/use-text-reasoning";
 
 type TextSlot = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["texts"]>[number];
 
@@ -19,6 +20,8 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
     const texts = node.metadata?.texts ?? [];
     const primaryId = node.metadata?.primaryTextId ?? texts[0]?.id;
     const primary = texts.find((text) => text.id === primaryId);
+    const retryThinking = useTextReasoning(ctx.scope.projectId, node.id);
+    const primaryThinking = useTextReasoning(ctx.scope.projectId, node.id, primaryId);
     const content = primary?.content || node.metadata?.content || "";
     const fontSize = node.metadata?.fontSize || 14;
     const textStyle: CSSProperties = { fontSize, lineHeight: `${Math.round(fontSize * 1.65)}px`, color: theme.node.text, boxSizing: "border-box" };
@@ -48,7 +51,9 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
         void ctx.commands.execute(canvasApply, { ops: [{ type: "update_node", id: node.id, metadata: { content: text.content, primaryTextId: text.id } }] }, { scope: ctx.scope }).catch((error) => { if (!ctx.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
     };
 
-    if (!texts.length && !content && node.metadata?.status === "loading") return <TextSlotStatus ctx={ctx} text={{ id: node.id, content: "", status: "loading" }} />;
+    if (node.metadata?.status === "loading" && (retryThinking || !texts.length && !content)) {
+        return <TextSlotStatus ctx={ctx} text={{ id: node.id, content: "", status: "loading" }} />;
+    }
     if (!texts.length && node.metadata?.status === "error") return <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center">
         <div className="text-xs leading-5 text-destructive">{node.metadata.errorDetails || "生成失败"}</div>
         <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onClick={(event) => { event.stopPropagation(); void ctx.commands.execute(nodeRetry, { nodeId: node.id }, { scope: ctx.scope }).catch((error) => { if (!ctx.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }); }}>
@@ -66,7 +71,7 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
                 style={textStyle} value={content} references={references} highlightLabels={false} onChange={update}
                 onBlur={() => setEditing(false)} onKeyDown={(event) => { if (event.key === "Escape") setEditing(false); }}
                 onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}
-            /> : content ? <div data-canvas-wheel-scroll className={`thin-scrollbar block h-full w-full touch-none overflow-y-auto whitespace-pre-wrap break-words bg-transparent font-mono ${padding}`} style={textStyle} onWheel={(event) => event.stopPropagation()}>{content}</div>
+            /> : content && !primaryThinking ? <div data-canvas-wheel-scroll className={`thin-scrollbar block h-full w-full touch-none overflow-y-auto whitespace-pre-wrap break-words bg-transparent font-mono ${padding}`} style={textStyle} onWheel={(event) => event.stopPropagation()}>{content}</div>
                 : primary ? <TextSlotStatus ctx={ctx} text={primary} /> : <div className="p-4 font-mono" style={{ color: theme.node.placeholder }}>双击编辑文字</div>}
         </div>
         {texts.length > 1 ? <button
@@ -96,10 +101,11 @@ function ExpandedTextCard({ ctx, text, index, onSetPrimary }: { ctx: CanvasNodeC
 
 function TextSlotStatus({ ctx, text }: { ctx: CanvasNodeContext; text: TextSlot }) {
     const { theme } = ctx;
+    const thinking = useTextReasoning(ctx.scope.projectId, ctx.node.id, text.id === ctx.node.id ? undefined : text.id);
     const failed = text.status === "error";
     const loading = text.status === "loading";
     return <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center" style={{ background: theme.node.fill, color: failed ? theme.node.text : theme.node.activeStroke }}>
         {failed ? <span className="text-xs leading-5">{text.errorDetails || "生成失败"}</span> : loading ? <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} /> : <span className="text-xs">没有返回内容</span>}
-        {loading ? <span className="text-[10px] tracking-[0.2em]">生成中</span> : null}
+        {loading ? <span role="status" className="text-xs">{thinking ? "AI 正在思考…" : "生成中"}</span> : null}
     </div>;
 }

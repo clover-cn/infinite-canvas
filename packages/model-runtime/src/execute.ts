@@ -9,7 +9,7 @@ import { audioPluginBlob, videoPluginResult, type VideoScriptResult } from "./me
 export type ModelAction = "image" | "audio" | "text" | "video" | "video-query";
 export type SavedCallScripts = { scripts: CallScript[]; removedBuiltinIds: string[]; pluginScripts: CallScript[] };
 export type ModelInputs = Pick<ScriptArgs, "images" | "videos" | "audios" | "messages">;
-export type ModelRun = Pick<ScriptArgs, "prompt" | "options" | "signal" | "onDelta" | "onUpstream"> & {
+export type ModelRun = Pick<ScriptArgs, "prompt" | "options" | "signal" | "onDelta" | "onReasoning" | "onUpstream"> & {
     action: ModelAction;
     call: { scriptId: string; script: string };
     config: ModelExecutionConfig;
@@ -132,6 +132,7 @@ export async function executeModel<A extends ModelAction>(run: ModelRun & { acti
             options: run.options,
             signal,
             onDelta,
+            onReasoning: run.onReasoning,
             onUpstream: run.onUpstream,
             taskId: action === "video-query" ? run.taskId : undefined,
         }, host);

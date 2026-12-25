@@ -148,6 +148,14 @@ await utils.stream(
         ) {
             throw new Error("text request failed");
         }
+        if (
+            (event.type === "response.output_item.added" && event.item?.type === "reasoning") ||
+            (event.type === "response.content_part.added" && event.part?.type === "reasoning_text") ||
+            event.type === "response.reasoning_text.delta" ||
+            event.type === "response.reasoning_summary_text.delta"
+        ) {
+            utils.onReasoning?.();
+        }
         if (event.type === "response.output_text.delta") {
             text += event.delta;
         }
@@ -564,6 +572,9 @@ await utils.stream(
             choice.delta?.refusal
         ) {
             throw new Error("text request failed");
+        }
+        if (choice.delta?.reasoning_content || choice.delta?.reasoning) {
+            utils.onReasoning?.();
         }
         if (choice.delta?.content) {
             text += choice.delta.content;

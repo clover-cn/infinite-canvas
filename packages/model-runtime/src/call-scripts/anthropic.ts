@@ -97,6 +97,12 @@ await utils.stream(
         if (stopReason && stopReason !== "end_turn" && stopReason !== "stop_sequence") {
             throw new Error("text request failed");
         }
+        if (
+            (event.type === "content_block_start" && event.content_block.type === "thinking") ||
+            (event.type === "content_block_delta" && event.delta.type === "thinking_delta")
+        ) {
+            utils.onReasoning?.();
+        }
         if (event.type === "content_block_start" && event.content_block.type === "text") {
             text += event.content_block.text;
         }

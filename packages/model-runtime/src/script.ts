@@ -35,6 +35,7 @@ export type ScriptArgs = {
     options?: Record<string, unknown>;
     signal?: AbortSignal;
     onDelta?: (text: string) => void;
+    onReasoning?: () => void;
     /** 记录脚本实际发给模型服务的请求与返回。 */
     onUpstream?: (entry: ModelCallUpstream) => void;
     taskId?: string;
@@ -253,6 +254,8 @@ export async function runScript<T = unknown>(args: ScriptArgs, host: ScriptHost)
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const main = new Function(`"use strict";\n${args.script}\nreturn typeof main === "function" ? main : undefined;`)();
     if (typeof main !== "function") throw new Error("SCRIPT_ENTRY_REQUIRED");
+    // 仅传递首次推理信号，不向下游发送推理内容。
+    let reasoning = args.onReasoning;
     return await main({
         capability: args.capability,
         model: config.model,
@@ -273,6 +276,11 @@ export async function runScript<T = unknown>(args: ScriptArgs, host: ScriptHost)
             http: createPluginHttp(config, host, { signal, onUpstream: args.onUpstream }),
             request: createPluginRequest(config, host, { signal, onUpstream: args.onUpstream }),
             stream: (options: ScriptStreamOptions, onEvent: (event: Record<string, unknown>) => void) => streamModelEvents(config, host, options, onEvent, { signal, onUpstream: args.onUpstream }),
+            onReasoning() {
+                signal?.throwIfAborted();
+                reasoning?.();
+                reasoning = undefined;
+            },
             onDelta: args.onDelta,
             runTextAgent: host.runTextAgent,
             poll: createPoll(signal),

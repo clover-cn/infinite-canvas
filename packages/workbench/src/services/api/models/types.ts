@@ -6,6 +6,7 @@ export type ModelRequestOptions = { signal?: AbortSignal; taskId?: string; targe
 type ModelTaskWaitOptions = {
     signal?: AbortSignal;
     onText?: (text: string, snapshot: ModelTask) => void;
+    onReasoning?: () => void;
     resume?: boolean;
     target?: ModelTaskTarget;
     onTerminalFailure?: (snapshot: ModelTask) => void;

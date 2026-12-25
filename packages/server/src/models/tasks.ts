@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { ModelExecutionError, type LocalModelRequest, type ModelTaskTarget, type ModelTask, type ModelErrorCode } from "@infinite-canvas/shared/model-http";
+import type { ModelTextEvent } from "@infinite-canvas/shared/model-execution";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { logger } from "../utils/logger.js";
@@ -78,6 +79,7 @@ export class ModelTasks {
         const { signal } = controller;
         const save = async (patch: Partial<ModelTask>) => {
             const snapshot = { ...record.snapshot, ...patch, updatedAt: Date.now(), revision: randomUUID() };
+            if (snapshot.status !== "running" || snapshot.text) delete snapshot.reasoning;
             await this.storage.save("task", taskId, { ...record, snapshot }, "models");
             record.snapshot = snapshot;
             for (const wake of this.observers.get(taskId) ?? []) wake();
@@ -89,10 +91,11 @@ export class ModelTasks {
             let latestText = record.snapshot.text;
             // 只保存提交阶段的请求；后续查询按固定间隔重复，不写入任务记录。
             const upstream: ModelCallUpstream[] = [];
-            const onText = (text: string) => {
-                latestText = text;
+            const onText = (event: ModelTextEvent) => {
+                if (event.type === "text") latestText = event.text;
                 pendingWrite = pendingWrite.then(async () => {
-                    if (latestText !== record.snapshot.text) await save({ text: latestText });
+                    if (event.type === "reasoning" && !latestText) await save({ reasoning: true });
+                    else if (latestText !== record.snapshot.text) await save({ text: latestText });
                 });
                 void pendingWrite.catch(() => {});
             };

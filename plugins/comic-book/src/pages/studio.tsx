@@ -45,8 +45,18 @@ type DragSession = {
     detach: () => void;
 };
 
+function ThinkingTime({ since }: { since: number }) {
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, []);
+    const seconds = Math.floor((now - since) / 1000);
+    return seconds > 0 ? <span aria-hidden="true">{seconds} 秒</span> : null;
+}
+
 function Status() {
-    const { error, busy, status, saving } = useSyncExternalStore(studio.subscribe, studio.getSnapshot);
+    const { error, busy, status, saving, thinkingSince } = useSyncExternalStore(studio.subscribe, studio.getSnapshot, studio.getSnapshot);
     if (saving === "保存失败") return <div role="alert" className="cb-banner" data-tone="error">
         <CircleAlert size={14} /><span>保存失败，请勿刷新。</span>
         <Button className="cb-end" size="sm" variant="outline" onClick={studio.retry}>重试保存</Button>
@@ -54,6 +64,7 @@ function Status() {
     if (busy) return <div role="status" className="cb-banner cb-banner-running">
         <LoaderCircle className="size-3.5 animate-spin" />
         <span>{busy}</span>
+        {thinkingSince !== undefined && <ThinkingTime since={thinkingSince} />}
         <Button className="cb-end" size="sm" variant="destructive" onClick={studio.stop}><Square size={12} fill="currentColor" />停止</Button>
     </div>;
     if (error) return <div role="alert" className="cb-banner" data-tone="error">
@@ -68,7 +79,7 @@ const tabs = [["故事", FileText], ["角色", Users], ["配音", Mic]] as const
 const presets = ["水彩绘本", "黑白漫画", "彩色漫画", "剪纸拼贴"];
 
 function Studio({ ctx }: PluginPageProps) {
-    const state = useSyncExternalStore(studio.subscribe, studio.getSnapshot);
+    const state = useSyncExternalStore(studio.subscribe, studio.getSnapshot, studio.getSnapshot);
     useEffect(studio.enter, []);
     const [tab, select] = useState("故事");
     const [editing, open] = useState("");

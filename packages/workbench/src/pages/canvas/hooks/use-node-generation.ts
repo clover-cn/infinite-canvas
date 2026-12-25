@@ -27,6 +27,7 @@ import { useCanvasTasks } from "../use-canvas-tasks";
 import { models } from "@workbench/services/api/models/runtime";
 import { announceLanGeneration, getLanWorkspace, subscribeLanWorkspace } from "@workbench/services/lan-workspace";
 import { requestEdit, requestGeneration, requestImageQuestion, trialBatchIssue } from "@workbench/services/api/image";
+import { trackTextReasoning } from "@workbench/stores/canvas/use-text-reasoning";
 import { requestAudioGeneration } from "@workbench/services/api/audio";
 import { defaultAudioCloneInstructions } from "@workbench/lib/audio-generation";
 import { createVideoGenerationTask, isVideoTaskFailed, resolveGeneratedVideo, videoChannelFingerprint, waitForVideoGenerationTask } from "@workbench/services/api/video";
@@ -675,6 +676,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                         let streamed = "";
                         try {
                             const options = task.options(rootId, nodeId, controller.signal, textId);
+                            const progress = trackTextReasoning(projectId, rootId, textId);
                             const answer = await requestImageQuestion(
                                 generationConfig,
                                 buildNodeResponseMessages({ ...generationContext, prompt: effectivePrompt }),
@@ -696,8 +698,8 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                         ),
                                     );
                                 },
-                                options,
-                            );
+                                { ...options, onPhase: progress.onPhase },
+                            ).finally(progress.clear);
                             const content = answer || streamed;
                             applyResult(rootId, "text", controller.signal, (prev) =>
                                 prev.map((node) =>
@@ -846,6 +848,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     if (!context) throw new PluginError("PLUGIN_OPERATION_FAILED");
                     const textId = node.metadata?.primaryTextId ?? nanoid();
                     const options = task.options(node.id, node.id, controller.signal);
+                    const progress = trackTextReasoning(projectId, node.id);
                     let streamed = "";
                     const answer = await requestImageQuestion(
                         generationConfig,
@@ -855,8 +858,8 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                             streamed = text;
                             setGenerationNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, type: CanvasNodeType.Text, metadata: { ...item.metadata, content: text, status: NODE_STATUS_LOADING } } : item)));
                         },
-                        options,
-                    );
+                        { ...options, onPhase: progress.onPhase },
+                    ).finally(progress.clear);
                     const content = answer || streamed;
                     applyResult(node.id, "text", controller.signal, (prev) => prev.map((item) => {
                         if (item.id !== node.id) return item;

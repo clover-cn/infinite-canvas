@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { canvasStyleSchema } from "@infinite-canvas/shared/lan-sync";
 import { storage } from "@workbench/services/storage/runtime";
-import { requestImageQuestion } from "@workbench/services/api/image";
+import { requestImageQuestion, type TextPhase } from "@workbench/services/api/image";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 
 export { canvasStyleSchema as styleSchema };
@@ -27,7 +27,7 @@ export function styleAsset(style: Style) {
     return { kind: "text" as const, title: style.name, content: styleText(style) };
 }
 
-export async function extractStyle(config: AiConfig, url: string, signal: AbortSignal) {
+export async function extractStyle(config: AiConfig, url: string, signal: AbortSignal, onPhase: (phase: TextPhase) => void) {
     const result = await requestImageQuestion({ ...config, systemPrompt: "" }, [{
         role: "user",
         content: [
@@ -36,7 +36,7 @@ export async function extractStyle(config: AiConfig, url: string, signal: AbortS
 前缀描述技法、光影、材质、构图规律和氛围，不包含具体人物、物件、地点或情节。色卡按画面主色、辅助色、点缀色等实际用途排列，估计接近原图的六位十六进制色值。` },
             { type: "image_url", image_url: { url } },
         ],
-    }], () => {}, { signal });
+    }], () => {}, { signal, onPhase });
     signal.throwIfAborted();
     try {
         const style = canvasStyleSchema.parse(JSON.parse(result.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "")));

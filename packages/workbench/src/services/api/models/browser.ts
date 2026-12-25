@@ -90,7 +90,11 @@ export function createBrowserModels(): ModelAdapter {
             }));
         },
         async generateText({ call, messages }, { signal, onEvent }) {
-            return runBrowserModel({ ...browserRun(call, { signal }), action: "text", onDelta: (text) => onEvent({ type: "text", text }) }, async (signal, native) => {
+            return runBrowserModel({
+                ...browserRun(call, { signal }), action: "text",
+                onReasoning: () => onEvent({ type: "reasoning" }),
+                onDelta: (text) => onEvent({ type: "text", text }),
+            }, async (signal, native) => {
                 const images = await readReferences(messages.flatMap((message) => typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image_url" ? [{ media: part.image_url, kind: "image" as const }] : [])), signal, native);
                 let index = 0;
                 return { messages: messages.map((message) => typeof message.content === "string" ? message : { ...message, content: message.content.map((part) => part.type === "image_url" ? { ...part, image_url: { url: images[index++] } } : part) }) };

@@ -62,7 +62,7 @@ export type AiTextMessage = {
 /**
  * text 为截至当前的完整文本，调用方直接替换展示内容。
  */
-export type ModelTextEvent = { type: "text"; text: string };
+export type ModelTextEvent = { type: "reasoning" } | { type: "text"; text: string };
 
 export type ImageModelRequest = {
     call: ModelCall;

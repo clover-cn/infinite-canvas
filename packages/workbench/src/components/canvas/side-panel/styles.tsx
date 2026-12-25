@@ -211,6 +211,7 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
     const [image, setImage] = useState("");
     const [draft, setDraft] = useState<Style | undefined>(entry);
     const [busy, setBusy] = useState(false);
+    const [analysisLabel, setAnalysisLabel] = useState("");
     const [error, setError] = useState("");
     const [deleting, setDeleting] = useState(false);
     const [imageKey, setImageKey] = useState("");
@@ -265,7 +266,10 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
         setBusy(true);
         setError("");
         try {
-            const result = await extractStyle({ ...config, model }, image, signal);
+            setAnalysisLabel("正在分析画面风格与配色…");
+            const result = await extractStyle({ ...config, model }, image, signal, phase => {
+                setAnalysisLabel(phase === "reasoning" ? "AI 正在思考…" : "正在整理风格与色卡…");
+            });
             if (signal.aborted) return;
             setDraft(result);
             await persist(result);
@@ -379,7 +383,7 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
                         <div className="absolute inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[2px]">
                             <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/75 px-4 py-2 text-xs font-medium text-white shadow-lg">
                                 <LoaderCircle className="size-3.5 animate-spin" />
-                                <span>正在分析画面风格与配色…</span>
+                                <span role="status">{analysisLabel}</span>
                             </div>
                         </div>
                     )}

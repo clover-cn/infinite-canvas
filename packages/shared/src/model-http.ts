@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { VideoTaskIdentity } from "./model-execution.js";
+import type { ModelTextEvent, VideoTaskIdentity } from "./model-execution.js";
 import type { ModelCallUpstream } from "./model-calls.js";
 import type { CallScript } from "./models.js";
 
@@ -69,7 +69,7 @@ export type ModelMediaInput = { url?: string; storageKey?: string };
 export const modelResourceSchema = z.object({ collection: z.enum(["images", "media"]), key: z.string() });
 export type ModelResource = z.infer<typeof modelResourceSchema>;
 export type ModelAsset = ModelResource & { mimeType: string };
-export type ModelStreamEvent<T> = { type: "text"; text: string } | { type: "result"; result: T } | { type: "upstream"; upstream: ModelCallUpstream[] } | { type: "error"; code: ModelErrorCode; message?: string; providerError?: unknown };
+export type ModelStreamEvent<T> = ModelTextEvent | { type: "result"; result: T } | { type: "upstream"; upstream: ModelCallUpstream[] } | { type: "error"; code: ModelErrorCode; message?: string; providerError?: unknown };
 
 export function modelAssetUrl(asset: ModelAsset) {
     return `/api/assets/${asset.collection}/${encodeURIComponent(asset.key)}`;
@@ -149,6 +149,7 @@ export type ModelTask = {
     updatedAt: number;
     model: string;
     target?: ModelTaskTarget;
+    reasoning?: boolean;
     text?: string;
     result?: ModelAsset[] | ModelAsset | string;
     code?: ModelErrorCode;

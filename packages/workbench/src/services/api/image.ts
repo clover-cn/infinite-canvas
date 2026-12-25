@@ -98,13 +98,31 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
     return result.map((dataUrl) => ({ id: nanoid(), dataUrl }));
 }
 
-export async function requestImageQuestion(config: AiConfig, messages: AiTextMessage[], onDelta: (text: string) => void, options?: ModelRequestOptions) {
+export type TextPhase = "reasoning" | "writing";
+
+export async function requestImageQuestion(config: AiConfig, messages: AiTextMessage[], onDelta: (text: string) => void, options?: ModelRequestOptions & { onPhase?: (phase: TextPhase) => void }) {
     await Promise.all([callScriptsReady, channelWrites.flush()]);
     const requestConfig = resolveModelRequestConfig(config, config.model || config.textModel);
+    let phase: TextPhase | undefined;
     return models.generateText({
         call: requestConfig,
         messages: config.systemPrompt ? [{ role: "system", content: config.systemPrompt }, ...messages] : messages,
-    }, { ...options, onEvent: (event) => onDelta(event.text) }).finally(() => {
+    }, {
+        ...options,
+        onEvent(event) {
+            if (options?.signal?.aborted) return;
+            if (event.type === "reasoning" && !phase) {
+                phase = "reasoning";
+                options?.onPhase?.(phase);
+            }
+            if (event.type !== "text" || !event.text) return;
+            if (phase !== "writing") {
+                phase = "writing";
+                options?.onPhase?.(phase);
+            }
+            onDelta(event.text);
+        },
+    }).finally(() => {
         if (requestConfig.trialAccount) void refreshTrial(requestConfig.trialAccount, true);
     });
 }

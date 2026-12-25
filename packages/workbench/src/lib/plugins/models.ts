@@ -90,7 +90,7 @@ export const workspaceModelMethods: ModelsCapability = {
             ...input.references.map(url => ({ type: "image_url" as const, image_url: { url } })),
         ] : input.prompt;
         const messages: AiTextMessage[] = [...(input.system === undefined ? [] : [{ role: "system" as const, content: input.system }]), { role: "user", content }];
-        const text = await requestImageQuestion(config, messages, delta => { signal.throwIfAborted(); input.onDelta?.(delta); }, { signal });
+        const text = await requestImageQuestion(config, messages, delta => { signal.throwIfAborted(); input.onDelta?.(delta); }, { signal, onPhase: input.onPhase });
         signal.throwIfAborted();
         return { text };
     },

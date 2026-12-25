@@ -135,6 +135,7 @@ async function main(params) {
 | `utils.request(options)` | 自行设置鉴权：`{ method, url, headers, data, params, responseType, timeout }`；相对地址不加 `/v1` |
 | `utils.stream(options, onEvent)` | POST 并逐个读取 SSE 或 JSON 事件：`{ url, headers, data }`；需自行设置鉴权；事件中带 `error` 会自动按失败处理 |
 | `utils.onDelta(text)` | 文本用途推送截至目前的**完整**文本（不是增量） |
+| `utils.onReasoning()` | 收到真实推理事件时调用，不传入推理文本。正文开始后不再切回思考阶段 |
 | `utils.poll(request, extract, options)` | 循环请求，`extract` 返回 `null`、`undefined` 或 `false` 时继续；`options` 支持 `intervalMs`（默认 2500）、`timeoutMs`（默认 300000） |
 | `utils.sleep(ms)` | 可取消的等待 |
 | `utils.toBlob(source)` | Web 和本地工作台将 URL、data URL、File 转为 Blob |
@@ -218,6 +219,9 @@ async function main(params) {
             },
         },
         (event) => {
+            if (event.choices?.[0]?.delta?.reasoning_content) {
+                utils.onReasoning();
+            }
             const delta = event.choices?.[0]?.delta?.content;
             if (delta) {
                 text += delta;

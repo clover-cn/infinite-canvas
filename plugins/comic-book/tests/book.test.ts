@@ -45,6 +45,42 @@ function fixture() {
     return { data, files, text, images, voices, models, owner, fresh: () => createStudio(ctx) };
 }
 
+test("仅在推理阶段计时，编写与结束后清除思考提示", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "一只白兔", panels: [panel(), panel()] });
+    f.models.generateText = async input => {
+        assert.match(studio.getSnapshot().busy, /正在连接/);
+        input.onPhase?.("reasoning");
+        assert.match(studio.getSnapshot().busy, /正在思考/);
+        assert.ok(studio.getSnapshot().thinkingSince);
+        input.onPhase?.("writing");
+        assert.match(studio.getSnapshot().busy, /编写分镜/);
+        assert.equal(studio.getSnapshot().thinkingSince, undefined);
+        return { text: script };
+    };
+    assert.equal(await studio.plan(false), true);
+    assert.equal(studio.getSnapshot().busy, "");
+    assert.equal(studio.getSnapshot().status, "拆分故事完成");
+});
+
+test("停止后迟到的编剧事件不能恢复提示或替换原稿", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "原稿" });
+    f.models.generateText = async input => {
+        input.onPhase?.("reasoning");
+        studio.stop();
+        input.onPhase?.("writing");
+        assert.doesNotMatch(studio.getSnapshot().busy, /编写分镜/);
+        return { text: script };
+    };
+    assert.equal(await studio.plan(false), false);
+    assert.equal(studio.getSnapshot().thinkingSince, undefined);
+    assert.equal(studio.getSnapshot().busy, "");
+    assert.equal(studio.getSnapshot().books.length, 1);
+});
+
 test("默认六格，换版后按原顺序分页，不遗漏末页", () => {
     const book = newBook();
     assert.deepEqual(pages(book).map(p => p.length), [6]);

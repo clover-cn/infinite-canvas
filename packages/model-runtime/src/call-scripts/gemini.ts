@@ -171,7 +171,9 @@ await utils.stream(
                 completed = true;
             }
             for (const part of candidate.content?.parts || []) {
-                if (part.text && !part.thought) {
+                if (part.thought) {
+                    utils.onReasoning?.();
+                } else if (part.text) {
                     text += part.text;
                 }
             }

@@ -80,7 +80,7 @@ const tasks: NonNullable<ModelAdapter["tasks"]> = {
     read(taskId, signal) {
         return readTaskResponse(`/api/models/task/${encodeURIComponent(taskId)}`, { signal });
     },
-    async wait(taskId, { signal, onText, resume, target, onTerminalFailure } = {}) {
+    async wait(taskId, { signal, onText, onReasoning, resume, target, onTerminalFailure } = {}) {
         let snapshot = await tasks.read(taskId, signal);
         assertModelTaskTarget(snapshot, taskId, target);
         if (resume && snapshot.status === "paused") {
@@ -92,6 +92,10 @@ const tasks: NonNullable<ModelAdapter["tasks"]> = {
         for (;;) {
             signal?.throwIfAborted();
             assertModelTaskTarget(snapshot, taskId, target);
+            if (snapshot.status === "running" && snapshot.reasoning && !snapshot.text) {
+                onReasoning?.();
+                onReasoning = undefined;
+            }
             if (snapshot.text !== undefined && snapshot.text !== previousText) {
                 previousText = snapshot.text;
                 onText?.(snapshot.text, snapshot);
@@ -170,6 +174,7 @@ export function createHttpModels(): ModelAdapter {
                 const snapshot = await tasks.wait(taskId, {
                     signal: options?.signal, target: options?.target,
                     onTerminalFailure: (task) => { reportUpstream(task); options?.onTerminal?.(); },
+                    onReasoning: () => options?.onEvent?.({ type: "reasoning" }),
                     onText: (text) => options?.onEvent?.({ type: "text", text }),
                 });
                 reportUpstream(snapshot);
@@ -185,7 +190,7 @@ export function createHttpModels(): ModelAdapter {
             const parser = createParser({ onEvent: ({ data }) => {
                 const event = JSON.parse(data) as ModelStreamEvent<T>;
                 if (event.type === "error") throw Object.hasOwn(modelErrorMessages, event.code) ? new ModelExecutionError(event.code, event.message, event.providerError) : new ModelExecutionError("MODEL_FAILED");
-                if (event.type === "text") options?.onEvent?.(event);
+                if (event.type === "text" || event.type === "reasoning") options?.onEvent?.(event);
                 if (event.type === "upstream") event.upstream.forEach((entry) => options?.onUpstream?.(entry));
                 if (event.type === "result") { completed = true; result = event.result; }
             } });

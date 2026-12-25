@@ -10,6 +10,7 @@ import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { trackTextReasoning } from "@workbench/stores/canvas/use-text-reasoning";
 
 type Binding = CanvasTaskBinding;
 type LiveTask = { binding: Binding; signal: AbortSignal; owner: AbortSignal; slot?: AbortController; terminal: boolean; restoring: boolean; submission?: Promise<ModelTask> };
@@ -246,12 +247,15 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
             const item: LiveTask = { binding, signal, owner: controller.signal, slot, terminal: false, restoring: true };
             const target = targetOf(binding);
             live.current.set(binding.taskId, item);
+            const progress = trackTextReasoning(projectId, node.id, binding.slotId);
             try {
                 let snapshot: ModelTask;
                 try {
                     snapshot = await models.tasks!.wait(binding.taskId, {
                         signal, resume, target,
+                        onReasoning: () => { assertOwned(binding, signal); progress.start(); },
                         onText: (content, task) => {
+                            progress.clear();
                             assertOwned(binding, signal);
                             assertModelTaskTarget(task, binding.taskId, target);
                             setNodes((items) => items.map((entry) => {
@@ -272,7 +276,7 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
                     return publishFailure(item, signal, error, !item.terminal);
                 }
                 return await applyCompleted(item, snapshot, signal);
-            } finally { forget(item); }
+            } finally { progress.clear(); forget(item); }
         }));
         for (const result of results) if (result.status === "rejected") throw result.reason;
         return results.some((result) => result.status === "fulfilled" && result.value);

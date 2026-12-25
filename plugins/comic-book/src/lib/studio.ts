@@ -2,7 +2,7 @@ import { createPluginNotifier, type PluginContext, type PluginNoticeUnread } fro
 import { assets, newBook, pageId, pictureRequest, reading, readScript, replaceRole, scriptPrompt, type Book, type Panel, type Role } from "./book";
 
 type Library = { books: Book[]; active: string };
-type State = Library & { loading: boolean; busy: string; drawingId: string; unread?: PluginNoticeUnread; error: string; status: string; saving: string };
+type State = Library & { loading: boolean; busy: string; thinkingSince?: number; drawingId: string; unread?: PluginNoticeUnread; error: string; status: string; saving: string };
 type Task = (signal: AbortSignal, report: (message: string) => void) => Promise<void>;
 
 export function dataUrl(file: Blob) {
@@ -123,7 +123,7 @@ export function createStudio(ctx: PluginContext) {
         } finally {
             task = undefined;
             end();
-            update({ busy: "", drawingId: "" });
+            update({ busy: "", drawingId: "", thinkingSince: undefined });
         }
     }
 
@@ -149,11 +149,19 @@ export function createStudio(ctx: PluginContext) {
     async function plan(signal: AbortSignal) {
         const book = current();
         const refs = book.panels.flatMap(p => p.sketch ? [p.sketch] : []);
+        update({ busy: "正在连接 AI 编剧…" });
         const { text } = await ctx.models.generateText({
             model: book.textModel || undefined, prompt: scriptPrompt(book),
             ...(refs.length && { references: await Promise.all(refs.map(reference)) }), signal,
+            onPhase(phase) {
+                if (signal.aborted) return;
+                update(phase === "reasoning"
+                    ? { busy: "AI 正在思考…", thinkingSince: Date.now() }
+                    : { busy: "正在编写分镜脚本…", thinkingSince: undefined });
+            },
         });
         signal.throwIfAborted();
+        update({ busy: "正在整理分镜…", thinkingSince: undefined });
         await add(readScript(book, text));
     }
     async function image(prompt: string, keys: string[], signal: AbortSignal, size: string) {

@@ -133,7 +133,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks,
         const sendUpstream = () => { if (!options?.remote && upstream.length) send({ type: "upstream", upstream }); };
         const { track, release } = storage.protectGeneratedAssets();
         try {
-            const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), { trial: options?.remote ? undefined : tasks.trial, track, onUpstream: (entry) => upstream.push(entry) });
+            const result = await executeModel(storage, input.data, signal, send, { trial: options?.remote ? undefined : tasks.trial, track, onUpstream: (entry) => upstream.push(entry) });
             sendUpstream();
             send({ type: "result", result });
         } catch (error) {

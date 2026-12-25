@@ -87,6 +87,9 @@ await utils.stream(
         if (choice?.finish_reason === "stop") {
             completed = true;
         }
+        if (choice?.delta?.reasoning_content || choice?.delta?.reasoning) {
+            utils.onReasoning?.();
+        }
         if (choice?.delta?.content) {
             text += choice.delta.content;
         }

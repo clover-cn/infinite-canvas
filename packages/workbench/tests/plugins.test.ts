@@ -525,8 +525,13 @@ test("页面插件把分镜草稿和声音样本按类型传给工作区模型",
         { id: "c", name: "测试", baseUrl: "https://model.invalid", groups: [{ id: "g", name: "组", apiKey: "test", models }] },
     ] } });
     const image = "data:image/png;base64,AA==", audio = "data:audio/wav;base64,AA==";
-    t.mock.method(adapter, "generateText", async (request: Parameters<typeof adapter.generateText>[0]) => {
+    t.mock.method(adapter, "generateText", async (request: Parameters<typeof adapter.generateText>[0], options: Parameters<typeof adapter.generateText>[1]) => {
         assert.deepEqual(request.messages.at(-1)?.content, [{ type: "text", text: "拆分" }, { type: "image_url", image_url: { url: image } }]);
+        options.onEvent({ type: "reasoning" });
+        options.onEvent({ type: "reasoning" });
+        options.onEvent({ type: "text", text: "分" });
+        options.onEvent({ type: "reasoning" });
+        options.onEvent({ type: "text", text: "分镜" });
         return "分镜";
     });
     t.mock.method(adapter, "generateAudio", async (request: Parameters<typeof adapter.generateAudio>[0]) => {
@@ -535,7 +540,13 @@ test("页面插件把分镜草稿和声音样本按类型传给工作区模型",
         return audio;
     });
     const model = getPluginContext("test")!.models;
-    assert.equal((await model.generateText({ prompt: "拆分", references: [image] })).text, "分镜");
+    const events: string[] = [];
+    const answer = await model.generateText({
+        prompt: "拆分", references: [image],
+        onPhase: phase => events.push(phase), onDelta: text => events.push(text),
+    });
+    assert.equal(answer.text, "分镜");
+    assert.deepEqual(events, ["reasoning", "writing", "分", "分镜"]);
     assert.equal((await model.generateAudio({ prompt: "晚安", referenceAudio: audio })).url, audio);
 });
 

@@ -84,6 +84,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
     const notice = audioNotice && <p role="status" className="mb-1 px-1 text-xs leading-5" style={{ color: audioIssue && !missingAudio ? "var(--destructive)" : theme.node.muted }}>{audioNotice}</p>;
     const [expanded, setExpanded] = useState(false);
     const [isPolishing, setIsPolishing] = useState(false);
+    const [polishLabel, setPolishLabel] = useState("");
     const [polishUndoPrompt, setPolishUndoPrompt] = useState<string | null>(null);
     const polishAbortRef = useRef<AbortController | null>(null);
     const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error), workbenchMessageOptions.error); };
@@ -154,13 +155,14 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
         polishAbortRef.current = controller;
         const signal = AbortSignal.any([ctx.scope.signal, controller.signal]);
         setIsPolishing(true);
+        setPolishLabel("正在连接…");
         try {
             const systemPrompt = buildPolishSystemPrompt(mode, { hasImageContent, cloneMode });
             const answer = await requestImageQuestion(
                 textConfig,
                 [{ role: "system", content: systemPrompt }, { role: "user", content: sanitizedInput }],
                 () => {},
-                { signal },
+                { signal, onPhase: phase => setPolishLabel(phase === "reasoning" ? "AI 正在思考…" : "润色中") },
             );
             if (signal.aborted || polishAbortRef.current !== controller) return;
             let polished = answer.trim();
@@ -221,7 +223,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onGenerate, onImageSettingsOp
                 title={isPolishing ? "点击取消润色" : "使用 AI 润色当前输入内容"}
             >
                 {isPolishing ? <LoaderCircle className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                <span>{isPolishing ? "润色中" : "AI 润色"}</span>
+                <span aria-live="polite">{isPolishing ? polishLabel : "AI 润色"}</span>
             </button>
         </div>
     ) : null;

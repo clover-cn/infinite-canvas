@@ -320,7 +320,7 @@ export const signMenu: PluginMenu = {
 
 | 方法 | 说明 |
 | --- | --- |
-| `generateText({ prompt, system?, references?, model?, onDelta? })` | 返回 `{ text }`，视觉模型可按顺序接收参考图 |
+| `generateText({ prompt, system?, references?, model?, onDelta?, onPhase? })` | 返回 `{ text }`，视觉模型可按顺序接收参考图。收到推理信号时回调 `onPhase("reasoning")`，正文开始时回调 `onPhase("writing")`，每个阶段只通知一次。`onDelta` 只提供累计正文 |
 | `generateAudio({ prompt, model?, voice?, referenceAudio? })` | 返回 `{ url }`，可用 `ctx.media.read` 读取。克隆模型传入已授权的音频数据地址，普通朗读使用音色 ID |
 | `generateImage({ prompt, references?, count?, size?, model? })` | 返回 `{ images }` |
 | `generateVideo(...)` / `submitVideo(...)` | 生成视频，或只提交任务 |

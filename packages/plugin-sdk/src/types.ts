@@ -128,6 +128,8 @@ export type GenerateTextInput = {
     model?: string;
     system?: string; // 附加系统提示词(拼在宿主系统提示之后)
     onDelta?: (text: string) => void; // 流式增量回调
+    /** 只报告真实的推理和正文阶段，不提供推理文本。 */
+    onPhase?: (phase: "reasoning" | "writing") => void;
 };
 
 export type GenerateTextResult = {
