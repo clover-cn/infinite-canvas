@@ -43,17 +43,17 @@
 }
 
 .prompt-detail-tag {
-    padding: 0 7px;
+    padding: 1px 9px;
     border: 1px solid transparent;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--prompt-panel) 96%, black);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--prompt-panel) 94%, black);
     font-size: 12px;
     line-height: 20px;
     white-space: nowrap;
 }
 
-.dark .prompt-detail-tag { background: color-mix(in srgb, var(--prompt-panel) 92%, white); }
-.prompt-detail [data-slot="button"] { gap: 8px; padding: 0 15px; border: 1px solid transparent; border-radius: 6px; font: inherit; cursor: pointer; }
+.dark .prompt-detail-tag { background: color-mix(in srgb, var(--prompt-panel) 90%, white); }
+.prompt-detail [data-slot="button"] { gap: 6px; padding: 0 14px; border: 1px solid transparent; border-radius: 8px; font: inherit; cursor: pointer; }
 .prompt-detail [data-variant="default"] { color: var(--prompt-accent-text); background: var(--prompt-accent); }
 .prompt-detail [data-variant="default"]:hover { background: var(--prompt-accent-hover); }
 .prompt-detail [data-variant="outline"] { border-color: var(--prompt-border); color: inherit; background: var(--prompt-panel); }
