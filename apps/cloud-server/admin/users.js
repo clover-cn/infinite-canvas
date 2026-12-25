@@ -1,3 +1,5 @@
+import { bindDialogDismiss, closeDialog, copyText, createMeter, openDialog, setupSubTabs, showToast } from "./ui.js";
+
 const MiB = 1024 * 1024;
 const GiB = 1024 * 1024 * 1024;
 const numbers = new Intl.NumberFormat("zh-CN");
@@ -35,21 +37,35 @@ export function setupUsersAdmin(request, getSession) {
     const quotaForm = $("user-quota-form");
     const quotaMiB = $("user-quota-mib");
     let latestQuery = "";
+    let statusFilter = "all";
     let loadToken;
     let editingUser = null;
     let editorToken;
     let latestData = null;
 
-    function setMessage(id, text, error = false) {
+    const subTabs = setupSubTabs($("users-subtabs"));
+    bindDialogDismiss($("user-quota-panel"), () => {
+        editorToken = undefined;
+        editingUser = null;
+        quotaForm.reset();
+    });
+    bindDialogDismiss($("credit-panel"), () => {
+        target = undefined;
+    });
+
+    function setMessage(id, text, error = false, toast = false) {
         const node = $(id);
-        node.textContent = text;
-        node.toggleAttribute("data-error", error);
+        if (node) {
+            node.textContent = text;
+            node.toggleAttribute("data-error", error);
+        }
+        if (toast && text) showToast(text, error ? "error" : "ok");
     }
 
     function closeQuotaEditor() {
         editorToken = undefined;
         editingUser = null;
-        quotaPanel.hidden = true;
+        closeDialog(quotaPanel);
         quotaForm.reset();
     }
 
@@ -60,93 +76,106 @@ export function setupUsersAdmin(request, getSession) {
         $("user-quota-hint").textContent = `当前已用 ${formatBytes(user.usedBytes)}，全局默认上限 ${formatBytes(latestData.defaultWorkspaceBytes)}（可设范围 1 MB ～ ${formatBytes(latestData.totalBytes)}）。`;
         quotaMiB.max = String(Math.max(1, Math.floor(latestData.totalBytes / MiB)));
         quotaMiB.value = String(Math.max(1, Math.round(user.effectiveWorkspaceBytes / MiB)));
-        quotaPanel.hidden = false;
+        openDialog(quotaPanel);
         quotaMiB.focus();
         quotaMiB.select();
     }
 
-    function render(data) {
-        latestData = data;
-        const { summary, defaultWorkspaceBytes, registrationEnabled, users, registrationInvites } = data;
-        const cards = [
-            ["注册账号", numbers.format(summary.totalUsers), summary.disabledUsers ? `其中 ${numbers.format(summary.disabledUsers)} 个已禁用` : "全部处于正常状态"],
-            ["在线会话", numbers.format(summary.activeSessions), registrationEnabled ? "公开注册已开启" : "公开注册已关闭（可发注册码）"],
-            ["账号云占用", formatBytes(summary.usedBytes), `默认单工作区上限 ${formatBytes(defaultWorkspaceBytes)}`],
-        ];
-        $("users-summary").replaceChildren(...cards.map(([title, value, note]) => {
-            const card = document.createElement("article");
-            card.append(element("h2", title), element("strong", value), element("small", note));
-            return card;
-        }));
-        registrationToggle.checked = Boolean(registrationEnabled);
+    function renderUsersTable() {
+        if (!latestData) return;
+        const users = latestData.users.filter((user) => {
+            if (statusFilter === "active") return !user.disabled;
+            if (statusFilter === "disabled") return Boolean(user.disabled);
+            if (statusFilter === "online") return user.activeSessions > 0;
+            return true;
+        });
+        $("users-count-badge").textContent = `${users.length} / ${latestData.users.length} 个`;
 
-        // 有效一次性注册码列表
-        const inviteList = $("reg-invite-list");
-        if (!registrationInvites.length) {
-            inviteList.replaceChildren(element("p", "暂无有效的一次性注册码。", "hint"));
-        } else {
-            inviteList.replaceChildren(...registrationInvites.map((inv) => {
-                const row = element("div", undefined, "user-invite-row");
-                const info = document.createElement("div");
-                info.append(
-                    element("code", inv.codeHint),
-                    element("small", `${inv.note ? ` ${inv.note} · ` : " "}有效至 ${formatTime(inv.expiresAt)}`, "hint"),
-                );
-                const cancel = element("button", "取消", "secondary");
-                cancel.type = "button";
-                cancel.addEventListener("click", () => void mutate(
-                    () => request(`registration-invites/${inv.id}`, { method: "DELETE" }),
-                    "reg-invite-message",
-                    "一次性注册码已取消。",
-                ));
-                row.append(info, cancel);
-                return row;
-            }));
-        }
-
-        // 用户列表
         const body = document.createDocumentFragment();
         for (const user of users) {
             const tr = document.createElement("tr");
+
             const nameCell = document.createElement("td");
+            const identity = element("div", undefined, "user-identity");
+            const initial = (user.username || user.email || "?").slice(0, 1).toUpperCase();
+            identity.append(element("span", initial, "avatar"));
+            const nameStack = document.createElement("div");
+            nameStack.className = "cell-stack";
             const metaParts = [];
             if (user.email && user.email !== user.username) metaParts.push(user.email);
             if (user.huaweiLinked) metaParts.push("华为账号");
             metaParts.push(`注册于 ${formatTime(user.createdAt)}`);
-            nameCell.append(element("strong", user.username), document.createElement("br"), element("small", metaParts.join(" · "), "hint"));
+            nameStack.append(element("strong", user.username), element("small", metaParts.join(" · ")));
+            identity.append(nameStack);
+            nameCell.append(identity);
 
             const statusBadge = element("span", user.disabled ? "已禁用" : "正常", user.disabled ? "badge badge-danger" : "badge badge-ok");
             const statusCell = document.createElement("td");
             statusCell.append(statusBadge);
 
             const wsText = `个人 ${user.personalWorkspaces} · 协作 ${user.ownedSharedWorkspaces + user.joinedSharedWorkspaces}`;
-            const quotaLabel = `${formatBytes(user.usedBytes)} / ${formatBytes(user.effectiveWorkspaceBytes)}`;
+
+            const quotaPct = user.effectiveWorkspaceBytes > 0 ? Math.min(100, (user.usedBytes / user.effectiveWorkspaceBytes) * 100) : 0;
+            const quotaTone = quotaPct >= 90 ? "danger" : quotaPct >= 75 ? "warn" : "accent";
             const quotaCell = document.createElement("td");
-            quotaCell.append(
-                element("span", quotaLabel),
-                document.createElement("br"),
-                element("small", user.workspaceBytesOverride !== null ? "自定义配额" : "全局默认", "hint"),
+            const quotaWrap = element("div", undefined, "quota-meter-wrap");
+            const quotaText = element("div", undefined, "cell-stack");
+            quotaText.append(
+                element("span", `${formatBytes(user.usedBytes)} / ${formatBytes(user.effectiveWorkspaceBytes)}`, "cell-mono"),
+                element("small", user.workspaceBytesOverride !== null ? `自定义配额 · ${quotaPct.toFixed(0)}%` : `全局默认 · ${quotaPct.toFixed(0)}%`),
             );
+            quotaWrap.append(quotaText, createMeter(quotaPct, 100, quotaTone));
+            quotaCell.append(quotaWrap);
+
+            const creditCell = document.createElement("td");
+            const creditStack = element("div", undefined, "cell-stack");
+            creditStack.append(
+                element("span", `可用 ${user.credits.available} · 冻结 ${user.credits.frozen} · 已用 ${user.credits.spent}`, "cell-mono"),
+                element("small", `token 剩余 ${numbers.format(user.credits.tokenBalance)} · 已用 ${numbers.format(user.credits.tokenSpent)}`),
+            );
+            creditCell.append(creditStack);
+
+            const sessionCell = document.createElement("td");
+            const sessionStack = element("div", undefined, "cell-stack");
+            const sessionBadge = element("span", user.activeSessions > 0 ? `${user.activeSessions} 个在线` : "离线", user.activeSessions > 0 ? "badge badge-ok" : "badge badge-muted");
+            sessionStack.append(sessionBadge, element("small", formatTime(user.lastActiveAt)));
+            sessionCell.append(sessionStack);
 
             const actions = document.createElement("td");
-            const group = element("div", undefined, "user-actions");
+            const group = element("div", undefined, "row-actions");
 
-            const quotaBtn = element("button", "调空间", "secondary");
+            const creditsBtn = element("button", "额度", "secondary btn-sm");
+            creditsBtn.type = "button";
+            creditsBtn.addEventListener("click", () => openCredits(user));
+
+            const quotaBtn = element("button", "调空间", "secondary btn-sm");
             quotaBtn.type = "button";
             quotaBtn.addEventListener("click", () => openQuotaEditor(user));
 
-            const logoutBtn = element("button", "强制下线", "secondary");
+            const menu = document.createElement("details");
+            menu.className = "row-menu";
+            const summary = element("summary", "⋯");
+            summary.setAttribute("aria-label", `更多操作：${user.username}`);
+            const list = element("div", undefined, "row-menu-list");
+
+            const closeMenu = () => { menu.open = false; };
+
+            const logoutBtn = element("button", "强制下线");
             logoutBtn.type = "button";
             logoutBtn.disabled = user.activeSessions === 0;
-            logoutBtn.addEventListener("click", () => void mutate(
-                () => request(`users/${user.id}/logout`, { method: "POST" }),
-                "users-message",
-                `已强制下线 ${user.username} 的全部登录会话。`,
-            ));
+            logoutBtn.addEventListener("click", () => {
+                closeMenu();
+                void mutate(
+                    () => request(`users/${user.id}/logout`, { method: "POST" }),
+                    "users-message",
+                    `已强制下线 ${user.username} 的全部登录会话。`,
+                );
+            });
 
-            const toggleBtn = element("button", user.disabled ? "启用" : "禁用", "secondary");
+            const toggleBtn = element("button", user.disabled ? "启用账号" : "禁用账号");
             toggleBtn.type = "button";
             toggleBtn.addEventListener("click", () => {
+                closeMenu();
                 if (!user.disabled && !window.confirm(`确认禁用账号「${user.username}」？禁用后将立即断开其同步并拒绝新登录。`)) return;
                 void mutate(
                     () => request(`users/${user.id}/status`, {
@@ -159,9 +188,12 @@ export function setupUsersAdmin(request, getSession) {
                 );
             });
 
-            const clearBtn = element("button", "清理云副本", "secondary danger");
+            const sep = element("div", undefined, "row-menu-sep");
+
+            const clearBtn = element("button", "清理云副本", "danger");
             clearBtn.type = "button";
             clearBtn.addEventListener("click", () => {
+                closeMenu();
                 if (!window.confirm(`确认清理「${user.username}」自有工作区的全部云端记录与素材？不会删除用户本机副本。`)) return;
                 void mutate(
                     () => request(`users/${user.id}/clear`, { method: "POST" }),
@@ -170,9 +202,10 @@ export function setupUsersAdmin(request, getSession) {
                 );
             });
 
-            const deleteBtn = element("button", "删除", "secondary danger");
+            const deleteBtn = element("button", "永久删除账号", "danger");
             deleteBtn.type = "button";
             deleteBtn.addEventListener("click", () => {
+                closeMenu();
                 if (!window.confirm(`确认永久删除账号「${user.username}」？其自有云工作区将被清空并删除，且不可撤销。`)) return;
                 void mutate(
                     () => request(`users/${user.id}`, { method: "DELETE" }),
@@ -181,30 +214,89 @@ export function setupUsersAdmin(request, getSession) {
                 );
             });
 
-            const credits = element("button", "额度", "secondary");
-            credits.onclick = () => openCredits(user);
-            group.append(credits, quotaBtn, logoutBtn, toggleBtn, clearBtn, deleteBtn);
+            list.append(logoutBtn, toggleBtn, sep, clearBtn, deleteBtn);
+            menu.append(summary, list);
+            group.append(creditsBtn, quotaBtn, menu);
             actions.append(group);
 
-            tr.append(
-                nameCell,
-                statusCell,
-                element("td", wsText),
-                quotaCell,
-                element("td", [user.credits.available, user.credits.frozen, user.credits.spent].join(" / ") + ` · token 剩余 ${user.credits.tokenBalance} / 已用 ${user.credits.tokenSpent}`),
-                element("td", String(user.activeSessions)),
-                element("td", formatTime(user.lastActiveAt)),
-                actions,
-            );
+            tr.append(nameCell, statusCell, element("td", wsText), quotaCell, creditCell, sessionCell, actions);
             body.append(tr);
         }
         $("user-rows").replaceChildren(body);
-        setMessage("users-list-message", users.length ? "" : latestQuery ? "未找到匹配的账号。" : "暂无已注册账号。");
+        setMessage("users-list-message", users.length ? "" : latestData.users.length ? "当前筛选条件下暂无账号。" : latestQuery ? "未找到匹配的账号。" : "暂无已注册账号。");
+    }
+
+    function render(data) {
+        latestData = data;
+        const { summary, defaultWorkspaceBytes, registrationEnabled, users, registrationInvites } = data;
+        const normalCount = Math.max(0, summary.totalUsers - summary.disabledUsers);
+        const cards = [
+            ["注册账号", numbers.format(summary.totalUsers), summary.disabledUsers ? `其中 ${numbers.format(summary.disabledUsers)} 个已禁用` : "全部处于正常状态", true],
+            ["正常账号", numbers.format(normalCount), registrationEnabled ? "公开注册已开启" : "公开注册已关闭", false],
+            ["在线会话", numbers.format(summary.activeSessions), "实时活跃登录会话", false],
+            ["账号云占用", formatBytes(summary.usedBytes), `默认单工作区上限 ${formatBytes(defaultWorkspaceBytes)}`, false],
+        ];
+        $("users-summary").replaceChildren(...cards.map(([title, value, note, hero]) => {
+            const card = document.createElement("article");
+            if (hero) card.className = "kpi-hero";
+            card.append(element("h2", title), element("strong", value), element("small", note));
+            return card;
+        }));
+        registrationToggle.checked = Boolean(registrationEnabled);
+
+        const inviteList = $("reg-invite-list");
+        if (!registrationInvites.length) {
+            inviteList.replaceChildren(element("p", "暂无有效的一次性注册码。", "hint"));
+        } else {
+            inviteList.replaceChildren(...registrationInvites.map((inv) => {
+                const row = element("div", undefined, "user-invite-row");
+                const info = element("div", undefined, "cell-stack");
+                info.append(
+                    element("code", inv.codeHint),
+                    element("small", `${inv.note ? `${inv.note} · ` : ""}有效至 ${formatTime(inv.expiresAt)}`),
+                );
+                const cancel = element("button", "取消", "secondary btn-sm danger");
+                cancel.type = "button";
+                cancel.addEventListener("click", () => void mutate(
+                    () => request(`registration-invites/${inv.id}`, { method: "DELETE" }),
+                    "reg-invite-message",
+                    "一次性注册码已取消。",
+                ));
+                row.append(info, cancel);
+                return row;
+            }));
+        }
+
+        renderUsersTable();
+
         if (editingUser) {
             const refreshed = users.find((item) => item.id === editingUser.id);
             if (!refreshed) closeQuotaEditor();
             else editingUser = refreshed;
         }
+        if (target) {
+            const refreshedTarget = users.find((item) => item.id === target.id);
+            if (refreshedTarget) {
+                target = refreshedTarget;
+                renderCreditSummary(refreshedTarget);
+            }
+        }
+    }
+
+    function renderCreditSummary(user) {
+        const strip = $("credit-balance-summary");
+        if (!strip) return;
+        const pointBox = element("div", undefined, "credit-summary-box");
+        pointBox.append(
+            element("small", "生图体验点（可用 / 冻结 / 已用）"),
+            element("strong", `${user.credits.available} / ${user.credits.frozen} / ${user.credits.spent}`),
+        );
+        const tokenBox = element("div", undefined, "credit-summary-box");
+        tokenBox.append(
+            element("small", "文本与音频共用 token（剩余 / 已用）"),
+            element("strong", `${numbers.format(user.credits.tokenBalance)} / ${numbers.format(user.credits.tokenSpent)}`),
+        );
+        strip.replaceChildren(pointBox, tokenBox);
     }
 
     async function load(query = latestQuery) {
@@ -234,12 +326,31 @@ export function setupUsersAdmin(request, getSession) {
                 render(data);
             } else await load(); // 修改回执是全量列表；筛选中必须按当前关键字刷新。
             if (getSession() !== active) return;
-            setMessage(messageId, successText);
+            setMessage(messageId, successText, false, true);
             return data;
         } catch (error) {
-            if (getSession() === active) setMessage(messageId, error.message, true);
+            if (getSession() === active) setMessage(messageId, error.message, true, true);
         }
     }
+
+    for (const chip of document.querySelectorAll("[data-user-filter]")) {
+        chip.addEventListener("click", () => {
+            statusFilter = chip.dataset.userFilter;
+            for (const other of document.querySelectorAll("[data-user-filter]")) {
+                other.setAttribute("aria-pressed", String(other === chip));
+            }
+            renderUsersTable();
+        });
+    }
+
+    for (const preset of document.querySelectorAll("[data-quota-preset]")) {
+        preset.addEventListener("click", () => {
+            quotaMiB.value = preset.dataset.quotaPreset;
+            quotaMiB.focus();
+        });
+    }
+
+    $("user-quota-cancel-btn").addEventListener("click", () => closeQuotaEditor());
 
     $("users-refresh").addEventListener("click", () => {
         setMessage("users-message", "");
@@ -290,11 +401,9 @@ export function setupUsersAdmin(request, getSession) {
 
     $("reg-invite-copy").addEventListener("click", async () => {
         const value = $("reg-invite-code").value;
-        if (!value) return;
-        try {
-            await navigator.clipboard.writeText(value);
+        if (await copyText(value, "一次性注册码")) {
             setMessage("reg-invite-message", "一次性注册码已复制到剪贴板。");
-        } catch {
+        } else {
             $("reg-invite-code").focus();
             $("reg-invite-code").select();
             setMessage("reg-invite-message", "请手动复制已选中的注册码。");
@@ -348,8 +457,9 @@ export function setupUsersAdmin(request, getSession) {
     let target;
     async function openCredits(user) {
         target = user;
-        $("credit-name").textContent = user.username + " · 额度流水";
-        $("credit-panel").hidden = false;
+        $("credit-name").textContent = `${user.username} · 额度流水`;
+        renderCreditSummary(user);
+        openDialog($("credit-panel"));
         $("credit-history").replaceChildren();
         change.reset();
         change.elements.delta.focus();
@@ -362,18 +472,24 @@ export function setupUsersAdmin(request, getSession) {
                 const tr = element("tr");
                 const token = row.unit === "token";
                 const state = row.state === "pending" ? (token ? "生成中" : "冻结 " + row.reserved) : row.state === "released" ? (token ? "未扣费" : "已释放") : "已结算";
+                const stateBadge = element("span", state, row.state === "pending" ? "badge badge-warn" : row.state === "released" ? "badge badge-muted" : "badge badge-ok");
                 const usage = row.textUsage;
                 const detail = [row.reason, usage && `输入 ${usage.input} / 输出 ${usage.output} token`, row.kind === "audio" && `朗读 ${row.tokens} token`].filter(Boolean).join(" · ");
-                for (const label of [formatTime(row.time), [row.pool,row.model].filter(Boolean).join(" / "), state, row.delta + (token ? " token" : " 点"), detail]) {
-                    tr.append(element("td", label));
-                }
+                const timeCell = element("td", formatTime(row.time), "cell-mono");
+                const modelCell = element("td", [row.pool, row.model].filter(Boolean).join(" / ") || "—");
+                const stateCell = document.createElement("td");
+                stateCell.append(stateBadge);
+                const sign = Number(row.delta) > 0 ? "+" : "";
+                const deltaCell = element("td", `${sign}${numbers.format(row.delta)}${token ? " token" : " 点"}`, Number(row.delta) >= 0 ? "delta-pos" : "delta-neg");
+                const detailCell = element("td", detail || "—", "cell-wrap");
+                tr.append(timeCell, modelCell, stateCell, deltaCell, detailCell);
                 $("credit-history").append(tr);
             }
         } catch (error) {
             if (target === user) setMessage("credit-message", error.message, true);
         }
     }
-    $("credit-close").onclick = () => { target = undefined; $("credit-panel").hidden = true; };
+    $("credit-close").onclick = () => { target = undefined; closeDialog($("credit-panel")); };
     change.onsubmit = async event => {
         event.preventDefault();
         const user = target;
@@ -384,6 +500,7 @@ export function setupUsersAdmin(request, getSession) {
         button.disabled = true;
         try {
             await request("users/" + user.id + "/credits", json("POST", { unit, delta, reason: change.elements.reason.value }));
+            showToast(`已调整「${user.username}」额度 ${delta > 0 ? `+${delta}` : delta}`, "ok");
             if (target === user) await openCredits(user);
             await load();
         } catch (error) {
@@ -404,7 +521,7 @@ export function setupUsersAdmin(request, getSession) {
             gift.value = values.gift;
             tokenGifting.checked = values.tokenGifting;
             tokenGift.value = values.tokenGift;
-            setMessage("trial-message", save ? "已保存" : "");
+            setMessage("trial-message", save ? "已保存" : "", false, save);
             button.disabled = false;
         } catch (error) {
             if (getSession() === active) setMessage("trial-message", error.message, true);
@@ -436,7 +553,7 @@ export function setupUsersAdmin(request, getSession) {
             windowHours.value = values.windowHours;
             shareUrl.value = values.shareUrl || "";
             $("referral-stats").textContent = `累计已成功邀请 ${numbers.format(values.totalReferrals)} 次，双边共发放 ${numbers.format(values.totalPointsGranted)} 体验点、${numbers.format(values.totalTokensGranted)} token。`;
-            setMessage("referral-message", save ? "已保存邀请配置" : "");
+            setMessage("referral-message", save ? "已保存邀请配置" : "", false, save);
             button.disabled = false;
         } catch (error) {
             if (getSession() === active) {
@@ -455,8 +572,11 @@ export function setupUsersAdmin(request, getSession) {
         },
         reset() {
             target = undefined;
-            $("credit-panel").hidden = true;
+            statusFilter = "all";
+            subTabs.select("list");
+            closeDialog($("credit-panel"));
             $("credit-history").replaceChildren();
+            $("credit-balance-summary").replaceChildren();
             settings.reset();
             referralForm.reset();
             $("referral-stats").textContent = "";

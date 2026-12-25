@@ -8,591 +8,1134 @@
     <script type="module" src="/admin/main.js"></script>
 </head>
 <body>
+    <div id="admin-toast-root" class="toast-root" aria-live="polite" aria-atomic="false"></div>
+
     <div id="login" class="login">
         <form id="login-form" class="login-panel" aria-labelledby="login-title">
             <header class="login-heading">
                 <p class="login-brand"><img src="/admin/assets/logo.png" width="54" height="24" alt="">星序画布</p>
-                <h1 id="login-title">云服务管理</h1>
-                <p class="login-description">使用管理令牌登录，查看运行数据并维护云服务。</p>
+                <h1 id="login-title">云服务控制台</h1>
+                <p class="login-description">使用管理令牌登录，查看运行指标并管理账号、渠道与内容发布。</p>
             </header>
             <label class="login-field">
                 <span>管理令牌</span>
-                <input id="token" type="password" placeholder="输入管理令牌" autocomplete="off" required>
+                <div class="token-input-wrap">
+                    <input id="token" type="password" placeholder="输入管理令牌" autocomplete="off" required>
+                    <button id="token-toggle" class="secondary token-toggle" type="button" aria-label="显示令牌">显示</button>
+                </div>
             </label>
-            <button class="login-submit" type="submit">进入后台<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></button>
+            <button class="login-submit" type="submit">进入控制台<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></button>
             <p id="login-error" class="message" role="alert"></p>
         </form>
     </div>
+
     <div id="workspace" class="workspace" hidden>
         <a class="skip-link" href="#admin-main">跳到主内容</a>
         <aside class="sidebar">
-            <p class="brand"><img src="/admin/assets/logo.png" width="54" height="24" alt=""><span class="brand-name">星序画布<small>云服务管理</small></span></p>
+            <p class="brand"><img src="/admin/assets/logo.png" width="54" height="24" alt=""><span class="brand-name">星序画布<small>云服务控制台</small></span></p>
             <button id="admin-nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="admin-nav admin-nav-footer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>菜单</button>
             <nav id="admin-nav" aria-label="后台导航">
                 <div class="nav-group" role="group" aria-labelledby="nav-operations">
                     <p id="nav-operations" class="nav-label">运行与账号</p>
-                    <button type="button" data-screen="usage" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4v16h16M8 16v-4m5 4V7m5 9v-6"/></svg>使用统计</button>
-                    <button type="button" data-screen="sync"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 17a4.5 4.5 0 0 1-.6-9 6.4 6.4 0 0 1 12.2 0 4.6 4.6 0 0 1 .4 9M9 17l3-3 3 3m-3-3v7"/></svg>云端协同</button>
-                    <button type="button" data-screen="users"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2m2-7a4 4 0 0 1 3 4v2"/><circle cx="10" cy="7" r="3.4"/></svg>用户管理</button>
-                    <button type="button" data-screen="pools"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h2M7 17h2"/></svg>官方渠道</button>
-                    <button type="button" data-screen="feedback"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 9h8M8 13h5"/></svg>意见反馈</button>
+                    <button type="button" data-screen="usage" data-group="运行与账号" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4v16h16M8 16v-4m5 4V7m5 9v-6"/></svg>使用统计</button>
+                    <button type="button" data-screen="sync" data-group="运行与账号"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 17a4.5 4.5 0 0 1-.6-9 6.4 6.4 0 0 1 12.2 0 4.6 4.6 0 0 1 .4 9M9 17l3-3 3 3m-3-3v7"/></svg>云端协同</button>
+                    <button type="button" data-screen="users" data-group="运行与账号"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2m2-7a4 4 0 0 1 3 4v2"/><circle cx="10" cy="7" r="3.4"/></svg>用户管理</button>
+                    <button type="button" data-screen="pools" data-group="运行与账号"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h2M7 17h2"/></svg>官方渠道</button>
+                    <button type="button" data-screen="feedback" data-group="运行与账号"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 9h8M8 13h5"/></svg>意见反馈</button>
                 </div>
                 <div class="nav-group" role="group" aria-labelledby="nav-publishing">
                     <p id="nav-publishing" class="nav-label">发布与内容</p>
-                    <button type="button" data-screen="releases"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V3m-4 4 4-4 4 4M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/></svg>软件更新</button>
-                    <button type="button" data-screen="announcement"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10h4l11-5v14L8 14H4zm4 4 1.5 6h3L11 15m10-6v6"/></svg>公告管理</button>
-                    <button type="button" data-screen="plugins"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h5a3 3 0 1 1 5 0h5v5a3 3 0 1 0 0 5v5h-5a3 3 0 1 0-5 0H4v-5a3 3 0 1 0 0-5z"/></svg>插件管理</button>
-                    <button type="button" data-screen="scripts"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m8 9-4 3 4 3m8-6 4 3-4 3M14 5l-4 14"/></svg>脚本管理</button>
-                    <button type="button" data-screen="prompts"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4h14a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm3 5h8m-8 4h5"/></svg>提示词管理</button>
+                    <button type="button" data-screen="releases" data-group="发布与内容"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V3m-4 4 4-4 4 4M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/></svg>软件更新</button>
+                    <button type="button" data-screen="announcement" data-group="发布与内容"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10h4l11-5v14L8 14H4zm4 4 1.5 6h3L11 15m10-6v6"/></svg>公告管理</button>
+                    <button type="button" data-screen="plugins" data-group="发布与内容"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h5a3 3 0 1 1 5 0h5v5a3 3 0 1 0 0 5v5h-5a3 3 0 1 0-5 0H4v-5a3 3 0 1 0 0-5z"/></svg>插件管理</button>
+                    <button type="button" data-screen="scripts" data-group="发布与内容"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m8 9-4 3 4 3m8-6 4 3-4 3M14 5l-4 14"/></svg>脚本管理</button>
+                    <button type="button" data-screen="prompts" data-group="发布与内容"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4h14a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm3 5h8m-8 4h5"/></svg>提示词管理</button>
                 </div>
             </nav>
-            <div class="nav-footer" id="admin-nav-footer"><button id="logout" class="logout" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4H5v16h4m6-12 4 4-4 4m-5-4h9"/></svg>退出后台</button></div>
+            <div class="nav-footer" id="admin-nav-footer">
+                <button class="theme-btn" type="button" data-theme-toggle><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg><span class="theme-label">主题：跟随系统</span></button>
+                <button id="logout" class="logout" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4H5v16h4m6-12 4 4-4 4m-5-4h9"/></svg>退出后台</button>
+            </div>
         </aside>
-        <main id="admin-main" tabindex="-1">
-            <section id="usage" aria-labelledby="usage-title">
-                <header class="section-head">
-                    <div><h1 id="usage-title" tabindex="-1">使用统计</h1><p>按北京时间汇总每天成功上报的安装实例。</p></div>
-                    <form id="date-form" class="date-form">
-                        <label>开始日期<input type="date" name="from" required></label>
-                        <label>结束日期<input type="date" name="through" required></label>
-                        <button class="primary" type="submit">查询</button>
-                    </form>
-                </header>
-                <div id="platforms" class="platforms" aria-live="polite"></div>
-                <div class="panel">
-                    <h2>版本明细</h2>
-                    <p id="usage-message" class="message" role="status"></p>
-                    <div class="table-wrap" role="region" tabindex="0" aria-label="使用统计版本明细，宽表可横向滚动">
-                        <table>
-                            <thead><tr><th scope="col">日期</th><th scope="col">平台</th><th scope="col">版本</th><th scope="col">云同步</th><th scope="col">活跃安装</th></tr></thead>
-                            <tbody id="usage-rows"></tbody>
-                        </table>
-                    </div>
+
+        <div class="content-shell">
+            <header class="topbar">
+                <div class="breadcrumb" aria-label="当前位置">
+                    <span id="topbar-group">运行与账号</span>
+                    <span class="breadcrumb-sep" aria-hidden="true">/</span>
+                    <strong id="topbar-title">使用统计</strong>
                 </div>
-            </section>
-            <section id="releases" aria-labelledby="releases-title" hidden>
-                <header class="section-head">
-                    <div><h1 id="releases-title" tabindex="-1">软件更新</h1><p>管理各平台和发行渠道的当前版本，并对照线上客户端实际运行的构建标识与版本代码。</p></div>
-                    <button id="releases-refresh" class="secondary" type="button">刷新</button>
-                </header>
-                <div class="release-grid">
-                    <div class="prompt-stack">
-                        <div class="panel release-list"><h2>当前发布</h2><div id="release-list"></div></div>
-                        <div class="panel release-list">
-                            <h2>线上实测运行</h2>
-                            <p class="hint">来自客户端最近上报的实际版本号、构建标识与版本代码，点击可一键填入右侧表单。</p>
-                            <div id="observed-build-list" class="observed-build-list"></div>
-                        </div>
-                    </div>
-                    <form id="release-form" class="panel release-form">
-                        <h2>发布版本</h2>
-                        <div class="pair">
-                            <label>平台<select name="platform"><option value="web">Web</option><option value="android">Android</option><option value="harmony">鸿蒙</option><option value="cli">CLI</option><option value="desktop">桌面版</option></select></label>
-                            <label>渠道<select name="channel"><option value="stable">正式</option><option value="preview">预览</option></select></label>
-                        </div>
-                        <div id="release-reference" class="release-reference"></div>
-                        <div class="pair">
-                            <label>版本号<input name="version" placeholder="1.2.0" required></label>
-                            <label data-platform="web">构建标识<input name="buildId" required></label>
-                            <label data-platform="android harmony" hidden>版本代码<input name="versionCode" type="number" min="1" step="1" required></label>
-                        </div>
-                        <label data-platform="android" hidden>APK 下载地址<input type="url" name="apkUrl" placeholder="https://" required></label>
-                        <label data-platform="android" hidden>APK SHA-256<input name="sha256" pattern="[0-9a-fA-F]{64}" required></label>
-                        <label data-platform="cli desktop" hidden>下载或发布页地址（可选）<input type="url" name="downloadUrl" placeholder="https://（留空则仅展示更新说明）"></label>
-                        <p id="release-hint" class="hint"></p>
-                        <label>更新说明<textarea name="changelog" rows="6" required></textarea></label>
-                        <div class="form-actions">
-                            <button class="primary" type="submit">发布更新</button>
-                            <button id="release-withdraw" class="secondary danger" type="button" hidden>撤回发布</button>
-                            <p id="release-message" class="message" role="status"></p>
-                        </div>
-                    </form>
+                <div class="topbar-meta">
+                    <span class="live-pill">云服务已连接</span>
+                    <button class="secondary topbar-theme-btn" type="button" data-theme-toggle><span class="theme-label">主题</span></button>
                 </div>
-            </section>
-            <section id="announcement" aria-labelledby="announcement-title" hidden>
-                <header class="section-head">
-                    <div><h1 id="announcement-title" tabindex="-1">公告管理</h1><p>发布后，连接此云服务的客户端会在工作台顶栏显示当前公告。</p></div>
-                    <button id="announcement-refresh" class="secondary" type="button">刷新</button>
-                </header>
-                <div class="release-grid">
-                    <div class="panel announcement-panel">
-                        <h2>当前公告</h2>
-                        <p id="announcement-state" class="hint" role="status"></p>
-                        <h3 id="announcement-current-title" hidden></h3>
-                        <p id="announcement-current-content" hidden></p>
-                        <div class="form-actions">
-                            <button id="announcement-edit" class="secondary" type="button" hidden>载入编辑</button>
-                            <button id="announcement-withdraw" class="secondary" type="button" hidden>撤下公告</button>
+            </header>
+
+            <main id="admin-main" tabindex="-1">
+                <!-- ================= 使用统计 ================= -->
+                <section id="usage" aria-labelledby="usage-title">
+                    <header class="section-head">
+                        <div>
+                            <h1 id="usage-title" tabindex="-1">使用统计</h1>
+                            <p>按北京时间汇总活跃安装与各端累计人次。当前匿名标识按日轮换，暂不做跨日设备去重。</p>
                         </div>
-                    </div>
-                    <form id="announcement-form" class="panel announcement-panel">
-                        <h2>发布公告</h2>
-                        <label>标题<input name="title" required></label>
-                        <label>正文<textarea name="content" rows="6" required></textarea></label>
-                        <p class="hint">客户端顶栏显示标题，点击查看正文。新公告会替换当前公告。</p>
-                        <div class="form-actions"><button class="primary" type="submit">发布公告</button><p id="announcement-message" class="message" role="status"></p></div>
-                    </form>
-                </div>
-            </section>
-            <section id="sync" aria-labelledby="sync-title" hidden>
-                <header class="section-head">
-                    <div><h1 id="sync-title" tabindex="-1">云端协同</h1><p>实时开关云端协同，并调整工作区配额、成员上限、限时链接与清理参数。</p></div>
-                    <button id="sync-refresh" class="secondary" type="button">刷新状态</button>
-                </header>
-                <div id="sync-summary" class="platforms" aria-live="polite"></div>
-                <form id="sync-form" class="panel sync-form">
-                    <h2>协同配置</h2>
-                    <label class="toggle">
-                        <input type="checkbox" name="enabled">
-                        <span>开启云端协同（关闭后会暂停同步并断开在线长连接，已登录设备的本机数据不会丢失）</span>
-                    </label>
-                    <p id="sync-storage-info" class="hint"></p>
-                    <div class="pair">
-                        <label>单工作区存储上限（MB）<input type="number" name="workspaceMiB" min="1" step="1" required></label>
-                        <label>全站存储总上限（GB）<input type="number" name="totalGiB" min="1" step="1" required></label>
-                    </div>
-                    <div class="pair">
-                        <label>单素材明文上限（MB）<input type="number" name="assetMiB" min="1" step="1" required></label>
-                        <label>单条加密记录上限（MB）<input type="number" name="recordMiB" min="1" max="128" step="1" required></label>
-                    </div>
-                    <div class="pair">
-                        <label>单协作工作区成员上限（人）<input type="number" name="members" min="2" max="100" step="1" required></label>
-                        <label>单账号协作工作区上限（个）<input type="number" name="sharedWorkspaces" min="1" max="100" step="1" required></label>
-                    </div>
-                    <div class="pair">
-                        <label>限时链接有效期（分钟）<input type="number" name="linkMinutes" min="1" max="10080" step="1" required></label>
-                        <label>单来源请求限流（次/分钟）<input type="number" name="requestsPerMinute" min="10" max="100000" step="1" required></label>
-                    </div>
-                    <div class="pair">
-                        <label>过期清理巡检间隔（秒）<input type="number" name="sweepSeconds" min="10" max="86400" step="1" required></label>
-                    </div>
-                    <div class="form-actions">
-                        <button class="primary" type="submit">保存配置</button>
-                        <p id="sync-message" class="message" role="status"></p>
-                    </div>
-                </form>
-            </section>
-            <section id="pools" aria-labelledby="pools-title" hidden>
-                <header class="section-head">
-                    <div><h1 id="pools-title" tabindex="-1">官方渠道</h1><p>支持文本、Images 生图和 Speech 音频。各类型独立设置默认模型，注册赠送和总开关在用户管理中设置。</p></div>
-                    <button type="button" id="pool-add">新增渠道</button>
-                </header>
-                <div class="panel" id="pool-editor" hidden>
-                    <h2 id="pool-title"></h2>
-                    <form id="pool-form">
-                        <div class="date-form">
-                            <label>类型<select name="capability"><option value="image">生图 · Images</option><option value="audio">音频 · Speech</option><option value="text">文本 · Agent</option></select></label>
-                            <label>渠道名称<input name="title" required></label>
-                            <label>Base URL<input name="base" type="url" placeholder="https://example.com/v1" required></label>
-                            <label>API Key<input name="key" type="password" autocomplete="new-password"></label>
-                        </div>
-                        <p id="pool-http" class="message" data-error hidden>HTTP 会明文传输密钥、提示词和参考图，请使用可信网络或 HTTPS。</p>
-                        <div class="date-form">
-                            <label>模型名称（每行一个）<textarea name="models" rows="4" required></textarea></label>
-                            <label>默认体验模型<select name="preferred"></select></label>
-                            <label><input type="checkbox" name="enabled"> 启用渠道</label>
-                        </div>
-                        <section id="pool-text" hidden>
-                            <h3>文本模型参数</h3>
-                            <p class="hint">每个模型独立选择协议和上限。Agent 需要工具调用权限，每轮推理和上下文压缩只扣输出 token，输入免费。</p>
-                            <div id="pool-text-models"></div>
-                        </section>
-                        <section id="pool-voices" hidden>
-                            <h3>模型音色</h3>
-                            <p class="hint">每个模型单独设置。显示名称供用户选择，voice 值原样发送给服务商。留空时沿用客户端音色。</p>
-                            <div class="date-form">
-                                <label>音频模型<select id="voice-model"></select></label>
-                                <button type="button" class="secondary" id="voice-add">新增音色</button>
+                        <form id="date-form" class="date-filter-bar">
+                            <div class="chip-group" role="group" aria-label="快捷日期范围">
+                                <button class="chip" type="button" data-usage-range="1" aria-pressed="true">今天</button>
+                                <button class="chip" type="button" data-usage-range="7" aria-pressed="false">近 7 天</button>
+                                <button class="chip" type="button" data-usage-range="30" aria-pressed="false">近 30 天</button>
                             </div>
-                            <div id="voice-rows"></div>
-                            <details>
-                                <summary>批量导入</summary>
-                                <div class="date-form">
-                                    <label>每行一条，显示名称和 voice 用竖线或制表符分隔<textarea id="voice-import" rows="4" placeholder="晓晓 | zh-CN-XiaoxiaoNeural"></textarea></label>
-                                    <button type="button" class="secondary" id="voice-append">追加到当前模型</button>
-                                </div>
-                            </details>
-                        </section>
-                        <div class="form-actions">
-                            <button type="submit">保存渠道</button>
-                            <button type="button" class="secondary" id="pool-cancel">取消</button>
-                        </div>
-                    </form>
-                </div>
-                <p class="message" role="status" id="pool-message"></p>
-                <div class="panel table-wrap" tabindex="0" aria-label="官方渠道列表">
-                    <table><thead><tr><th>渠道</th><th>类型 / 计费</th><th>接口地址</th><th>模型</th><th>默认模型</th><th>状态</th><th>操作</th></tr></thead>
-                    <tbody id="pool-list"></tbody></table>
-                </div>
-            </section>
-            <section id="users" aria-labelledby="users-title" hidden>
-                <header class="section-head">
-                    <div><h1 id="users-title" tabindex="-1">用户管理</h1><p>管理账号注册开关、一次性注册码、官方额度、单用户云空间上限与在线会话。</p></div>
-                    <button id="users-refresh" class="secondary" type="button">刷新列表</button>
-                </header>
-                <div id="users-summary" class="platforms" aria-live="polite"></div>
-                <div class="panel">
-                    <h2>官方额度管理</h2>
-                    <form id="trial-settings" class="date-form">
-                        <label><input type="checkbox" name="enabled"> 开放官方生成</label>
-                        <label><input type="checkbox" name="gifting"> 注册赠送生图体验点</label>
-                        <label>每人赠送点数<input type="number" name="gift" min="0" required></label>
-                        <label><input type="checkbox" name="tokenGifting"> 注册赠送文本与音频共用 token</label>
-                        <label>每人赠送 token 数<input name="tokenGift" type="number" min="0" step="1" required></label>
-                        <button type="submit" disabled>保存设置</button>
-                    </form>
-                    <p class="hint">每张图片扣 1 点。文本只扣输出 token（含推理和工具参数），音频只扣朗读文案 token。并发请求按发起时的余额限制，结算时扣到零，超出部分由平台承担。修改赠送量仅影响后续注册，暂停服务不影响已受理请求。</p>
-                    <p id="trial-message" class="message" role="status"></p>
-                </div>
-                <div class="panel">
-                    <h2>好友邀请奖励</h2>
-                    <form id="referral-settings" class="date-form">
-                        <label><input type="checkbox" name="enabled"> 开启好友邀请奖励</label>
-                        <label>双方各得体验点<input type="number" name="points" min="0" step="1" required></label>
-                        <label>双方各得 token 数<input type="number" name="tokens" min="0" step="1" required></label>
-                        <label>每人邀请总次数上限<input type="number" name="maxUses" min="1" max="100000" step="1" required></label>
-                        <label>新用户可填时限（小时）<input type="number" name="windowHours" min="1" max="8760" step="1" required></label>
-                        <label>推荐链接基础地址（可选）<input type="url" name="shareUrl" placeholder="https://example.com（留空则 Web 端用当前域名）"></label>
-                        <button type="submit" disabled>保存邀请设置</button>
-                    </form>
-                    <p id="referral-stats" class="hint"></p>
-                    <p class="hint">关闭开关后前台自动隐藏全部邀请入口并停止兑现。调低总次数上限不会回收已发放奖励，仅限制后续新增邀请。同一账号 15 分钟内连续输错 5 次邀请码将锁定 15 分钟。</p>
-                    <p id="referral-message" class="message" role="status"></p>
-                </div>
-                <div class="panel" id="credit-panel" hidden>
-                    <div class="prompt-heading"><h2 id="credit-name"></h2><button id="credit-close" type="button" class="secondary">关闭</button></div>
-                    <form class="date-form" id="credit-change">
-                        <label>调整额度<select name="unit"><option value="point">生图体验点</option><option value="token">文本与音频 token</option></select></label>
-                        <label>增减数量<input type="number" name="delta" required placeholder="正数增加，负数扣减"></label>
-                        <label>调整原因<input name="reason" required></label>
-                        <button type="submit">确认调整</button>
-                    </form>
-                    <p id="credit-message" class="message" role="status"></p>
-                    <div class="table-wrap" tabindex="0" aria-label="额度流水">
-                        <table><thead><tr><th>时间</th><th>渠道 / 模型</th><th>状态</th><th>额度变化</th><th>说明</th></tr></thead>
-                        <tbody id="credit-history"></tbody></table>
-                    </div>
-                </div>
-                <div class="panel user-invite-panel">
-                    <h2>注册控制与一次性注册码</h2>
-                    <label class="toggle">
-                        <input id="users-registration-enabled" type="checkbox">
-                        <span>开放账号注册（默认关闭，仅在需要允许新用户自主注册时开启）</span>
-                    </label>
-                    <p class="hint">关闭公开注册时，可生成 24 小时有效、仅可注册一次的注册码定向发放给新用户。</p>
-                    <form id="reg-invite-form" class="date-form">
-                        <label>备注（可选）<input id="reg-invite-note" placeholder="例如：发给设计师小王" maxlength="80"></label>
-                        <button class="primary" type="submit">生成一次性注册码</button>
-                    </form>
-                    <div id="reg-invite-issued" class="user-issued-code" hidden>
-                        <label>新注册码（仅此一次完整展示）<input id="reg-invite-code" readonly></label>
-                        <button id="reg-invite-copy" class="secondary" type="button">复制注册码</button>
-                    </div>
-                    <p id="reg-invite-message" class="message" role="status"></p>
-                    <div id="reg-invite-list" class="user-invite-list"></div>
-                </div>
-                <div id="user-quota-panel" class="panel user-quota-panel" hidden>
-                    <h2 id="user-quota-title">调整用户云空间上限</h2>
-                    <p id="user-quota-hint" class="hint"></p>
-                    <form id="user-quota-form" class="date-form">
-                        <label>单工作区空间上限（MB）<input id="user-quota-mib" type="number" min="1" step="1" required></label>
-                        <button class="primary" type="submit">保存上限</button>
-                        <button id="user-quota-reset" class="secondary" type="button">恢复全局默认</button>
-                        <button id="user-quota-cancel" class="secondary" type="button">取消</button>
-                    </form>
-                </div>
-                <div class="panel">
-                    <div class="prompt-heading">
-                        <h2>账号列表</h2>
-                        <form id="user-search-form" class="date-form">
-                            <input id="user-search-input" type="search" placeholder="按邮箱或账号搜索" aria-label="按邮箱或账号搜索">
-                            <button class="secondary" type="submit">搜索</button>
+                            <div class="date-range-inputs">
+                                <input type="date" name="from" aria-label="开始日期" required>
+                                <span class="date-sep">至</span>
+                                <input type="date" name="through" aria-label="结束日期" required>
+                            </div>
+                            <button class="primary primary-accent" type="submit">查询</button>
                         </form>
-                    </div>
-                    <p id="users-message" class="message" role="status"></p>
-                    <p id="users-list-message" class="message" role="status"></p>
-                    <div class="table-wrap" role="region" tabindex="0" aria-label="云服务账号列表，宽表可横向滚动">
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th scope="col">账号 / 邮箱</th>
-                                    <th scope="col">状态</th>
-                                    <th scope="col">工作区</th>
-                                    <th scope="col">云空间（已用 / 上限）</th>
-                                    <th scope="col">生图点（可用 / 冻结 / 已用）及 token</th>
-                                    <th scope="col">活跃会话</th>
-                                    <th scope="col">最近活跃</th>
-                                    <th scope="col">操作</th>
-                                </tr>
-                            </thead>
-                            <tbody id="user-rows"></tbody>
-                        </table>
-                    </div>
-                </div>
-            </section>
-            <section id="feedback" aria-labelledby="feedback-title" hidden>
-                <header class="section-head">
-                    <div><h1 id="feedback-title" tabindex="-1">意见反馈</h1><p>查看客户端提交的意见、截图附件与设备环境详情，并跟进处理状态。</p></div>
-                    <button id="feedback-refresh" class="secondary" type="button">刷新列表</button>
-                </header>
-                <div id="feedback-summary" class="platforms" aria-live="polite"></div>
-                <div class="panel feedback-toolbar">
-                    <form id="feedback-filter-form" class="date-form">
-                        <label>处理状态
-                            <select id="feedback-filter-status" name="status">
-                                <option value="all">全部状态</option>
-                                <option value="open">待处理</option>
-                                <option value="in_progress">处理中</option>
-                                <option value="resolved">已处理</option>
-                                <option value="closed">已忽略</option>
-                            </select>
-                        </label>
-                        <label>来源平台
-                            <select id="feedback-filter-platform" name="platform">
-                                <option value="all">全部平台</option>
-                                <option value="web">Web</option>
-                                <option value="desktop">桌面版</option>
-                                <option value="cli">CLI</option>
-                                <option value="android">Android</option>
-                                <option value="harmony">鸿蒙</option>
-                            </select>
-                        </label>
-                        <label class="feedback-search-field">关键词
-                            <input id="feedback-filter-query" type="search" placeholder="正文、账号、联系方式、版本或设备信息">
-                        </label>
-                        <button class="primary" type="submit">筛选</button>
-                    </form>
-                    <p id="feedback-message" class="message" role="status"></p>
-                </div>
-                <div class="prompt-layout">
-                    <div class="panel prompt-stack">
-                        <h2>反馈列表</h2>
-                        <div id="feedback-list" class="feedback-list"></div>
-                    </div>
-                    <div class="panel prompt-stack">
-                        <p id="feedback-detail-empty" class="hint">选择左侧一条反馈查看详细内容、附件截图与设备信息。</p>
-                        <div id="feedback-detail-panel" class="prompt-stack" hidden>
-                            <div class="prompt-heading">
-                                <h2 id="feedback-detail-title"></h2>
-                                <span id="feedback-detail-status-badge" class="badge"></span>
-                            </div>
-                            <p id="feedback-detail-meta" class="hint"></p>
-                            <div class="feedback-content-box">
-                                <pre id="feedback-detail-content"></pre>
-                            </div>
-                            <div id="feedback-detail-images-wrap" class="prompt-stack" hidden>
-                                <h3>附件图片</h3>
-                                <div id="feedback-detail-images" class="prompt-image-gallery"></div>
-                            </div>
-                            <div class="prompt-stack">
-                                <h3>设备详细信息</h3>
-                                <dl id="feedback-detail-device-list" class="feedback-device-grid"></dl>
-                                <details class="feedback-raw-device">
-                                    <summary class="hint">查看原始设备 JSON</summary>
-                                    <pre id="feedback-detail-device-json"></pre>
-                                </details>
-                            </div>
-                            <form id="feedback-update-form" class="prompt-stack feedback-update-form">
-                                <h3>处理跟进</h3>
-                                <div class="pair">
-                                    <label>处理状态
-                                        <select name="status">
-                                            <option value="open">待处理</option>
-                                            <option value="in_progress">处理中</option>
-                                            <option value="resolved">已处理</option>
-                                            <option value="closed">已忽略</option>
-                                        </select>
-                                    </label>
+                    </header>
+
+                    <div id="platforms" class="usage-overview-grid" aria-live="polite"></div>
+
+                    <div class="usage-charts-grid">
+                        <div class="panel usage-chart-card">
+                            <div class="panel-head">
+                                <div>
+                                    <h2 id="usage-chart-title">平台活跃对比</h2>
+                                    <p id="usage-chart-subtitle" class="hint">按当前日期范围统计</p>
                                 </div>
-                                <label>管理员备注<textarea name="adminNote" rows="3" maxlength="1000" placeholder="记录定位结论、关联版本或处理说明"></textarea></label>
-                                <div class="form-actions">
-                                    <button class="primary" type="submit">保存处理</button>
-                                    <button id="feedback-delete" class="secondary danger" type="button">删除反馈</button>
-                                    <p id="feedback-action-message" class="message" role="status"></p>
+                                <span id="usage-chart-badge" class="tag">所选区间</span>
+                            </div>
+                            <div id="usage-trend-chart" class="usage-chart-stage" role="img" aria-label="活跃安装统计柱状图"></div>
+                        </div>
+                        <div class="panel usage-rank-card">
+                            <div class="panel-head">
+                                <div>
+                                    <h2>各端活跃与历史累计</h2>
+                                    <p class="hint">点击任意平台可筛选下方版本明细</p>
+                                </div>
+                            </div>
+                            <div id="usage-platform-ranks" class="usage-rank-list"></div>
+                        </div>
+                    </div>
+
+                    <div class="panel panel-tight">
+                        <div class="panel-head">
+                            <div class="inline-toolbar">
+                                <h2>版本明细</h2>
+                                <span id="usage-row-count" class="tag">0 条</span>
+                            </div>
+                            <div class="inline-toolbar">
+                                <div id="usage-platform-chips" class="chip-group" role="group" aria-label="按平台筛选明细">
+                                    <button class="chip" type="button" data-usage-platform="all" aria-pressed="true">全部</button>
+                                    <button class="chip" type="button" data-usage-platform="web" aria-pressed="false">Web</button>
+                                    <button class="chip" type="button" data-usage-platform="desktop" aria-pressed="false">桌面版</button>
+                                    <button class="chip" type="button" data-usage-platform="android" aria-pressed="false">Android</button>
+                                    <button class="chip" type="button" data-usage-platform="harmony" aria-pressed="false">鸿蒙</button>
+                                    <button class="chip" type="button" data-usage-platform="cli" aria-pressed="false">CLI</button>
+                                </div>
+                                <input id="usage-version-filter" type="search" placeholder="筛选版本号" aria-label="筛选版本号">
+                            </div>
+                        </div>
+                        <p id="usage-message" class="message" role="status"></p>
+                        <div class="table-wrap" role="region" tabindex="0" aria-label="使用统计版本明细，宽表可横向滚动">
+                            <table>
+                                <thead><tr><th scope="col">日期</th><th scope="col">平台</th><th scope="col">版本</th><th scope="col">云同步</th><th scope="col">区间占比</th><th scope="col">活跃安装</th></tr></thead>
+                                <tbody id="usage-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ================= 云端协同 ================= -->
+                <section id="sync" aria-labelledby="sync-title" hidden>
+                    <header class="section-head">
+                        <div><h1 id="sync-title" tabindex="-1">云端协同</h1><p>实时开关云端协同，查看全站容量占用并调整工作区配额与限流策略。</p></div>
+                        <button id="sync-refresh" class="secondary" type="button">刷新状态</button>
+                    </header>
+                    <form id="sync-form" class="section-panel">
+                        <div id="sync-summary" class="sync-hero-grid" aria-live="polite"></div>
+                        <div class="storage-path-bar">
+                            <code id="sync-storage-info">正在读取存储位置…</code>
+                            <button id="sync-copy-path" class="secondary btn-sm" type="button">复制位置</button>
+                        </div>
+                        <div class="three-col-grid">
+                            <div class="panel section-panel">
+                                <div class="panel-head"><h2>存储配额</h2></div>
+                                <label>单工作区存储上限（MB）<input type="number" name="workspaceMiB" min="1" step="1" required></label>
+                                <label>全站存储总上限（GB）<input type="number" name="totalGiB" min="1" step="1" required></label>
+                                <label>单素材明文上限（MB）<input type="number" name="assetMiB" min="1" step="1" required></label>
+                                <label>单条加密记录上限（MB）<input type="number" name="recordMiB" min="1" max="128" step="1" required></label>
+                            </div>
+                            <div class="panel section-panel">
+                                <div class="panel-head"><h2>协作与成员</h2></div>
+                                <label>单协作工作区成员上限（人）<input type="number" name="members" min="2" max="100" step="1" required></label>
+                                <label>单账号协作工作区上限（个）<input type="number" name="sharedWorkspaces" min="1" max="100" step="1" required></label>
+                                <p class="hint">调整成员与工作区上限不影响已创建的协作关系，仅对新邀请或新建操作生效。</p>
+                            </div>
+                            <div class="panel section-panel">
+                                <div class="panel-head"><h2>限时链接与巡检</h2></div>
+                                <label>限时链接有效期（分钟）<input type="number" name="linkMinutes" min="1" max="10080" step="1" required></label>
+                                <label>单来源请求限流（次/分钟）<input type="number" name="requestsPerMinute" min="10" max="100000" step="1" required></label>
+                                <label>过期清理巡检间隔（秒）<input type="number" name="sweepSeconds" min="10" max="86400" step="1" required></label>
+                            </div>
+                        </div>
+                        <div class="sticky-save-bar">
+                            <div class="inline-toolbar">
+                                <label class="toggle"><input type="checkbox" name="enabled"><span>开启云端协同</span></label>
+                                <span id="sync-message" class="message" role="status"></span>
+                            </div>
+                            <button class="primary primary-accent" type="submit">保存并立即生效</button>
+                        </div>
+                    </form>
+                </section>
+
+                <!-- ================= 用户管理 ================= -->
+                <section id="users" aria-labelledby="users-title" hidden>
+                    <header class="section-head">
+                        <div><h1 id="users-title" tabindex="-1">用户管理</h1><p>查看云账号、调整个人配额与额度流水，集中维护注册控制和好友邀请策略。</p></div>
+                        <button id="users-refresh" class="secondary" type="button">刷新列表</button>
+                    </header>
+                    <div id="users-summary" class="platforms" aria-live="polite"></div>
+
+                    <div id="users-subtabs" class="subtabs" role="tablist" aria-label="用户管理分类">
+                        <button type="button" role="tab" data-subtab="list" aria-selected="true">账号列表</button>
+                        <button type="button" role="tab" data-subtab="credits" aria-selected="false">额度与邀请</button>
+                        <button type="button" role="tab" data-subtab="registration" aria-selected="false">注册控制</button>
+                    </div>
+
+                    <!-- 标签 1：账号列表（默认首屏直接展示） -->
+                    <div data-subpanel="list" class="panel panel-tight">
+                        <div class="panel-head">
+                            <div class="inline-toolbar">
+                                <h2>全部账号</h2>
+                                <span id="users-count-badge" class="tag">0 个</span>
+                            </div>
+                            <div class="inline-toolbar">
+                                <div id="user-status-chips" class="chip-group" role="group" aria-label="按账号状态筛选">
+                                    <button class="chip" type="button" data-user-filter="all" aria-pressed="true">全部</button>
+                                    <button class="chip" type="button" data-user-filter="active" aria-pressed="false">正常</button>
+                                    <button class="chip" type="button" data-user-filter="online" aria-pressed="false">在线</button>
+                                    <button class="chip" type="button" data-user-filter="disabled" aria-pressed="false">已禁用</button>
+                                </div>
+                                <form id="user-search-form" class="inline-search">
+                                    <input id="user-search-input" type="search" placeholder="按邮箱或账号搜索" aria-label="按邮箱或账号搜索">
+                                    <button class="secondary" type="submit">搜索</button>
+                                </form>
+                            </div>
+                        </div>
+                        <p id="users-message" class="message" role="status"></p>
+                        <p id="users-list-message" class="message" role="status"></p>
+                        <div class="table-wrap" role="region" tabindex="0" aria-label="云服务账号列表，宽表可横向滚动">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">账号</th>
+                                        <th scope="col">状态</th>
+                                        <th scope="col">工作区</th>
+                                        <th scope="col">云空间占用</th>
+                                        <th scope="col">生图点 / token</th>
+                                        <th scope="col">会话 / 最近活跃</th>
+                                        <th scope="col">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="user-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- 标签 2：额度与邀请（左右双栏） -->
+                    <div data-subpanel="credits" class="two-col-grid" hidden>
+                        <div class="panel section-panel">
+                            <div class="panel-head">
+                                <div>
+                                    <h2>官方额度管理</h2>
+                                    <p class="hint">修改赠送量仅影响后续注册，暂停服务不影响已受理请求。</p>
+                                </div>
+                            </div>
+                            <form id="trial-settings" class="section-panel">
+                                <div class="switch-card">
+                                    <div class="switch-card-copy"><strong>开放官方生成</strong><span>总开关，关闭后暂停新的官方生成请求。</span></div>
+                                    <label class="toggle" aria-label="开放官方生成"><input type="checkbox" name="enabled"></label>
+                                </div>
+                                <div class="switch-card">
+                                    <div class="switch-card-copy"><strong>注册赠送生图体验点</strong><span>每张图片扣 1 点。</span></div>
+                                    <label class="toggle" aria-label="注册赠送生图体验点"><input type="checkbox" name="gifting"></label>
+                                </div>
+                                <div class="switch-card">
+                                    <div class="switch-card-copy"><strong>注册赠送文本与音频共用 token</strong><span>文本仅扣输出 token，音频仅扣朗读文案 token。</span></div>
+                                    <label class="toggle" aria-label="注册赠送文本与音频共用 token"><input type="checkbox" name="tokenGifting"></label>
+                                </div>
+                                <div class="pair">
+                                    <label>每人赠送点数<input type="number" name="gift" min="0" required></label>
+                                    <label>每人赠送 token 数<input name="tokenGift" type="number" min="0" step="1" required></label>
+                                </div>
+                                <p class="hint">并发请求按发起时的余额限制，结算时扣到零，超出部分由平台承担。</p>
+                                <div class="panel-footer">
+                                    <span id="trial-message" class="message" role="status"></span>
+                                    <button type="submit" class="primary" disabled>保存额度设置</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <div class="panel section-panel">
+                            <div class="panel-head">
+                                <div>
+                                    <h2>好友邀请奖励</h2>
+                                    <p class="hint">关闭开关后前台自动隐藏全部邀请入口并停止兑现。</p>
+                                </div>
+                            </div>
+                            <p id="referral-stats" class="referral-kpi-bar"></p>
+                            <form id="referral-settings" class="section-panel">
+                                <div class="switch-card">
+                                    <div class="switch-card-copy"><strong>开启好友邀请奖励</strong><span>同一账号 15 分钟内连续输错 5 次邀请码将锁定 15 分钟。</span></div>
+                                    <label class="toggle" aria-label="开启好友邀请奖励"><input type="checkbox" name="enabled"></label>
+                                </div>
+                                <div class="pair">
+                                    <label>双方各得体验点<input type="number" name="points" min="0" step="1" required></label>
+                                    <label>双方各得 token 数<input type="number" name="tokens" min="0" step="1" required></label>
+                                </div>
+                                <div class="pair">
+                                    <label>每人邀请总次数上限<input type="number" name="maxUses" min="1" max="100000" step="1" required></label>
+                                    <label>新用户可填时限（小时）<input type="number" name="windowHours" min="1" max="8760" step="1" required></label>
+                                </div>
+                                <label>推荐链接基础地址（可选）<input type="url" name="shareUrl" placeholder="https://example.com（留空则 Web 端用当前域名）"></label>
+                                <p class="hint">调低总次数上限不会回收已发放奖励，仅限制后续新增邀请。</p>
+                                <div class="panel-footer">
+                                    <span id="referral-message" class="message" role="status"></span>
+                                    <button type="submit" class="primary" disabled>保存邀请设置</button>
                                 </div>
                             </form>
                         </div>
                     </div>
-                </div>
-            </section>
-            <section id="plugins" aria-labelledby="plugins-title" hidden>
-                <header class="section-head">
-                    <div><h1 id="plugins-title" tabindex="-1">插件管理</h1><p>自动镜像 GitHub 插件，也可以上传插件到云端下载源。手机端和平板端均包含 Android 和鸿蒙。</p></div>
-                    <div class="form-actions">
-                        <button id="plugins-refresh" class="secondary" type="button">刷新列表</button>
-                        <button id="plugins-sync" class="primary" type="button">手动同步</button>
-                    </div>
-                </header>
-                <div class="panel plugin-source">
-                    <label>客户端下载源<input id="plugin-index-url" readonly></label>
-                    <p id="plugins-status" class="message" role="status"></p>
-                </div>
-                <form id="plugin-upload" class="panel plugin-upload">
-                    <h2>上传插件</h2>
-                    <p class="hint">手动上传默认保留最近 3 个版本，发布后立即设为当前生效版本并向客户端同步更新。</p>
-                    <label>插件包<input name="package" type="file" accept=".tgz" required></label>
-                    <div class="form-actions">
-                        <button class="primary" type="submit">上传并发布</button>
-                        <p id="plugin-upload-message" class="message" role="status"></p>
-                    </div>
-                </form>
-                <div class="panel">
-                    <h2>已发布插件</h2>
-                    <p id="plugin-list-message" class="message" role="status"></p>
-                    <p id="plugin-visibility-message" class="message" role="status"></p>
-                    <div class="table-wrap" role="region" tabindex="0" aria-label="已发布插件列表，宽表可横向滚动">
-                        <table>
-                            <thead><tr><th scope="col">插件</th><th scope="col">当前生效版本</th><th scope="col">版本切换 / 回退</th><th scope="col">来源</th><th scope="col">支持的客户端</th><th scope="col">客户端可见</th></tr></thead>
-                            <tbody id="plugin-rows"></tbody>
-                        </table>
-                    </div>
-                </div>
-            </section>
-            <section id="scripts" aria-labelledby="scripts-title" hidden>
-                <header class="section-head">
-                    <div><h1 id="scripts-title" tabindex="-1">脚本管理</h1><p>维护云端模型调用脚本，客户端可在「选择调用方式 → 云端」按需下载或更新；客户端内置脚本保持本地内置。</p></div>
-                    <div class="form-actions">
-                        <button id="script-refresh" class="secondary" type="button">刷新列表</button>
-                        <button id="script-new" class="primary" type="button">新增脚本</button>
-                    </div>
-                </header>
-                <div class="prompt-layout">
-                    <div class="panel prompt-stack">
-                        <h2>云端脚本</h2>
-                        <div class="script-filter-row">
-                            <select id="script-filter-capability" aria-label="按模型类型筛选">
-                                <option value="">全部类型</option>
-                                <option value="image">生图</option>
-                                <option value="video">视频</option>
-                                <option value="text">文本</option>
-                                <option value="audio">音频</option>
-                            </select>
-                            <input id="script-filter-search" type="search" placeholder="搜索名称或说明" aria-label="搜索云端脚本">
+
+                    <!-- 标签 3：注册控制（左右双栏） -->
+                    <div data-subpanel="registration" class="two-col-grid" hidden>
+                        <div class="panel section-panel">
+                            <div class="panel-head"><h2>注册开关与签发</h2></div>
+                            <div class="switch-card">
+                                <div class="switch-card-copy">
+                                    <strong>开放公开账号注册</strong>
+                                    <span>默认关闭，仅在需要允许新用户自主注册时开启。</span>
+                                </div>
+                                <label class="toggle" aria-label="开放账号注册"><input id="users-registration-enabled" type="checkbox"></label>
+                            </div>
+                            <form id="reg-invite-form" class="section-panel">
+                                <label>注册码备注（可选）<input id="reg-invite-note" placeholder="例如：发给设计师小王" maxlength="80"></label>
+                                <button class="primary primary-accent" type="submit">生成 24 小时一次性注册码</button>
+                            </form>
+                            <div id="reg-invite-issued" class="user-issued-code" hidden>
+                                <label>新注册码（仅此一次完整展示）<input id="reg-invite-code" readonly></label>
+                                <button id="reg-invite-copy" class="secondary" type="button">复制注册码</button>
+                            </div>
+                            <p id="reg-invite-message" class="message" role="status"></p>
                         </div>
-                        <p id="script-list-message" class="message" role="status"></p>
-                        <div id="script-list" class="feedback-list"></div>
-                    </div>
-                    <form id="script-form" class="panel prompt-stack">
-                        <div class="prompt-heading">
-                            <h2 id="script-editor-heading">新增脚本</h2>
-                            <button id="script-fill-template" class="secondary" type="button">填入示例模板</button>
+                        <div class="panel section-panel">
+                            <div class="panel-head"><h2>当前有效注册码</h2></div>
+                            <div id="reg-invite-list" class="user-invite-list"></div>
                         </div>
-                        <p id="script-editor-id" class="hint">保存后将生成唯一标识并立即可供客户端下载。</p>
-                        <div class="pair">
-                            <label>脚本名称<input name="name" placeholder="例如：MiMo 语音合成" required></label>
-                            <label>适用类型
-                                <select name="capability">
+                    </div>
+                </section>
+
+                <!-- ================= 官方渠道 ================= -->
+                <section id="pools" aria-labelledby="pools-title" hidden>
+                    <header class="section-head">
+                        <div><h1 id="pools-title" tabindex="-1">官方渠道</h1><p>统一管理文本、Images 生图和 Speech 音频上游渠道。点击新增或编辑在右侧抽屉完成配置。</p></div>
+                        <button type="button" id="pool-add" class="primary primary-accent">新增渠道</button>
+                    </header>
+                    <div id="pools-summary" class="platforms" aria-live="polite"></div>
+                    <div class="panel panel-tight">
+                        <div class="panel-head">
+                            <h2>渠道列表</h2>
+                            <div id="pool-cap-chips" class="chip-group" role="group" aria-label="按渠道类型筛选">
+                                <button class="chip" type="button" data-pool-filter="all" aria-pressed="true">全部</button>
+                                <button class="chip" type="button" data-pool-filter="image" aria-pressed="false">生图</button>
+                                <button class="chip" type="button" data-pool-filter="audio" aria-pressed="false">音频</button>
+                                <button class="chip" type="button" data-pool-filter="text" aria-pressed="false">文本</button>
+                            </div>
+                        </div>
+                        <p class="message" role="status" id="pool-message"></p>
+                        <div class="table-wrap" tabindex="0" aria-label="官方渠道列表">
+                            <table>
+                                <thead><tr><th>渠道</th><th>类型 / 计费</th><th>接口地址</th><th>模型</th><th>默认模型</th><th>状态</th><th>操作</th></tr></thead>
+                                <tbody id="pool-list"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ================= 意见反馈 ================= -->
+                <section id="feedback" aria-labelledby="feedback-title" hidden>
+                    <header class="section-head">
+                        <div><h1 id="feedback-title" tabindex="-1">意见反馈</h1><p>点击上方统计卡片可快速切换状态视图，左侧选择记录、右侧查看设备环境并跟进处理。</p></div>
+                        <button id="feedback-refresh" class="secondary" type="button">刷新列表</button>
+                    </header>
+                    <div id="feedback-summary" class="platforms" aria-live="polite"></div>
+                    <div class="panel feedback-toolbar">
+                        <form id="feedback-filter-form" class="date-form">
+                            <label>处理状态
+                                <select id="feedback-filter-status" name="status">
+                                    <option value="all">全部状态</option>
+                                    <option value="open">待处理</option>
+                                    <option value="in_progress">处理中</option>
+                                    <option value="resolved">已处理</option>
+                                    <option value="closed">已忽略</option>
+                                </select>
+                            </label>
+                            <label>来源平台
+                                <select id="feedback-filter-platform" name="platform">
+                                    <option value="all">全部平台</option>
+                                    <option value="web">Web</option>
+                                    <option value="desktop">桌面版</option>
+                                    <option value="cli">CLI</option>
+                                    <option value="android">Android</option>
+                                    <option value="harmony">鸿蒙</option>
+                                </select>
+                            </label>
+                            <label class="feedback-search-field">关键词
+                                <input id="feedback-filter-query" type="search" placeholder="正文、账号、联系方式、版本或设备信息">
+                            </label>
+                            <button class="primary" type="submit">筛选</button>
+                        </form>
+                        <p id="feedback-message" class="message" role="status"></p>
+                    </div>
+                    <div class="prompt-layout">
+                        <div class="panel prompt-stack">
+                            <div class="panel-head"><h2>收件箱</h2></div>
+                            <div id="feedback-list" class="feedback-list"></div>
+                        </div>
+                        <div class="panel prompt-stack">
+                            <p id="feedback-detail-empty" class="hint">选择左侧一条反馈查看详细内容、附件截图与设备信息。</p>
+                            <div id="feedback-detail-panel" class="prompt-stack" hidden>
+                                <div class="panel-head">
+                                    <h2 id="feedback-detail-title"></h2>
+                                    <span id="feedback-detail-status-badge" class="badge"></span>
+                                </div>
+                                <p id="feedback-detail-meta" class="hint"></p>
+                                <div class="feedback-content-box"><pre id="feedback-detail-content"></pre></div>
+                                <div id="feedback-detail-images-wrap" class="prompt-stack" hidden>
+                                    <h3>附件图片</h3>
+                                    <div id="feedback-detail-images" class="prompt-image-gallery"></div>
+                                </div>
+                                <div class="prompt-stack">
+                                    <h3>设备详细信息</h3>
+                                    <dl id="feedback-detail-device-list" class="feedback-device-grid"></dl>
+                                    <details class="feedback-raw-device">
+                                        <summary class="hint">查看原始设备 JSON</summary>
+                                        <pre id="feedback-detail-device-json"></pre>
+                                    </details>
+                                </div>
+                                <form id="feedback-update-form" class="prompt-stack feedback-update-form">
+                                    <h3>处理跟进</h3>
+                                    <div class="pair">
+                                        <label>处理状态
+                                            <select name="status">
+                                                <option value="open">待处理</option>
+                                                <option value="in_progress">处理中</option>
+                                                <option value="resolved">已处理</option>
+                                                <option value="closed">已忽略</option>
+                                            </select>
+                                        </label>
+                                    </div>
+                                    <label>管理员备注<textarea name="adminNote" rows="3" maxlength="1000" placeholder="记录定位结论、关联版本或处理说明"></textarea></label>
+                                    <div class="panel-footer">
+                                        <span id="feedback-action-message" class="message" role="status"></span>
+                                        <div class="panel-footer-actions">
+                                            <button id="feedback-delete" class="secondary danger" type="button">删除反馈</button>
+                                            <button class="primary" type="submit">保存处理</button>
+                                        </div>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ================= 软件更新 ================= -->
+                <section id="releases" aria-labelledby="releases-title" hidden>
+                    <header class="section-head">
+                        <div>
+                            <h1 id="releases-title" tabindex="-1">软件更新</h1>
+                            <p>总览五端各渠道发行状态，自动核对线上客户端实测构建标识与版本代码。</p>
+                        </div>
+                        <div class="inline-toolbar">
+                            <button id="releases-refresh" class="secondary" type="button">刷新</button>
+                            <button id="release-new" class="primary primary-accent" type="button">发布新版本</button>
+                        </div>
+                    </header>
+
+                    <div class="toolbar-row">
+                        <div class="segmented" role="group" aria-label="切换发行渠道">
+                            <button class="secondary" type="button" data-release-channel="stable" aria-pressed="true">正式渠道</button>
+                            <button class="secondary" type="button" data-release-channel="preview" aria-pressed="false">预览渠道</button>
+                        </div>
+                        <div id="release-overview-stats" class="inline-toolbar"></div>
+                    </div>
+
+                    <div id="release-list" class="release-cards-grid" aria-live="polite"></div>
+
+                    <div class="panel panel-tight">
+                        <div class="panel-head">
+                            <div class="inline-toolbar">
+                                <h2>线上实测运行</h2>
+                                <span id="observed-count-badge" class="tag">0 条</span>
+                            </div>
+                            <span class="hint">来自客户端最近上报的真实构建标识，点击「发布此版本」可直接带入抽屉</span>
+                        </div>
+                        <div class="table-wrap" role="region" tabindex="0" aria-label="线上实测运行记录">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">平台</th>
+                                        <th scope="col">渠道</th>
+                                        <th scope="col">实测版本</th>
+                                        <th scope="col">构建标识 / 版本代码</th>
+                                        <th scope="col">最近上报</th>
+                                        <th scope="col">对比状态</th>
+                                        <th scope="col">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="observed-build-list"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ================= 公告管理 ================= -->
+                <section id="announcement" aria-labelledby="announcement-title" hidden>
+                    <header class="section-head">
+                        <div>
+                            <h1 id="announcement-title" tabindex="-1">公告管理</h1>
+                            <p>全局同一时间仅生效一条公告，发布后客户端工作台顶栏立即同步展示。</p>
+                        </div>
+                        <div class="inline-toolbar">
+                            <button id="announcement-refresh" class="secondary" type="button">刷新</button>
+                            <button id="announcement-new" class="primary primary-accent" type="button">新建公告</button>
+                        </div>
+                    </header>
+                    <div class="announcement-status-bar">
+                        <div class="inline-toolbar">
+                            <span id="announcement-state" class="badge badge-muted" role="status">暂无公告</span>
+                            <span id="announcement-live-hint" class="hint">发布后将立即在客户端顶栏展示。</span>
+                        </div>
+                        <button id="announcement-withdraw" class="secondary btn-sm danger" type="button" hidden>撤下公告</button>
+                    </div>
+                    <div class="two-col-grid">
+                        <form id="announcement-form" class="panel section-panel">
+                            <div class="panel-head">
+                                <div>
+                                    <h2 id="announcement-form-heading">编辑公告</h2>
+                                    <p id="announcement-form-hint" class="hint">输入内容后可在右侧实时预览客户端效果。</p>
+                                </div>
+                                <button id="announcement-reset" class="secondary btn-sm" type="button" hidden>还原线上内容</button>
+                            </div>
+                            <label>
+                                <span class="label-row"><span>公告标题</span><small id="announcement-title-count" class="hint">0 字</small></span>
+                                <input name="title" placeholder="例如：云端服务维护通知" required>
+                            </label>
+                            <label>
+                                <span class="label-row"><span>公告正文</span><small id="announcement-content-count" class="hint">0 字</small></span>
+                                <textarea name="content" rows="8" placeholder="详细说明时间、影响范围或注意事项" required></textarea>
+                            </label>
+                            <div class="panel-footer">
+                                <span id="announcement-message" class="message" role="status"></span>
+                                <button id="announcement-submit" class="primary primary-accent" type="submit">发布公告</button>
+                            </div>
+                        </form>
+                        <div class="panel section-panel">
+                            <div class="panel-head">
+                                <h2>客户端实时预览</h2>
+                                <span id="announcement-preview-badge" class="badge badge-muted">暂无内容</span>
+                            </div>
+                            <div class="announcement-mock-shell">
+                                <div class="announcement-mock-label">顶栏显示效果</div>
+                                <div class="app-banner-preview">
+                                    <span class="tag tag-accent">公告</span>
+                                    <strong id="announcement-current-title">输入标题后在此预览</strong>
+                                    <span class="announcement-mock-action">查看详情</span>
+                                </div>
+                            </div>
+                            <div class="announcement-mock-shell">
+                                <div class="announcement-mock-label">点击展开详情</div>
+                                <div class="announcement-modal-preview">
+                                    <h3 id="announcement-preview-heading">暂无标题</h3>
+                                    <p id="announcement-current-content" class="announcement-body-box">输入正文后在此实时预览排版与换行效果。</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ================= 插件管理 ================= -->
+                <section id="plugins" aria-labelledby="plugins-title" hidden>
+                    <header class="section-head">
+                        <div>
+                            <h1 id="plugins-title" tabindex="-1">插件管理</h1>
+                            <p>自动镜像 GitHub 插件或手动上传 .tgz 发布到云端下载源。手机端和平板端均包含 Android 和鸿蒙。</p>
+                        </div>
+                        <div class="inline-toolbar">
+                            <button id="plugins-refresh" class="secondary" type="button">刷新列表</button>
+                            <button id="plugins-sync" class="primary primary-accent" type="button">手动同步 GitHub</button>
+                        </div>
+                    </header>
+                    <div id="plugins-summary" class="platforms" aria-live="polite"></div>
+                    <div class="plugin-top-grid">
+                        <div class="panel section-panel">
+                            <div class="panel-head">
+                                <h2>客户端下载源</h2>
+                                <span id="plugins-sync-badge" class="badge badge-muted">等待同步</span>
+                            </div>
+                            <div class="copy-field">
+                                <input id="plugin-index-url" readonly aria-label="客户端下载源地址">
+                                <button id="plugin-copy-url" class="secondary" type="button">复制地址</button>
+                            </div>
+                            <p id="plugins-status" class="message" role="status"></p>
+                        </div>
+                        <form id="plugin-upload" class="panel section-panel">
+                            <div class="panel-head">
+                                <h2>手动上传插件包</h2>
+                                <span class="tag">最多保留 3 个版本</span>
+                            </div>
+                            <div class="plugin-upload-box">
+                                <input name="package" type="file" accept=".tgz" aria-label="选择插件包" required>
+                                <button class="primary" type="submit">上传并发布</button>
+                            </div>
+                            <p id="plugin-upload-message" class="message" role="status"></p>
+                        </form>
+                    </div>
+                    <div class="panel panel-tight">
+                        <div class="panel-head">
+                            <div class="inline-toolbar">
+                                <h2>已发布插件</h2>
+                                <span id="plugin-count-badge" class="tag">0 个</span>
+                            </div>
+                            <div class="inline-toolbar">
+                                <div id="plugin-filter-chips" class="chip-group" role="group" aria-label="筛选插件">
+                                    <button class="chip" type="button" data-plugin-filter="all" aria-pressed="true">全部</button>
+                                    <button class="chip" type="button" data-plugin-filter="enabled" aria-pressed="false">显示中</button>
+                                    <button class="chip" type="button" data-plugin-filter="disabled" aria-pressed="false">已隐藏</button>
+                                    <button class="chip" type="button" data-plugin-filter="upload" aria-pressed="false">手动上传</button>
+                                    <button class="chip" type="button" data-plugin-filter="github" aria-pressed="false">GitHub</button>
+                                </div>
+                                <input id="plugin-search-input" type="search" placeholder="搜索插件名或标识" aria-label="搜索已发布插件">
+                            </div>
+                        </div>
+                        <p id="plugin-list-message" class="message" role="status"></p>
+                        <p id="plugin-visibility-message" class="message" role="status"></p>
+                        <div class="table-wrap" role="region" tabindex="0" aria-label="已发布插件列表，宽表可横向滚动">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">插件</th>
+                                        <th scope="col">当前版本</th>
+                                        <th scope="col">版本切换</th>
+                                        <th scope="col">来源</th>
+                                        <th scope="col">支持的客户端</th>
+                                        <th scope="col">客户端可见</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="plugin-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ================= 脚本管理 ================= -->
+                <section id="scripts" aria-labelledby="scripts-title" hidden>
+                    <header class="section-head">
+                        <div>
+                            <h1 id="scripts-title" tabindex="-1">脚本管理</h1>
+                            <p>维护云端模型调用脚本，客户端可在「选择调用方式 → 云端」按需下载或更新。</p>
+                        </div>
+                        <div class="inline-toolbar">
+                            <button id="script-refresh" class="secondary" type="button">刷新列表</button>
+                            <button id="script-new" class="primary primary-accent" type="button">新增脚本</button>
+                        </div>
+                    </header>
+
+                    <div id="scripts-summary" class="platforms" aria-live="polite"></div>
+
+                    <div class="prompt-layout">
+                        <div class="panel prompt-stack">
+                            <div class="panel-head">
+                                <div class="inline-toolbar">
+                                    <h2>云端脚本</h2>
+                                    <span id="script-count-badge" class="tag">0 个</span>
+                                </div>
+                            </div>
+                            <div class="prompt-stack">
+                                <input id="script-filter-search" type="search" placeholder="搜索名称、说明或 ID" aria-label="搜索云端脚本">
+                                <div id="script-filter-chips" class="chip-group" role="group" aria-label="按模型类型筛选">
+                                    <button class="chip" type="button" data-script-filter="" aria-pressed="true">全部</button>
+                                    <button class="chip" type="button" data-script-filter="image" aria-pressed="false">生图</button>
+                                    <button class="chip" type="button" data-script-filter="video" aria-pressed="false">视频</button>
+                                    <button class="chip" type="button" data-script-filter="text" aria-pressed="false">文本</button>
+                                    <button class="chip" type="button" data-script-filter="audio" aria-pressed="false">音频</button>
+                                </div>
+                                <select id="script-filter-capability" hidden aria-hidden="true" tabindex="-1">
+                                    <option value="">全部类型</option>
                                     <option value="image">生图</option>
                                     <option value="video">视频</option>
                                     <option value="text">文本</option>
                                     <option value="audio">音频</option>
                                 </select>
-                            </label>
-                        </div>
-                        <label id="script-audio-reference-field" hidden>参考音频
-                            <select name="audioReference">
-                                <option value="none">不支持</option>
-                                <option value="optional">可选</option>
-                                <option value="required">必需</option>
-                            </select>
-                        </label>
-                        <label>说明与调用路径<textarea name="description" rows="2" placeholder="例如：POST /v1/images/generations"></textarea></label>
-                        <div class="script-logo-row">
-                            <label>图标（可选）<input name="logoFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif"></label>
-                            <div class="script-logo-actions">
-                                <div id="script-logo-preview" class="script-logo-preview" hidden></div>
-                                <label id="script-invert-toggle" class="toggle" hidden><input name="invertInDark" type="checkbox">深色主题反色</label>
-                                <button id="script-logo-clear" class="secondary" type="button" hidden>清除图标</button>
                             </div>
+                            <p id="script-list-message" class="message" role="status"></p>
+                            <div id="script-list" class="prompt-scroll-list"></div>
                         </div>
-                        <label>脚本源码<textarea name="source" class="script-code" rows="16" spellcheck="false" placeholder="// 由应用调用 main(params)，请定义 async function main(params) 并 return 结果。" required></textarea></label>
-                        <div class="form-actions">
-                            <button class="primary" type="submit">保存脚本</button>
-                            <button id="script-delete" class="secondary danger" type="button" hidden>删除脚本</button>
-                            <p id="script-form-message" class="message" role="status"></p>
-                        </div>
-                    </form>
-                </div>
-            </section>
-            <section id="prompts" aria-labelledby="prompts-title" hidden>
-                <header class="section-head">
-                    <div><h1 id="prompts-title" tabindex="-1">提示词管理</h1><p>从来源挑选提示词，或编写新条目并发布到公共库。</p></div>
-                    <div class="form-actions" aria-label="提示词管理视图">
-                        <button class="secondary" type="button" data-prompt-tab="sources" aria-pressed="true">来源列表</button>
-                        <button class="secondary" type="button" data-prompt-tab="library" aria-pressed="false">公共库</button>
-                    </div>
-                </header>
-                <p id="prompt-status" class="message prompt-status" role="status"></p>
-                <div id="prompt-sources" class="prompt-layout">
-                    <div class="panel prompt-stack">
-                        <div class="prompt-heading"><h2>来源列表</h2><button id="prompt-source-new" class="secondary" type="button">新增来源</button></div>
-                        <div id="prompt-source-list" class="prompt-stack"></div>
-                        <form id="prompt-source-form" class="prompt-stack" hidden>
-                            <h2 id="prompt-source-heading">新增来源</h2>
-                            <label>名称<input name="name" required></label>
-                            <label>JSON 地址<input name="url" type="url" placeholder="https://" required></label>
-                            <label>来源主页<input name="homepage" type="url" placeholder="https://"></label>
-                            <label class="toggle"><input name="enabled" type="checkbox" checked>启用来源</label>
-                            <div class="form-actions">
-                                <button class="primary" type="submit">保存来源</button>
-                                <button id="prompt-source-cancel" class="secondary" type="button">取消</button>
+
+                        <form id="script-form" class="panel section-panel">
+                            <div class="panel-head">
+                                <div>
+                                    <div class="inline-toolbar">
+                                        <h2 id="script-editor-heading">新增脚本</h2>
+                                        <span id="script-cap-badge" class="tag tag-accent">生图</span>
+                                    </div>
+                                    <p id="script-editor-id" class="hint">保存后将生成唯一标识并立即可供客户端下载。</p>
+                                </div>
+                                <div class="inline-toolbar">
+                                    <button id="script-copy-id" class="secondary btn-sm" type="button" hidden>复制 ID</button>
+                                </div>
+                            </div>
+
+                            <div class="pair">
+                                <label>脚本名称<input name="name" placeholder="例如：MiMo 语音合成" required></label>
+                                <label>适用类型
+                                    <select name="capability">
+                                        <option value="image">生图</option>
+                                        <option value="video">视频</option>
+                                        <option value="text">文本</option>
+                                        <option value="audio">音频</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <label id="script-audio-reference-field" hidden>参考音频
+                                <select name="audioReference">
+                                    <option value="none">不支持</option>
+                                    <option value="optional">可选</option>
+                                    <option value="required">必需</option>
+                                </select>
+                            </label>
+                            <label>说明与调用路径<textarea name="description" rows="2" placeholder="例如：POST /v1/images/generations"></textarea></label>
+
+                            <div class="plugin-upload-box">
+                                <div id="script-logo-preview" class="script-logo-preview" hidden></div>
+                                <input name="logoFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif" aria-label="上传脚本图标">
+                                <label id="script-invert-toggle" class="toggle" hidden><input name="invertInDark" type="checkbox"><span>深色反色</span></label>
+                                <button id="script-logo-clear" class="secondary btn-sm" type="button" hidden>清除</button>
+                            </div>
+
+                            <div class="script-ide-frame">
+                                <div class="script-ide-bar">
+                                    <div class="inline-toolbar">
+                                        <span class="script-ide-dot" aria-hidden="true"></span>
+                                        <code class="script-ide-file">main(params)</code>
+                                        <span id="script-code-stats" class="script-ide-stats">0 行 · 0 字符</span>
+                                    </div>
+                                    <div class="inline-toolbar">
+                                        <button id="script-copy-source" class="script-ide-btn" type="button">复制源码</button>
+                                        <button id="script-fill-template" class="script-ide-btn" type="button">填入示例模板</button>
+                                    </div>
+                                </div>
+                                <textarea name="source" class="script-code" rows="16" spellcheck="false" aria-label="脚本源码" placeholder="// 由应用调用 main(params)，请定义 async function main(params) 并 return 结果。" required></textarea>
+                            </div>
+
+                            <div class="panel-footer">
+                                <div class="inline-toolbar">
+                                    <button id="script-delete" class="secondary danger" type="button" hidden>删除脚本</button>
+                                    <span id="script-form-message" class="message" role="status"></span>
+                                </div>
+                                <button class="primary primary-accent" type="submit">保存脚本</button>
                             </div>
                         </form>
                     </div>
-                    <div class="panel prompt-stack">
-                        <h2 id="prompt-candidate-title">候选提示词</h2>
-                        <p id="prompt-choose-source" class="hint">选择一个来源查看候选，或手动拉取最新内容。</p>
-                        <div id="prompt-candidate-panel" class="prompt-stack" hidden>
-                            <label>搜索候选<input id="prompt-candidate-search" type="search" placeholder="标题、正文或标签"></label>
-                            <div class="form-actions">
-                                <button id="prompt-import" class="primary" type="button">选入草稿</button>
-                                <span id="prompt-candidate-count" class="hint"></span>
+                </section>
+
+                <!-- ================= 提示词管理 ================= -->
+                <section id="prompts" aria-labelledby="prompts-title" hidden>
+                    <header class="section-head">
+                        <div>
+                            <h1 id="prompts-title" tabindex="-1">提示词管理</h1>
+                            <p>从外部来源挑选候选提示词并一键导入草稿，或直接新建条目发布到公共库。</p>
+                        </div>
+                        <div class="inline-toolbar">
+                            <div class="segmented" role="group" aria-label="提示词管理视图">
+                                <button class="secondary" type="button" data-prompt-tab="sources" aria-pressed="true">来源列表</button>
+                                <button class="secondary" type="button" data-prompt-tab="library" aria-pressed="false">公共库</button>
                             </div>
-                            <div id="prompt-candidate-list" class="prompt-stack"></div>
-                            <div class="form-actions">
-                                <button id="prompt-candidate-prev" class="secondary" type="button">上一页</button>
-                                <span id="prompt-candidate-page" class="hint"></span>
-                                <button id="prompt-candidate-next" class="secondary" type="button">下一页</button>
+                        </div>
+                    </header>
+
+                    <div id="prompts-summary" class="platforms" aria-live="polite"></div>
+                    <p id="prompt-status" class="message" role="status"></p>
+
+                    <div id="prompt-sources" class="prompt-layout">
+                        <div class="panel prompt-stack">
+                            <div class="panel-head">
+                                <div class="inline-toolbar">
+                                    <h2>外部来源</h2>
+                                    <span id="prompt-source-count" class="tag">0 个</span>
+                                </div>
+                                <button id="prompt-source-new" class="primary primary-accent btn-sm" type="button">新增来源</button>
+                            </div>
+                            <div id="prompt-source-list" class="prompt-scroll-list"></div>
+                        </div>
+                        <div class="panel prompt-stack">
+                            <div class="panel-head">
+                                <div>
+                                    <h2 id="prompt-candidate-title">候选提示词</h2>
+                                    <p id="prompt-candidate-subtitle" class="hint">从左侧选择一个来源查看候选内容</p>
+                                </div>
+                                <button id="prompt-import" class="primary primary-accent btn-sm" type="button" disabled>选入草稿</button>
+                            </div>
+                            <div id="prompt-choose-source" class="prompt-empty-state">
+                                <strong>请选择左侧外部来源</strong>
+                                <p class="hint">点击任意来源卡片查看候选提示词，或点击「拉取」获取最新列表。</p>
+                            </div>
+                            <div id="prompt-candidate-panel" class="prompt-stack" hidden>
+                                <div class="prompt-toolbar">
+                                    <input id="prompt-candidate-search" type="search" placeholder="搜索标题、正文或标签" aria-label="搜索候选提示词">
+                                    <div class="inline-toolbar">
+                                        <span id="prompt-candidate-count" class="tag"></span>
+                                        <button id="prompt-select-page" class="secondary btn-sm" type="button">全选本页</button>
+                                        <button id="prompt-clear-select" class="secondary btn-sm" type="button" hidden>清空已选</button>
+                                    </div>
+                                </div>
+                                <div id="prompt-candidate-list" class="prompt-candidate-scroll"></div>
+                                <div class="panel-footer">
+                                    <span id="prompt-candidate-page" class="hint"></span>
+                                    <div class="inline-toolbar">
+                                        <button id="prompt-candidate-prev" class="secondary btn-sm" type="button">上一页</button>
+                                        <button id="prompt-candidate-next" class="secondary btn-sm" type="button">下一页</button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
-                </div>
-                <div id="prompt-library" class="prompt-layout" hidden>
-                    <div class="panel prompt-stack">
-                        <div class="prompt-heading"><h2>公共库</h2><button id="prompt-draft-new" class="primary" type="button">新建提示词</button></div>
-                        <label>搜索条目<input id="prompt-library-search" type="search" placeholder="标题或标签"></label>
-                        <div id="prompt-entry-list" class="prompt-stack"></div>
-                    </div>
-                    <div class="panel prompt-stack">
-                        <p id="prompt-editor-empty" class="hint">选择条目继续编辑，或新建提示词。</p>
-                        <form id="prompt-draft-form" class="prompt-stack" hidden>
-                            <h2 id="prompt-draft-heading">提示词草稿</h2>
-                            <p id="prompt-entry-attribution" class="hint" hidden></p>
-                            <label>标题<input name="title" required></label>
-                            <label>提示词<textarea name="prompt" rows="7" required></textarea></label>
-                            <label>描述<textarea name="description" rows="2"></textarea></label>
-                            <label>标签<input name="tags" placeholder="用逗号分隔"></label>
-                            <label>封面地址<input name="coverUrl" placeholder="可留空"></label>
-                            <label>参考图地址<textarea name="references" rows="3" placeholder="每行一个。移除该行可取消选用。"></textarea></label>
-                            <div class="pair">
-                                <label>上传图片<input name="image" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif"></label>
-                                <label>图片用途<select name="imageRole"><option value="cover">封面</option><option value="reference">参考图</option></select></label>
+
+                    <div id="prompt-library" class="prompt-layout" hidden>
+                        <div class="panel prompt-stack">
+                            <div class="panel-head">
+                                <div class="inline-toolbar">
+                                    <h2>公共库条目</h2>
+                                    <span id="prompt-entry-count" class="tag">0 条</span>
+                                </div>
+                                <button id="prompt-draft-new" class="primary primary-accent btn-sm" type="button">新建提示词</button>
                             </div>
                             <div class="prompt-stack">
-                                <h2>图片预览</h2>
-                                <div id="prompt-draft-images" class="prompt-image-gallery"></div>
+                                <input id="prompt-library-search" type="search" placeholder="搜索标题、正文或标签" aria-label="搜索公共库条目">
+                                <div id="prompt-library-chips" class="chip-group" role="group" aria-label="按发布状态筛选">
+                                    <button class="chip" type="button" data-entry-filter="all" aria-pressed="true">全部</button>
+                                    <button class="chip" type="button" data-entry-filter="published" aria-pressed="false">已发布</button>
+                                    <button class="chip" type="button" data-entry-filter="draft" aria-pressed="false">草稿</button>
+                                </div>
                             </div>
-                            <div class="form-actions">
-                                <button id="prompt-image-upload" class="secondary" type="button">上传图片</button>
-                                <button class="secondary" type="submit">保存草稿</button>
-                                <button id="prompt-publish" class="primary" type="button">发布</button>
-                                <button id="prompt-unpublish" class="secondary" type="button" hidden>下架</button>
+                            <div id="prompt-entry-list" class="prompt-scroll-list"></div>
+                        </div>
+                        <div class="panel prompt-stack">
+                            <div id="prompt-editor-empty" class="prompt-empty-state">
+                                <strong>选择条目或新建提示词</strong>
+                                <p class="hint">点击左侧任意条目即可编辑与预览图片，或点击「新建提示词」从空白创建。</p>
                             </div>
-                        </form>
+                            <form id="prompt-draft-form" class="section-panel" hidden>
+                                <div class="panel-head">
+                                    <div class="inline-toolbar">
+                                        <h2 id="prompt-draft-heading">提示词草稿</h2>
+                                        <span id="prompt-draft-badge" class="badge badge-muted">草稿</span>
+                                    </div>
+                                    <div class="inline-toolbar">
+                                        <button id="prompt-copy-text" class="secondary btn-sm" type="button">复制提示词</button>
+                                        <button id="prompt-unpublish" class="secondary btn-sm danger" type="button" hidden>下架</button>
+                                    </div>
+                                </div>
+                                <p id="prompt-entry-attribution" class="prompt-attribution" hidden></p>
+
+                                <div class="pair">
+                                    <label>标题<input name="title" placeholder="简洁明确的提示词名称" required></label>
+                                    <label>标签<input name="tags" placeholder="用逗号分隔，例如：极简, 建筑"></label>
+                                </div>
+                                <label>
+                                    <span class="label-row"><span>提示词正文</span><small id="prompt-text-count" class="hint">0 字</small></span>
+                                    <textarea name="prompt" rows="7" placeholder="输入完整提示词内容" required></textarea>
+                                </label>
+                                <label>简介说明<textarea name="description" rows="2" placeholder="可选：说明适用风格、推荐模型或使用建议"></textarea></label>
+
+                                <div class="drawer-section">
+                                    <div class="drawer-section-head">
+                                        <h3>封面与参考图</h3>
+                                        <span class="hint">远程图片在发布时自动拉取缓存</span>
+                                    </div>
+                                    <label>封面地址<input name="coverUrl" class="cell-mono" placeholder="https://（可留空）"></label>
+                                    <label>参考图地址（每行一个）<textarea name="references" class="cell-mono" rows="3" placeholder="每行填写一个图片 URL，移除该行即可取消选用"></textarea></label>
+                                    <div class="plugin-upload-box">
+                                        <input name="image" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" aria-label="选择要上传的图片">
+                                        <select name="imageRole" aria-label="图片用途" class="prompt-role-select"><option value="cover">作为封面</option><option value="reference">作为参考图</option></select>
+                                        <button id="prompt-image-upload" class="secondary btn-sm" type="button">上传加入</button>
+                                    </div>
+                                    <div id="prompt-draft-images" class="prompt-image-gallery"></div>
+                                </div>
+
+                                <div class="panel-footer">
+                                    <span class="hint">编辑已发布条目时，线上旧版保持不变直至再次发布。</span>
+                                    <div class="inline-toolbar">
+                                        <button class="secondary" type="submit">保存草稿</button>
+                                        <button id="prompt-publish" class="primary primary-accent" type="button">发布到公共库</button>
+                                    </div>
+                                </div>
+                            </form>
+                        </div>
                     </div>
-                </div>
-            </section>
-        </main>
+                </section>
+            </main>
+        </div>
     </div>
+
+    <!-- ================= 原生抽屉：新增/编辑提示词来源 ================= -->
+    <dialog id="prompt-source-drawer" class="drawer" aria-labelledby="prompt-source-heading">
+        <div class="dialog-head">
+            <div>
+                <h2 id="prompt-source-heading">新增来源</h2>
+                <p class="hint">配置公开 HTTPS JSON 提示词源地址，拉取后可挑选条目导入公共库。</p>
+            </div>
+            <button id="prompt-source-close-x" class="dialog-close" type="button" aria-label="关闭抽屉">×</button>
+        </div>
+        <form id="prompt-source-form" class="dialog-body pool-drawer-body">
+            <div class="drawer-section">
+                <div class="drawer-section-head"><h3>来源信息</h3></div>
+                <label>来源名称<input name="name" placeholder="例如：社区精选摄影提示词" required></label>
+                <label>JSON 地址<input name="url" type="url" class="cell-mono" placeholder="https://example.com/prompts.json" required></label>
+                <label>来源主页（可选）<input name="homepage" type="url" class="cell-mono" placeholder="https://example.com"></label>
+                <div class="switch-card">
+                    <div class="switch-card-copy">
+                        <strong>启用来源</strong>
+                        <span>停用后暂停拉取和导入该来源候选。</span>
+                    </div>
+                    <label class="toggle" aria-label="启用来源"><input name="enabled" type="checkbox" checked></label>
+                </div>
+            </div>
+        </form>
+        <div class="dialog-foot">
+            <button id="prompt-source-cancel" class="secondary" type="button">取消</button>
+            <button class="primary primary-accent" type="submit" form="prompt-source-form">保存来源</button>
+        </div>
+    </dialog>
+
+    <!-- ================= 原生抽屉：发布/更新版本 ================= -->
+    <dialog id="release-drawer" class="drawer" aria-labelledby="release-drawer-title">
+        <div class="dialog-head">
+            <div>
+                <div class="inline-toolbar">
+                    <h2 id="release-drawer-title">发布新版本</h2>
+                    <span id="release-drawer-badge" class="tag tag-accent">Web · 正式</span>
+                </div>
+                <p class="hint">发布后对应平台客户端将在下次检查更新时读取此版本。</p>
+            </div>
+            <button id="release-close-x" class="dialog-close" type="button" aria-label="关闭抽屉">×</button>
+        </div>
+        <form id="release-form" class="dialog-body pool-drawer-body">
+            <div class="drawer-section">
+                <div class="drawer-section-head">
+                    <h3>目标平台与渠道</h3>
+                    <span class="hint">切换后自动展示对应校验项</span>
+                </div>
+                <div class="pair">
+                    <label>平台<select name="platform"><option value="web">Web</option><option value="desktop">桌面版</option><option value="android">Android</option><option value="harmony">鸿蒙</option><option value="cli">CLI</option></select></label>
+                    <label>渠道<select name="channel"><option value="stable">正式</option><option value="preview">预览</option></select></label>
+                </div>
+                <div id="release-reference" class="release-reference"></div>
+            </div>
+
+            <div class="drawer-section">
+                <div class="drawer-section-head">
+                    <h3>版本与构建标识</h3>
+                    <span class="hint">版本号须高于当前线上版本</span>
+                </div>
+                <div class="pair">
+                    <label>版本号<input name="version" class="cell-mono" placeholder="1.2.0" required></label>
+                    <label data-platform="web">构建标识<input name="buildId" class="cell-mono" required></label>
+                    <label data-platform="android harmony" hidden>版本代码<input name="versionCode" class="cell-mono" type="number" min="1" step="1" required></label>
+                </div>
+                <label data-platform="android" hidden>APK 下载地址<input type="url" name="apkUrl" class="cell-mono" placeholder="https://" required></label>
+                <label data-platform="android" hidden>APK SHA-256<input name="sha256" class="cell-mono" pattern="[0-9a-fA-F]{64}" required></label>
+                <label data-platform="cli desktop" hidden>下载或发布页地址（可选）<input type="url" name="downloadUrl" class="cell-mono" placeholder="https://（留空则仅展示更新说明）"></label>
+                <p id="release-hint" class="hint"></p>
+            </div>
+
+            <div class="drawer-section">
+                <div class="drawer-section-head">
+                    <h3>更新说明</h3>
+                    <span class="hint">展示在客户端更新弹窗中</span>
+                </div>
+                <textarea name="changelog" rows="6" placeholder="列出本版本主要新增、修复与优化项" required></textarea>
+            </div>
+            <p id="release-message" class="message" role="status"></p>
+        </form>
+        <div class="dialog-foot">
+            <button id="release-withdraw" class="secondary danger" type="button" hidden>撤回发布</button>
+            <div class="inline-toolbar">
+                <button id="release-cancel" class="secondary" type="button">取消</button>
+                <button class="primary primary-accent" type="submit" form="release-form">发布更新</button>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- ================= 原生抽屉：官方渠道编辑 ================= -->
+    <dialog id="pool-editor" class="drawer" aria-labelledby="pool-title">
+        <div class="dialog-head">
+            <div>
+                <div class="inline-toolbar">
+                    <h2 id="pool-title">新增渠道</h2>
+                    <span id="pool-cap-badge" class="tag tag-accent">生图 · Images</span>
+                </div>
+                <p class="hint">配置上游接口地址、鉴权密钥、模型列表与默认体验模型。</p>
+            </div>
+            <button id="pool-close-x" class="dialog-close" type="button" aria-label="关闭抽屉">×</button>
+        </div>
+        <form id="pool-form" class="dialog-body pool-drawer-body">
+            <div class="drawer-section">
+                <div class="drawer-section-head">
+                    <h3>基本信息</h3>
+                    <span class="hint">渠道类型创建后不可修改</span>
+                </div>
+                <div class="pool-cap-grid" role="group" aria-label="选择渠道类型">
+                    <button type="button" class="pool-cap-card" data-pool-cap="image" aria-pressed="true">
+                        <span class="pool-cap-title"><span class="plat-dot plat-dot-web"></span>生图 · Images</span>
+                        <small>按张扣体验点</small>
+                    </button>
+                    <button type="button" class="pool-cap-card" data-pool-cap="audio" aria-pressed="false">
+                        <span class="pool-cap-title"><span class="plat-dot plat-dot-android"></span>音频 · Speech</span>
+                        <small>按朗读扣 token</small>
+                    </button>
+                    <button type="button" class="pool-cap-card" data-pool-cap="text" aria-pressed="false">
+                        <span class="pool-cap-title"><span class="plat-dot plat-dot-desktop"></span>文本 · Agent</span>
+                        <small>按输出扣 token</small>
+                    </button>
+                </div>
+                <select name="capability" hidden aria-hidden="true" tabindex="-1"><option value="image">生图 · Images</option><option value="audio">音频 · Speech</option><option value="text">文本 · Agent</option></select>
+                <label>渠道名称<input name="title" placeholder="例如：默认生图主力池" required></label>
+                <div class="switch-card">
+                    <div class="switch-card-copy">
+                        <strong>启用该渠道</strong>
+                        <span>停用后保留配置，前台暂时无法发起新请求。</span>
+                    </div>
+                    <label class="toggle" aria-label="启用渠道"><input type="checkbox" name="enabled"></label>
+                </div>
+            </div>
+
+            <div class="drawer-section">
+                <div class="drawer-section-head">
+                    <h3>接口与鉴权</h3>
+                    <span class="hint">建议使用 HTTPS 保护密钥与内容</span>
+                </div>
+                <label>Base URL<input name="base" type="url" class="cell-mono" placeholder="https://api.example.com/v1" required></label>
+                <p id="pool-http" class="message" data-error hidden>HTTP 会明文传输密钥、提示词和参考图，请使用可信网络或 HTTPS。</p>
+                <label>API Key
+                    <div class="token-input-wrap">
+                        <input name="key" type="password" class="cell-mono" autocomplete="new-password">
+                        <button id="pool-key-toggle" class="secondary pool-key-toggle" type="button" aria-label="显示密钥">显示</button>
+                    </div>
+                </label>
+            </div>
+
+            <div class="drawer-section">
+                <div class="drawer-section-head">
+                    <h3>模型配置</h3>
+                    <span id="pool-model-count" class="tag">0 个模型</span>
+                </div>
+                <label>模型名称（每行一个）<textarea name="models" rows="5" class="pool-models-input" placeholder="每行填写一个模型 ID，例如：&#10;gpt-image-1&#10;flux-pro-1.1" required></textarea></label>
+                <div id="pool-model-preview" class="pool-model-preview" aria-label="已识别模型快捷选择"></div>
+                <label>默认体验模型<select name="preferred"></select></label>
+            </div>
+
+            <section id="pool-text" class="drawer-section" hidden>
+                <div class="drawer-section-head">
+                    <h3>文本模型参数</h3>
+                    <span class="hint">每个模型独立配置协议与上限</span>
+                </div>
+                <p class="hint">Agent 需要工具调用权限，每轮推理和上下文压缩只扣输出 token，输入免费。</p>
+                <div id="pool-text-models" class="prompt-stack"></div>
+            </section>
+            <section id="pool-voices" class="drawer-section" hidden>
+                <div class="drawer-section-head">
+                    <h3>模型音色</h3>
+                    <button type="button" class="secondary btn-sm" id="voice-add">新增音色</button>
+                </div>
+                <p class="hint">每个模型单独设置。显示名称供用户选择，voice 值原样发送给服务商。留空时沿用客户端音色。</p>
+                <label>音频模型<select id="voice-model"></select></label>
+                <div id="voice-rows"></div>
+                <details>
+                    <summary>批量导入</summary>
+                    <div class="section-panel">
+                        <label>每行一条，显示名称和 voice 用竖线或制表符分隔<textarea id="voice-import" rows="4" placeholder="晓晓 | zh-CN-XiaoxiaoNeural"></textarea></label>
+                        <button type="button" class="secondary" id="voice-append">追加到当前模型</button>
+                    </div>
+                </details>
+            </section>
+        </form>
+        <div class="dialog-foot">
+            <span class="dialog-foot-hint hint">保存后立即同步至官方渠道列表</span>
+            <div class="inline-toolbar">
+                <button type="button" class="secondary" id="pool-cancel">取消</button>
+                <button type="submit" form="pool-form" class="primary primary-accent">保存渠道</button>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- ================= 原生抽屉：用户额度与流水 ================= -->
+    <dialog id="credit-panel" class="drawer" aria-labelledby="credit-name">
+        <div class="dialog-head">
+            <div>
+                <h2 id="credit-name">额度流水</h2>
+                <p class="hint">人工调账即时生效并写入流水。</p>
+            </div>
+            <button id="credit-close" type="button" class="dialog-close" aria-label="关闭抽屉">×</button>
+        </div>
+        <div class="dialog-body">
+            <div id="credit-balance-summary" class="credit-summary-strip"></div>
+            <form class="panel section-panel" id="credit-change">
+                <h3>人工调整额度</h3>
+                <div class="pair">
+                    <label>调整类型<select name="unit"><option value="point">生图体验点</option><option value="token">文本与音频 token</option></select></label>
+                    <label>增减数量<input type="number" name="delta" required placeholder="正数增加，负数扣减"></label>
+                </div>
+                <label>调整原因<input name="reason" placeholder="例如：补偿测试体验点" required></label>
+                <div class="inline-toolbar">
+                    <button type="submit" class="primary primary-accent">确认调整</button>
+                    <span id="credit-message" class="message" role="status"></span>
+                </div>
+            </form>
+            <div class="table-wrap" tabindex="0" aria-label="额度流水">
+                <table>
+                    <thead><tr><th>时间</th><th>渠道 / 模型</th><th>状态</th><th>变化</th><th>说明</th></tr></thead>
+                    <tbody id="credit-history"></tbody>
+                </table>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- ================= 原生弹窗：调整用户云空间上限 ================= -->
+    <dialog id="user-quota-panel" class="modal" aria-labelledby="user-quota-title">
+        <div class="dialog-head">
+            <div>
+                <h2 id="user-quota-title">调整用户云空间上限</h2>
+                <p id="user-quota-hint" class="hint"></p>
+            </div>
+            <button id="user-quota-cancel" class="dialog-close" type="button" aria-label="关闭弹窗">×</button>
+        </div>
+        <form id="user-quota-form" class="dialog-body">
+            <label>单工作区空间上限（MB）<input id="user-quota-mib" type="number" min="1" step="1" required></label>
+            <div class="chip-group" role="group" aria-label="快捷容量预设">
+                <button class="chip" type="button" data-quota-preset="512">512 MB</button>
+                <button class="chip" type="button" data-quota-preset="1024">1 GB</button>
+                <button class="chip" type="button" data-quota-preset="2048">2 GB</button>
+                <button class="chip" type="button" data-quota-preset="5120">5 GB</button>
+                <button class="chip" type="button" data-quota-preset="10240">10 GB</button>
+            </div>
+        </form>
+        <div class="dialog-foot">
+            <button id="user-quota-reset" class="secondary" type="button">恢复全局默认</button>
+            <button id="user-quota-cancel-btn" class="secondary" type="button">取消</button>
+            <button class="primary primary-accent" type="submit" form="user-quota-form">保存上限</button>
+        </div>
+    </dialog>
 </body>
 </html>

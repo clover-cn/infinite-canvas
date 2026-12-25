@@ -1,4 +1,5 @@
 import { createPromptPreviews } from "./prompt-previews.js";
+import { showToast } from "./ui.js";
 
 const $ = (id) => document.getElementById(`feedback-${id}`);
 const numbers = new Intl.NumberFormat("zh-CN");
@@ -70,6 +71,7 @@ function formatDeviceValue(key, value) {
 function statusBadgeClass(value) {
     if (value === "resolved") return "badge badge-ok";
     if (value === "open") return "badge badge-danger";
+    if (value === "in_progress") return "badge badge-warn";
     return "badge badge-muted";
 }
 
@@ -101,13 +103,28 @@ export function setupFeedbackAdmin(request, getSession) {
 
     function renderSummary(summary) {
         const cards = [
-            ["全部反馈", numbers.format(summary.total ?? 0), "累计收集条数"],
-            ["待处理", numbers.format(summary.open ?? 0), "尚未跟进"],
-            ["处理中", numbers.format(summary.inProgress ?? 0), "排查或开发中"],
-            ["已处理 / 忽略", `${numbers.format(summary.resolved ?? 0)} / ${numbers.format(summary.closed ?? 0)}`, "已完结反馈"],
+            ["全部反馈", numbers.format(summary.total ?? 0), "累计收集条数", "all"],
+            ["待处理", numbers.format(summary.open ?? 0), "点击快速筛选", "open"],
+            ["处理中", numbers.format(summary.inProgress ?? 0), "点击快速筛选", "in_progress"],
+            ["已处理 / 忽略", `${numbers.format(summary.resolved ?? 0)} / ${numbers.format(summary.closed ?? 0)}`, "已完结反馈", "resolved"],
         ];
-        $("summary").replaceChildren(...cards.map(([title, value, note]) => {
+        $("summary").replaceChildren(...cards.map(([title, value, note, targetStatus]) => {
             const card = document.createElement("article");
+            card.className = "kpi-click";
+            card.tabIndex = 0;
+            card.setAttribute("role", "button");
+            card.setAttribute("aria-pressed", String(statusFilter.value === targetStatus));
+            const apply = () => {
+                statusFilter.value = targetStatus;
+                void load();
+            };
+            card.addEventListener("click", apply);
+            card.addEventListener("keydown", (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    apply();
+                }
+            });
             card.append(node("h2", title), node("strong", value), node("small", note));
             return card;
         }));
@@ -258,6 +275,7 @@ export function setupFeedbackAdmin(request, getSession) {
             items = items.map((entry) => (entry.id === updated.id ? updated : entry));
             await load();
             setMessage("action-message", "处理状态与备注已保存。");
+            showToast("反馈处理状态已保存", "ok");
         } catch (error) {
             if (getSession() === active) setMessage("action-message", error.message, true);
         } finally {
@@ -282,6 +300,7 @@ export function setupFeedbackAdmin(request, getSession) {
             selectedId = "";
             await load();
             setMessage("message", "反馈已删除。");
+            showToast("反馈已删除", "ok");
         } catch (error) {
             if (getSession() === active) setMessage("action-message", error.message, true);
         } finally {

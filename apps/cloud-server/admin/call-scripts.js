@@ -1,3 +1,5 @@
+import { copyText, showToast } from "./ui.js";
+
 const $ = (id) => document.getElementById(`script-${id}`);
 
 const capabilityLabels = {
@@ -5,6 +7,13 @@ const capabilityLabels = {
     video: "视频",
     text: "文本",
     audio: "音频",
+};
+
+const capabilityDots = {
+    image: "plat-dot-web",
+    video: "plat-dot-harmony",
+    text: "plat-dot-desktop",
+    audio: "plat-dot-android",
 };
 
 const scriptTemplates = {
@@ -173,9 +182,37 @@ export function setupCallScriptsAdmin(request, getSession) {
         invertToggle.hidden = false;
     }
 
+    function syncCodeStats() {
+        const value = fields.source.value;
+        const lines = value ? value.split("\n").length : 0;
+        const statsEl = $("code-stats");
+        if (statsEl) statsEl.textContent = `${lines} 行 · ${value.length} 字符`;
+    }
+
     function syncCapabilityFields() {
-        const isAudio = fields.capability.value === "audio";
+        const cap = fields.capability.value;
+        const isAudio = cap === "audio";
         $("audio-reference-field").hidden = !isAudio;
+        const badge = $("cap-badge");
+        if (badge) badge.textContent = capabilityLabels[cap] ?? cap;
+    }
+
+    function renderSummary() {
+        const box = document.getElementById("scripts-summary");
+        if (!box) return;
+        const countBy = (cap) => items.filter((item) => item.capability === cap).length;
+        const cards = [
+            ["云端脚本", String(items.length), "按需下发至客户端", true],
+            ["生图脚本", String(countBy("image")), "Images / 编辑协议", false],
+            ["视频脚本", String(countBy("video")), "视频生成协议", false],
+            ["文本 / 音频", `${countBy("text")} / ${countBy("audio")}`, "对话与语音合成协议", false],
+        ];
+        box.replaceChildren(...cards.map(([label, val, note, hero]) => {
+            const card = document.createElement("article");
+            if (hero) card.className = "kpi-hero";
+            card.append(node("h2", label), node("strong", val), node("small", note));
+            return card;
+        }));
     }
 
     function fillForm(script) {
@@ -184,6 +221,7 @@ export function setupCallScriptsAdmin(request, getSession) {
         $("editor-heading").textContent = script ? "编辑脚本" : "新增脚本";
         const idHint = $("editor-id");
         idHint.textContent = script ? `脚本 ID：${script.id}` : "保存后将生成唯一标识并立即可供客户端下载。";
+        $("copy-id").hidden = !script;
         fields.name.value = script?.name ?? "";
         fields.capability.value = script?.capability ?? "image";
         fields.audioReference.value = script?.audioReference ?? "none";
@@ -192,6 +230,7 @@ export function setupCallScriptsAdmin(request, getSession) {
         currentLogo = script?.logo ?? "";
         fields.invertInDark.checked = Boolean(script?.invertInDark);
         syncCapabilityFields();
+        syncCodeStats();
         renderLogoPreview();
         $("delete").hidden = !script;
         setMessage("form-message", "");
@@ -211,24 +250,32 @@ export function setupCallScriptsAdmin(request, getSession) {
     function renderList() {
         const list = $("list");
         const visible = filteredItems();
+        $("count-badge").textContent = `${visible.length} / ${items.length} 个`;
+        renderSummary();
         if (!visible.length) {
             list.replaceChildren();
             setMessage("list-message", items.length ? "没有匹配的云端脚本。" : "暂无云端脚本，点击「新增脚本」开始创建。");
             return;
         }
-        setMessage("list-message", `共 ${visible.length} 个脚本`);
+        setMessage("list-message", "");
         list.replaceChildren(...visible.map((item) => {
             const button = document.createElement("button");
             button.type = "button";
-            button.className = "feedback-list-item";
+            button.className = "script-card";
             button.setAttribute("aria-pressed", String(item.id === selectedId));
+
             const top = node("div", "", "feedback-list-top");
-            top.append(
-                node("strong", item.name),
-                node("span", `${capabilityLabels[item.capability] ?? item.capability} · ${formatTime(item.updatedAt)}`, "feedback-list-meta"),
-            );
-            const excerpt = node("div", item.description || "暂无说明", "feedback-list-excerpt");
-            button.append(top, excerpt);
+            const title = node("strong", item.name, "prompt-card-title");
+            const capTag = document.createElement("span");
+            capTag.className = "plat-tag";
+            const dot = document.createElement("span");
+            dot.className = `plat-dot ${capabilityDots[item.capability] ?? ""}`;
+            capTag.append(dot, capabilityLabels[item.capability] ?? item.capability);
+            top.append(title, capTag);
+
+            const excerpt = node("div", item.description || "暂无说明", "prompt-card-excerpt cell-mono");
+            const foot = node("small", `更新于 ${formatTime(item.updatedAt) || "—"}`, "hint");
+            button.append(top, excerpt, foot);
             button.addEventListener("click", () => fillForm(item));
             return button;
         }));
@@ -256,18 +303,31 @@ export function setupCallScriptsAdmin(request, getSession) {
     }
 
     $("refresh").addEventListener("click", () => void load());
+    $("copy-id").addEventListener("click", () => void copyText(selectedId, "脚本 ID"));
     $("new").addEventListener("click", () => {
         fillForm(null);
         fields.name.focus();
     });
     $("filter-capability").addEventListener("change", renderList);
     $("filter-search").addEventListener("input", renderList);
+    for (const chip of document.querySelectorAll("[data-script-filter]")) {
+        chip.addEventListener("click", () => {
+            $("filter-capability").value = chip.dataset.scriptFilter;
+            for (const other of document.querySelectorAll("[data-script-filter]")) {
+                other.setAttribute("aria-pressed", String(other === chip));
+            }
+            renderList();
+        });
+    }
     fields.capability.addEventListener("change", syncCapabilityFields);
+    fields.source.addEventListener("input", syncCodeStats);
+    $("copy-source").addEventListener("click", () => void copyText(fields.source.value, "脚本源码"));
 
     $("fill-template").addEventListener("click", () => {
         const template = scriptTemplates[fields.capability.value] ?? scriptTemplates.image;
         if (fields.source.value.trim() && !window.confirm("确定用该类型的示例模板替换当前源码吗？")) return;
         fields.source.value = template;
+        syncCodeStats();
         fields.source.focus();
     });
 
@@ -329,7 +389,9 @@ export function setupCallScriptsAdmin(request, getSession) {
             }, active);
             if (getSession() !== active) return;
             await load(saved.id);
-            setMessage("form-message", selectedId ? "脚本已保存，客户端可拉取最新更新。" : "脚本已创建，客户端可按需下载使用。");
+            const okText = selectedId ? "脚本已保存，客户端可拉取最新更新。" : "脚本已创建，客户端可按需下载使用。";
+            setMessage("form-message", okText);
+            showToast(okText, "ok");
         } catch (error) {
             if (getSession() === active) setMessage("form-message", error.message, true);
         } finally {
@@ -356,6 +418,7 @@ export function setupCallScriptsAdmin(request, getSession) {
             fillForm(null);
             await load(null);
             setMessage("form-message", `已删除脚本「${label}」。`);
+            showToast(`已删除脚本「${label}」`, "ok");
         } catch (error) {
             if (getSession() === active) setMessage("form-message", error.message, true);
         } finally {
@@ -383,9 +446,13 @@ export function setupCallScriptsAdmin(request, getSession) {
         $("logo-clear").hidden = true;
         $("invert-toggle").hidden = true;
         $("delete").hidden = true;
+        $("copy-id").hidden = true;
         $("editor-heading").textContent = "新增脚本";
         $("editor-id").textContent = "保存后将生成唯一标识并立即可供客户端下载。";
+        $("count-badge").textContent = "0 个";
+        document.getElementById("scripts-summary")?.replaceChildren();
         syncCapabilityFields();
+        syncCodeStats();
         setMessage("list-message", "");
         setMessage("form-message", "");
     }

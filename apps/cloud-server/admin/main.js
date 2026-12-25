@@ -4,9 +4,11 @@ import { setupFeedbackAdmin } from "./feedback.js";
 import { setupPromptAdmin } from "./prompts.js";
 import { setupUsersAdmin } from "./users.js";
 import { setupPools } from "./pools.js";
+import { bindDialogDismiss, closeDialog, copyText, createMeter, openDialog, setBreadcrumb, setupThemeToggle, showToast } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
-const platformNames = { web: "Web", android: "Android", harmony: "鸿蒙", cli: "CLI", desktop: "桌面版" };
+const platformNames = { web: "Web", desktop: "桌面版", android: "Android", harmony: "鸿蒙", cli: "CLI" };
+const platformColors = { web: "#5b53eb", desktop: "#0ea5e9", android: "#10b981", harmony: "#f43f5e", cli: "#f59e0b" };
 const channelNames = { stable: "正式", preview: "预览" };
 const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const numbers = new Intl.NumberFormat("zh-CN");
@@ -25,6 +27,15 @@ let syncRequest;
 let pluginRequest;
 let currentReleases = [];
 let observedBuilds = [];
+let lastUsageRows = [];
+let lastUsageSummary = [];
+let lastUsageDays = 1;
+let usagePlatformFilter = "all";
+let lastSyncLocation = "";
+let activeReleaseChannel = "stable";
+let lastPluginsData = null;
+let pluginFilter = "all";
+const releaseDrawer = $("release-drawer");
 const pendingPluginVisibility = new Set();
 const pendingPluginVersion = new Set();
 const announcementAdmin = setupAnnouncementAdmin(request, () => session);
@@ -34,9 +45,13 @@ const promptAdmin = setupPromptAdmin(request, () => session);
 const usersAdmin = setupUsersAdmin(request, () => session);
 const poolsAdmin = setupPools(request, () => session);
 
-function status(target, text, error = false) {
-    $(target).textContent = text;
-    $(target).toggleAttribute("data-error", error);
+function status(target, text, error = false, toast = false) {
+    const node = $(target);
+    if (node) {
+        node.textContent = text;
+        node.toggleAttribute("data-error", error);
+    }
+    if (toast && text) showToast(text, error ? "error" : "ok");
 }
 
 function element(tag, text) {
@@ -69,10 +84,20 @@ function screen(name) {
     setNavOpen(false);
     for (const item of document.querySelectorAll("[data-screen]")) {
         $(item.dataset.screen).hidden = item.dataset.screen !== name;
-        if (item.dataset.screen === name) item.setAttribute("aria-current", "page");
-        else item.removeAttribute("aria-current");
+        if (item.dataset.screen === name) {
+            item.setAttribute("aria-current", "page");
+            setBreadcrumb(item.dataset.group || "控制台", item.textContent.trim());
+        } else {
+            item.removeAttribute("aria-current");
+        }
     }
-    $(`${name}-title`).focus();
+    const heading = $(`${name}-title`);
+    // 切换页面时保持无障碍焦点，避免程序性聚焦触发标题外框。
+    try {
+        heading.focus({ focusVisible: false });
+    } catch {
+        heading.focus();
+    }
 }
 
 function logout(message = "") {
@@ -92,12 +117,26 @@ function logout(message = "") {
     $("release-reference").replaceChildren();
     currentReleases = [];
     observedBuilds = [];
+    lastUsageRows = [];
+    lastUsageSummary = [];
+    lastSyncLocation = "";
+    activeReleaseChannel = "stable";
+    closeDialog(releaseDrawer);
+    $("usage-trend-chart").replaceChildren();
+    $("usage-platform-ranks").replaceChildren();
+    $("usage-row-count").textContent = "0 条";
     $("sync-summary").replaceChildren();
     $("sync-storage-info").textContent = "";
+    $("usage-version-filter").value = "";
     releaseForm.reset();
     syncForm.reset();
     pluginUpload.reset();
     $("plugin-rows").replaceChildren();
+    $("plugins-summary")?.replaceChildren();
+    $("plugin-count-badge").textContent = "0 个";
+    $("plugin-search-input").value = "";
+    lastPluginsData = null;
+    pluginFilter = "all";
     $("plugin-index-url").value = "";
     status("plugins-status", "");
     status("plugin-list-message", "");
@@ -128,23 +167,331 @@ async function request(path, options = {}, active = session, responseType = "jso
     return responseType === "blob" ? response.blob() : response.json();
 }
 
-function renderUsage(rows, days) {
-    const totals = Object.fromEntries(Object.keys(platformNames).map((name) => [name, 0n]));
-    for (const row of rows) totals[row.platform] += BigInt(row.installs);
-    $("platforms").replaceChildren(...Object.entries(platformNames).map(([platform, name]) => {
-        const card = document.createElement("article");
-        card.append(element("h2", name), element("strong", numbers.format(totals[platform])), element("small", days === 1 ? "当日活跃安装" : "每日活跃安装数之和"));
-        return card;
-    }));
+function formatDayOffset(offsetDays) {
+    const target = new Date(Date.now() + offsetDays * 86400000);
+    return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(target);
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs = {}) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+}
+
+function setUsagePlatformFilter(next) {
+    usagePlatformFilter = next;
+    for (const chip of document.querySelectorAll("[data-usage-platform]")) {
+        chip.setAttribute("aria-pressed", String(chip.dataset.usagePlatform === next));
+    }
+    for (const row of $("usage-platform-ranks").querySelectorAll(".usage-rank-row")) {
+        row.setAttribute("aria-pressed", String(row.dataset.rankPlatform === next));
+    }
+    renderUsageTable();
+}
+
+function renderUsageTable() {
+    const total = lastUsageRows.reduce((sum, row) => sum + BigInt(row.installs), 0n);
+    const keyword = $("usage-version-filter").value.trim().toLowerCase();
+    const filtered = lastUsageRows.filter((row) => {
+        if (usagePlatformFilter !== "all" && row.platform !== usagePlatformFilter) return false;
+        if (keyword && !String(row.version).toLowerCase().includes(keyword)) return false;
+        return true;
+    });
+    $("usage-row-count").textContent = `${filtered.length} 条`;
+
     const body = document.createDocumentFragment();
-    for (const row of rows) {
+    for (const row of filtered) {
         const line = document.createElement("tr");
-        const values = [row.day, platformNames[row.platform], row.version, row.cloudEnabled ? "已启用" : "未启用", numbers.format(BigInt(row.installs))];
-        line.append(...values.map((value) => element("td", value)));
+        const count = BigInt(row.installs);
+        const pct = total > 0n ? Number((count * 1000n) / total) / 10 : 0;
+
+        const dayCell = element("td", row.day);
+        dayCell.className = "cell-mono";
+
+        const platformCell = document.createElement("td");
+        const platformTag = document.createElement("span");
+        platformTag.className = "plat-tag";
+        const dot = document.createElement("span");
+        dot.className = `plat-dot plat-dot-${row.platform}`;
+        platformTag.append(dot, platformNames[row.platform] ?? row.platform);
+        platformCell.append(platformTag);
+
+        const versionCell = element("td", row.version);
+        versionCell.className = "cell-mono";
+
+        const syncCell = document.createElement("td");
+        const syncBadge = element("span", row.cloudEnabled ? "已启用" : "未启用");
+        syncBadge.className = row.cloudEnabled ? "badge badge-ok" : "badge badge-muted";
+        syncCell.append(syncBadge);
+
+        const shareCell = document.createElement("td");
+        const shareWrap = document.createElement("div");
+        shareWrap.className = "quota-meter-wrap";
+        shareWrap.append(element("small", `${pct.toFixed(1)}%`), createMeter(pct, 100, row.platform));
+        shareCell.append(shareWrap);
+
+        const installsCell = element("td", numbers.format(count));
+        installsCell.className = "cell-num";
+        line.append(dayCell, platformCell, versionCell, syncCell, shareCell, installsCell);
         body.append(line);
     }
     $("usage-rows").replaceChildren(body);
-    status("usage-message", rows.length ? "" : "所选日期暂无使用记录。");
+    if (!lastUsageRows.length) status("usage-message", "所选日期暂无使用记录。");
+    else if (!filtered.length) status("usage-message", "没有符合筛选条件的版本明细。");
+    else status("usage-message", "");
+}
+
+function renderUsageChart(rows, totals, days) {
+    const stage = $("usage-trend-chart");
+    const dayMap = new Map();
+    for (const row of rows) {
+        dayMap.set(row.day, (dayMap.get(row.day) ?? 0) + Number(row.installs));
+    }
+    const dayEntries = [...dayMap.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const useDaily = days > 1 && dayEntries.length > 1;
+
+    let series;
+    if (useDaily) {
+        series = dayEntries.map(([dayStr, val]) => ({
+            label: dayStr.slice(5),
+            full: dayStr,
+            value: val,
+            color: "#5b53eb",
+        }));
+        const sum = series.reduce((s, item) => s + item.value, 0);
+        const peak = series.reduce((best, item) => (item.value > best.value ? item : best), series[0]);
+        $("usage-chart-title").textContent = "每日活跃趋势";
+        $("usage-chart-subtitle").textContent = `日均 ${numbers.format(Math.round(sum / series.length))} 人次 · 峰值 ${peak.full}（${numbers.format(peak.value)}）`;
+        $("usage-chart-badge").textContent = `${series.length} 天`;
+    } else {
+        series = Object.entries(platformNames).map(([platform, name]) => ({
+            label: name,
+            full: name,
+            value: Number(totals[platform] ?? 0n),
+            color: platformColors[platform],
+        }));
+        $("usage-chart-title").textContent = "各平台活跃对比";
+        $("usage-chart-subtitle").textContent = "单日视图自动切换为五端对比";
+        $("usage-chart-badge").textContent = "按平台";
+    }
+
+    const maxVal = Math.max(1, ...series.map((s) => s.value));
+    if (maxVal === 1 && series.every((s) => s.value === 0)) {
+        stage.replaceChildren(element("p", "所选区间暂无可绘制的数据。"));
+        stage.firstChild.className = "hint";
+        return;
+    }
+
+    const w = 640;
+    const h = 236;
+    const padL = 36;
+    const padR = 16;
+    const padT = 24;
+    const padB = 34;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, class: "usage-bar-svg" });
+
+    // 横向参考线与刻度
+    for (let i = 0; i <= 4; i++) {
+        const y = padT + (plotH * i) / 4;
+        const tick = Math.round(maxVal * (1 - i / 4));
+        svg.append(svgEl("line", { x1: padL, y1: y, x2: w - padR, y2: y, class: "usage-grid-line" }));
+        const label = svgEl("text", { x: padL - 8, y: y + 4, "text-anchor": "end", class: "usage-axis-label" });
+        label.textContent = String(tick);
+        svg.append(label);
+    }
+
+    const slot = plotW / series.length;
+    const barW = Math.min(48, Math.max(12, slot * 0.56));
+    const showAllLabels = series.length <= 10;
+
+    series.forEach((item, index) => {
+        const cx = padL + slot * index + slot / 2;
+        const barH = item.value > 0 ? Math.max(4, (item.value / maxVal) * plotH) : 0;
+        const x = cx - barW / 2;
+        const y = padT + plotH - barH;
+        const g = svgEl("g", { class: "usage-bar-group" });
+        const tip = svgEl("title");
+        tip.textContent = `${item.full}：${numbers.format(item.value)} 人次`;
+        g.append(tip);
+
+        if (barH > 0) {
+            g.append(svgEl("rect", {
+                x, y, width: barW, height: barH, rx: 5,
+                fill: item.color, class: "usage-bar-rect",
+            }));
+        }
+        if (showAllLabels || item.value === maxVal || index === 0 || index === series.length - 1) {
+            const valText = svgEl("text", { x: cx, y: Math.max(14, y - 6), "text-anchor": "middle", class: "usage-bar-value" });
+            valText.textContent = numbers.format(item.value);
+            g.append(valText);
+        }
+        if (showAllLabels || index % Math.ceil(series.length / 8) === 0 || index === series.length - 1) {
+            const xText = svgEl("text", { x: cx, y: h - 10, "text-anchor": "middle", class: "usage-axis-label" });
+            xText.textContent = item.label;
+            g.append(xText);
+        }
+        svg.append(g);
+    });
+
+    stage.replaceChildren(svg);
+}
+
+function renderUsage(rows, days, summaryRows = lastUsageSummary) {
+    lastUsageRows = rows;
+    lastUsageDays = days;
+    lastUsageSummary = Array.isArray(summaryRows) ? summaryRows : [];
+
+    const totals = Object.fromEntries(Object.keys(platformNames).map((name) => [name, 0n]));
+    const lifetime = Object.fromEntries(Object.keys(platformNames).map((name) => [name, 0n]));
+    let grandTotal = 0n;
+    let cloudOn = 0n;
+    let cloudOff = 0n;
+
+    for (const row of rows) {
+        const value = BigInt(row.installs);
+        if (row.platform in totals) totals[row.platform] += value;
+        grandTotal += value;
+        if (row.cloudEnabled) cloudOn += value;
+        else cloudOff += value;
+    }
+
+    let grandLifetime = 0n;
+    for (const item of lastUsageSummary) {
+        const total = BigInt(item.total ?? 0);
+        if (item.platform in lifetime) lifetime[item.platform] += total;
+        grandLifetime += total;
+    }
+    if (grandLifetime === 0n && grandTotal > 0n) {
+        grandLifetime = grandTotal;
+        for (const p of Object.keys(platformNames)) lifetime[p] = totals[p];
+    }
+
+    // 1. 主 KPI 英雄卡：全站区间活跃 + 全设备历史累计人次
+    const heroCard = document.createElement("article");
+    heroCard.className = "usage-hero-card";
+    const heroTop = document.createElement("div");
+    heroTop.className = "usage-hero-top";
+    heroTop.append(element("h2", days === 1 ? "当日全平台活跃" : "区间全平台活跃"), element("span", days === 1 ? "今日" : "累计"));
+    heroTop.lastChild.className = "usage-hero-pill";
+    const heroVal = element("strong", numbers.format(grandTotal));
+    heroVal.className = "usage-hero-value";
+    const heroFoot = document.createElement("div");
+    heroFoot.className = "usage-hero-foot";
+    const lifeSpan = document.createElement("span");
+    lifeSpan.append("全部设备历史累计 ", element("b", `${numbers.format(grandLifetime)} 人次`));
+    heroFoot.append(lifeSpan, element("span", "按日去重累加"));
+    heroCard.append(heroTop, heroVal, heroFoot);
+
+    // 2. 云同步启用率环形图卡片
+    const syncRate = grandTotal > 0n ? Number((cloudOn * 1000n) / grandTotal) / 10 : 0;
+    const radius = 34;
+    const circumference = 2 * Math.PI * radius;
+    const dash = (circumference * syncRate) / 100;
+    const donutSvg = svgEl("svg", { viewBox: "0 0 84 84", class: "usage-donut-svg" });
+    donutSvg.append(svgEl("circle", { cx: 42, cy: 42, r: radius, "stroke-width": 9, class: "usage-donut-track" }));
+    donutSvg.append(svgEl("circle", {
+        cx: 42, cy: 42, r: radius, "stroke-width": 9,
+        "stroke-dasharray": `${dash.toFixed(2)} ${circumference.toFixed(2)}`,
+        class: "usage-donut-fill",
+    }));
+    const donutWrap = document.createElement("div");
+    donutWrap.className = "usage-donut-wrap";
+    const donutLabel = element("span", `${Math.round(syncRate)}%`);
+    donutLabel.className = "usage-donut-label";
+    donutWrap.append(donutSvg, donutLabel);
+
+    const syncStats = document.createElement("div");
+    syncStats.className = "usage-sync-stats";
+    for (const [dotClass, label, count] of [["plat-dot-ok", "已启用云同步", cloudOn], ["plat-dot-muted", "未启用云同步", cloudOff]]) {
+        const line = document.createElement("div");
+        line.className = "usage-legend-line";
+        const key = document.createElement("span");
+        key.className = "usage-legend-key";
+        const dot = document.createElement("span");
+        dot.className = `plat-dot ${dotClass}`;
+        key.append(dot, label);
+        line.append(key, element("b", numbers.format(count)));
+        syncStats.append(line);
+    }
+    const syncBody = document.createElement("div");
+    syncBody.className = "usage-sync-body";
+    syncBody.append(donutWrap, syncStats);
+    const syncCard = document.createElement("article");
+    syncCard.className = "usage-kpi-card";
+    syncCard.append(element("h2", "云同步启用率"), syncBody);
+
+    // 3. 平台分布堆叠条总览卡片
+    const distCard = document.createElement("article");
+    distCard.className = "usage-kpi-card";
+    const distHead = document.createElement("div");
+    distHead.className = "kpi-top";
+    const distLife = element("span", `总累计 ${numbers.format(grandLifetime)}`);
+    distLife.className = "hint";
+    distHead.append(element("h2", "平台分布总览"), distLife);
+
+    const stackSvg = svgEl("svg", { viewBox: "0 0 300 14", preserveAspectRatio: "none", class: "usage-stacked-svg" });
+    let offset = 0;
+    const legend = document.createElement("div");
+    legend.className = "usage-legend-grid";
+    for (const [platform, name] of Object.entries(platformNames)) {
+        const val = totals[platform];
+        const pct = grandTotal > 0n ? Number((val * 1000n) / grandTotal) / 10 : 0;
+        const segW = (pct / 100) * 300;
+        if (segW > 0) {
+            stackSvg.append(svgEl("rect", { x: offset, y: 0, width: segW, height: 14, fill: platformColors[platform] }));
+            offset += segW;
+        }
+        const line = document.createElement("div");
+        line.className = "usage-legend-line";
+        const key = document.createElement("span");
+        key.className = "usage-legend-key";
+        const dot = document.createElement("span");
+        dot.className = `plat-dot plat-dot-${platform}`;
+        key.append(dot, name);
+        line.append(key, element("b", `${pct.toFixed(0)}%`));
+        legend.append(line);
+    }
+    distCard.append(distHead, stackSvg, legend);
+
+    $("platforms").replaceChildren(heroCard, syncCard, distCard);
+
+    // 4. 趋势 / 对比柱状图
+    renderUsageChart(rows, totals, days);
+
+    // 5. 各端活跃 + 历史累计交互排行列表
+    const rankEntries = Object.entries(platformNames).sort((a, b) => Number(totals[b[0]] - totals[a[0]]) || Number(lifetime[b[0]] - lifetime[a[0]]));
+    $("usage-platform-ranks").replaceChildren(...rankEntries.map(([platform, name]) => {
+        const count = totals[platform];
+        const totalAll = lifetime[platform];
+        const pct = grandTotal > 0n ? Number((count * 1000n) / grandTotal) / 10 : 0;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "usage-rank-row";
+        row.dataset.rankPlatform = platform;
+        row.setAttribute("aria-pressed", String(usagePlatformFilter === platform));
+        row.addEventListener("click", () => {
+            setUsagePlatformFilter(usagePlatformFilter === platform ? "all" : platform);
+        });
+        const head = document.createElement("div");
+        head.className = "usage-rank-head";
+        const nameWrap = document.createElement("span");
+        nameWrap.className = "usage-rank-name";
+        const dot = document.createElement("span");
+        dot.className = `plat-dot plat-dot-${platform}`;
+        nameWrap.append(dot, name);
+
+        const nums = document.createElement("span");
+        nums.className = "usage-rank-nums";
+        nums.append(element("strong", numbers.format(count)), element("small", `累计 ${numbers.format(totalAll)}`));
+        head.append(nameWrap, nums);
+        row.append(head, createMeter(pct, 100, platform));
+        return row;
+    }));
+
+    renderUsageTable();
 }
 
 async function loadUsage() {
@@ -157,8 +504,11 @@ async function loadUsage() {
     }
     status("usage-message", "正在查询…");
     try {
-        const rows = await request(`usage?${new URLSearchParams({ from, through })}`);
-        if (session === active && usageRequest === current) renderUsage(rows, from === through ? 1 : 2);
+        const [rows, summaryRows] = await Promise.all([
+            request(`usage?${new URLSearchParams({ from, through })}`),
+            request("usage/summary").catch(() => lastUsageSummary),
+        ]);
+        if (session === active && usageRequest === current) renderUsage(rows, from === through ? 1 : 2, summaryRows);
     } catch (error) {
         if (session === active && usageRequest === current) status("usage-message", error.message, true);
     }
@@ -189,22 +539,48 @@ function fillReleaseForm(release) {
     updateReleaseFields();
 }
 
-function applyObservedBuild(item) {
-    const channel = item.channel || releaseFields.channel.value || "stable";
-    const existing = findCurrentRelease(item.platform, channel);
-    if (existing) fillReleaseForm(existing);
-    else {
+function isBuildMismatch(platform, published, observed) {
+    if (!published || !observed) return false;
+    return Boolean(
+        (platform === "web" && observed.buildId && published.buildId !== observed.buildId)
+        || ((platform === "android" || platform === "harmony") && observed.versionCode && published.versionCode !== observed.versionCode),
+    );
+}
+
+function openReleaseDrawer({ platform = "web", channel = activeReleaseChannel, release, observed, mode = "new" } = {}) {
+    if (release) {
+        fillReleaseForm(release);
+    } else {
         releaseForm.reset();
-        releaseFields.platform.value = item.platform;
+        releaseFields.platform.value = platform;
         releaseFields.channel.value = channel;
         updateReleaseFields();
     }
-    releaseFields.version.value = item.version;
-    if (item.platform === "web" && item.buildId) releaseFields.buildId.value = item.buildId;
-    if ((item.platform === "android" || item.platform === "harmony") && item.versionCode) releaseFields.versionCode.value = item.versionCode;
+    if (observed) {
+        releaseFields.version.value = observed.version;
+        if (platform === "web" && observed.buildId) releaseFields.buildId.value = observed.buildId;
+        if ((platform === "android" || platform === "harmony") && observed.versionCode) releaseFields.versionCode.value = observed.versionCode;
+        status("release-message", "已带入线上实测版本与标识，请核对更新说明后发布。");
+    } else {
+        status("release-message", "");
+    }
+    const titleEl = $("release-drawer-title");
+    if (titleEl) {
+        titleEl.textContent = mode === "edit" ? `更新 ${platformNames[platform]} 版本`
+            : mode === "sync" ? `同步线上 ${platformNames[platform]} 标识`
+            : "发布新版本";
+    }
     updateReleaseReference();
-    status("release-message", "已填入线上实测版本与标识，请核对更新说明后发布。");
-    (item.platform === "web" ? releaseFields.buildId : item.platform === "android" || item.platform === "harmony" ? releaseFields.versionCode : releaseFields.version).focus();
+    openDialog(releaseDrawer);
+    (observed
+        ? (platform === "web" ? releaseFields.buildId : platform === "android" || platform === "harmony" ? releaseFields.versionCode : releaseFields.version)
+        : releaseFields.version).focus();
+}
+
+function applyObservedBuild(item) {
+    const channel = item.channel || activeReleaseChannel || "stable";
+    const existing = findCurrentRelease(item.platform, channel);
+    openReleaseDrawer({ platform: item.platform, channel, release: existing, observed: item, mode: "sync" });
 }
 
 function updateReleaseReference() {
@@ -212,6 +588,8 @@ function updateReleaseReference() {
     if (!container) return;
     const platform = releaseFields.platform.value;
     const channel = releaseFields.channel.value;
+    const badge = $("release-drawer-badge");
+    if (badge) badge.textContent = `${platformNames[platform]} · ${channelNames[channel]}`;
     const published = findCurrentRelease(platform, channel);
     const observed = findLatestObservedBuild(platform, channel);
     $("release-withdraw").hidden = !published;
@@ -232,12 +610,7 @@ function updateReleaseReference() {
         observedRow.className = "release-reference-row";
         const ident = releaseIdentifierText(observed);
         const seenAt = observed.lastSeenAt ? new Date(observed.lastSeenAt).toLocaleString("zh-CN") : "";
-        const mismatch = Boolean(
-            published && (
-                (platform === "web" && observed.buildId && published.buildId !== observed.buildId)
-                || ((platform === "android" || platform === "harmony") && observed.versionCode && published.versionCode !== observed.versionCode)
-            ),
-        );
+        const mismatch = isBuildMismatch(platform, published, observed);
         const summary = element(
             "span",
             `线上实测运行：v${observed.version}${ident ? ` · ${ident}` : ""}${seenAt ? `（${seenAt}）` : ""}${mismatch ? " · 与当前发布不一致" : ""}`,
@@ -246,7 +619,13 @@ function updateReleaseReference() {
         const apply = element("button", "填入线上标识");
         apply.type = "button";
         apply.className = "secondary release-reference-btn";
-        apply.addEventListener("click", () => applyObservedBuild({ ...observed, channel: observed.channel || channel }));
+        apply.addEventListener("click", () => {
+            releaseFields.version.value = observed.version;
+            if (platform === "web" && observed.buildId) releaseFields.buildId.value = observed.buildId;
+            if ((platform === "android" || platform === "harmony") && observed.versionCode) releaseFields.versionCode.value = observed.versionCode;
+            updateReleaseReference();
+            status("release-message", "已填入线上实测标识，请核对更新说明后发布。");
+        });
         observedRow.append(summary, apply);
         rows.push(observedRow);
     }
@@ -270,53 +649,216 @@ function updateReleaseFields() {
     updateReleaseReference();
 }
 
+async function withdrawRelease(platform, channel) {
+    const active = session;
+    if (!active) return;
+    const published = findCurrentRelease(platform, channel);
+    if (!published) return;
+    const ident = releaseIdentifierText(published);
+    const label = `${platformNames[platform]}（${channelNames[channel]}）v${published.version}${ident ? ` · ${ident}` : ""}`;
+    if (!window.confirm(`确认撤回「${label}」的线上发布？\n撤回后客户端将不再提示此更新，且可重新发布更低版本代码。`)) return;
+    const withdrawButton = $("release-withdraw");
+    const submitButton = document.querySelector('button[form="release-form"][type="submit"]');
+    withdrawButton.disabled = true;
+    if (submitButton) submitButton.disabled = true;
+    status("release-message", "正在撤回发布…");
+    try {
+        const result = await request(`releases/${encodeURIComponent(platform)}/${encodeURIComponent(channel)}`, { method: "DELETE" }, active);
+        if (session !== active) return;
+        closeDialog(releaseDrawer);
+        await loadReleases();
+        showToast(result.fallback ? "已撤回后台发布，当前已回退到默认清单版本。" : "已撤回发布，客户端将不再提示此更新。", "ok");
+    } catch (error) {
+        if (session === active) status("release-message", error.message, true, true);
+    } finally {
+        withdrawButton.disabled = false;
+        if (submitButton) submitButton.disabled = false;
+    }
+}
+
+function renderReleaseCards() {
+    const container = $("release-list");
+    const stats = $("release-overview-stats");
+    const platforms = Object.keys(platformNames);
+    let publishedCount = 0;
+    let mismatchCount = 0;
+
+    const cards = platforms.map((platform) => {
+        const release = findCurrentRelease(platform, activeReleaseChannel);
+        const observed = findLatestObservedBuild(platform, activeReleaseChannel);
+        const mismatch = isBuildMismatch(platform, release, observed);
+        if (release) publishedCount += 1;
+        if (mismatch) mismatchCount += 1;
+
+        const card = document.createElement("article");
+        card.className = mismatch ? "release-card release-card-warn" : "release-card";
+
+        const head = document.createElement("div");
+        head.className = "release-card-head";
+        const title = document.createElement("span");
+        title.className = "release-card-title";
+        const dot = document.createElement("span");
+        dot.className = `plat-dot plat-dot-${platform}`;
+        title.append(dot, platformNames[platform]);
+
+        const badge = document.createElement("span");
+        if (!release) {
+            badge.className = "badge badge-muted";
+            badge.textContent = "未发布";
+        } else if (mismatch) {
+            badge.className = "badge badge-warn";
+            badge.textContent = "标识不一致";
+        } else if (observed) {
+            badge.className = "badge badge-ok";
+            badge.textContent = "与线上一致";
+        } else {
+            badge.className = "badge badge-accent";
+            badge.textContent = "已发布";
+        }
+        head.append(title, badge);
+
+        const ver = element("div", release ? `v${release.version}` : "暂未发布");
+        ver.className = release ? "release-card-version" : "release-card-version is-empty";
+
+        const meta = document.createElement("div");
+        meta.className = "release-card-meta";
+        if (release) {
+            const ident = releaseIdentifierText(release);
+            meta.append(element("span", ident || `${channelNames[activeReleaseChannel]}渠道`));
+        } else {
+            meta.append(element("span", `${channelNames[activeReleaseChannel]}渠道尚未发布版本`));
+        }
+
+        const changelog = element("p", release?.changelog || (observed ? `线上已检测到实测版本 v${observed.version}，可直接点击下方发布。` : "暂无更新说明。"));
+        changelog.className = "release-card-changelog";
+
+        const foot = document.createElement("div");
+        foot.className = "release-card-foot";
+        const leftActions = document.createElement("div");
+        leftActions.className = "inline-toolbar";
+
+        const primaryBtn = document.createElement("button");
+        primaryBtn.type = "button";
+        primaryBtn.className = release ? "secondary btn-sm" : "primary btn-sm";
+        primaryBtn.textContent = release ? "更新版本" : "立即发布";
+        primaryBtn.addEventListener("click", () => {
+            openReleaseDrawer({ platform, channel: activeReleaseChannel, release, mode: release ? "edit" : "new" });
+        });
+        leftActions.append(primaryBtn);
+
+        if (mismatch && observed) {
+            const syncBtn = document.createElement("button");
+            syncBtn.type = "button";
+            syncBtn.className = "secondary btn-sm";
+            syncBtn.textContent = "同步线上标识";
+            syncBtn.addEventListener("click", () => applyObservedBuild({ ...observed, channel: activeReleaseChannel }));
+            leftActions.append(syncBtn);
+        }
+
+        foot.append(leftActions);
+        if (release) {
+            const withdrawBtn = document.createElement("button");
+            withdrawBtn.type = "button";
+            withdrawBtn.className = "secondary btn-sm danger";
+            withdrawBtn.textContent = "撤回";
+            withdrawBtn.addEventListener("click", () => void withdrawRelease(platform, activeReleaseChannel));
+            foot.append(withdrawBtn);
+        }
+
+        card.append(head, ver, meta);
+        if (mismatch && observed) {
+            const warn = element("div", `线上实测：v${observed.version} · ${releaseIdentifierText(observed)}`);
+            warn.className = "release-card-mismatch";
+            card.append(warn);
+        }
+        card.append(changelog, foot);
+        return card;
+    });
+
+    container.replaceChildren(...cards);
+    if (stats) {
+        const pubTag = element("span", `已发布 ${publishedCount} / ${platforms.length}`);
+        pubTag.className = "tag";
+        const items = [pubTag];
+        if (mismatchCount > 0) {
+            const warnTag = element("span", `${mismatchCount} 端标识不一致`);
+            warnTag.className = "badge badge-warn";
+            items.push(warnTag);
+        }
+        stats.replaceChildren(...items);
+    }
+}
+
 function renderReleases(releases) {
     currentReleases = [...releases].sort((a, b) => Object.keys(platformNames).indexOf(a.platform) - Object.keys(platformNames).indexOf(b.platform) || a.channel.localeCompare(b.channel));
-    $("release-list").replaceChildren(...currentReleases.map((release) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        const name = document.createElement("span");
-        name.append(element("strong", platformNames[release.platform]), element("small", channelNames[release.channel]));
-        const versionBox = document.createElement("span");
-        versionBox.className = "release-version-meta";
-        versionBox.append(element("strong", `v${release.version}`));
-        const ident = releaseIdentifierText(release);
-        if (ident) versionBox.append(element("small", ident));
-        button.append(name, versionBox);
-        button.addEventListener("click", () => {
-            fillReleaseForm(release);
-            status("release-message", "");
-            releaseFields.version.focus();
-        });
-        return button;
-    }));
-    if (!currentReleases.length) $("release-list").append(element("p", "暂无发布。"));
+    renderReleaseCards();
+    renderObservedBuilds(observedBuilds);
     updateReleaseReference();
 }
 
 function renderObservedBuilds(builds) {
     observedBuilds = Array.isArray(builds) ? builds : [];
-    const container = $("observed-build-list");
+    const tbody = $("observed-build-list");
+    const countBadge = $("observed-count-badge");
+    if (countBadge) countBadge.textContent = `${observedBuilds.length} 条`;
+
     if (!observedBuilds.length) {
-        container.replaceChildren(element("p", "暂无客户端上报的实测构建记录，等待客户端连接此云服务后自动展示。"));
+        const tr = document.createElement("tr");
+        const td = element("td", "暂无客户端上报的实测构建记录，等待客户端连接此云服务后自动展示。");
+        td.colSpan = 7;
+        td.className = "hint";
+        tr.append(td);
+        tbody.replaceChildren(tr);
         updateReleaseReference();
         return;
     }
-    container.replaceChildren(...observedBuilds.map((item) => {
-        const row = document.createElement("div");
-        row.className = "observed-build-row";
-        const info = document.createElement("div");
-        info.className = "observed-build-info";
-        const channelText = item.channel ? ` · ${channelNames[item.channel] ?? item.channel}` : "";
-        info.append(element("strong", `${platformNames[item.platform] ?? item.platform}${channelText} · v${item.version}`));
-        const details = [releaseIdentifierText(item), item.lastSeenAt ? new Date(item.lastSeenAt).toLocaleString("zh-CN") : ""].filter(Boolean).join(" · ");
-        if (details) info.append(element("small", details));
-        const button = element("button", "填入");
+
+    tbody.replaceChildren(...observedBuilds.map((item) => {
+        const tr = document.createElement("tr");
+        const channel = item.channel || activeReleaseChannel;
+        const published = findCurrentRelease(item.platform, channel);
+        const mismatch = isBuildMismatch(item.platform, published, item);
+
+        const platCell = document.createElement("td");
+        const platTag = document.createElement("span");
+        platTag.className = "plat-tag";
+        const dot = document.createElement("span");
+        dot.className = `plat-dot plat-dot-${item.platform}`;
+        platTag.append(dot, platformNames[item.platform] ?? item.platform);
+        platCell.append(platTag);
+
+        const chCell = element("td", channelNames[channel] ?? channel);
+        const verCell = element("td", `v${item.version}`);
+        verCell.className = "cell-mono";
+        const identCell = element("td", releaseIdentifierText(item) || "—");
+        identCell.className = "cell-mono";
+        const timeCell = element("td", item.lastSeenAt ? new Date(item.lastSeenAt).toLocaleString("zh-CN") : "—");
+        timeCell.className = "cell-mono";
+
+        const statusCell = document.createElement("td");
+        const badge = document.createElement("span");
+        if (!published) {
+            badge.className = "badge badge-muted";
+            badge.textContent = "尚未发布";
+        } else if (mismatch) {
+            badge.className = "badge badge-warn";
+            badge.textContent = "与发布不一致";
+        } else {
+            badge.className = "badge badge-ok";
+            badge.textContent = "与发布一致";
+        }
+        statusCell.append(badge);
+
+        const actionCell = document.createElement("td");
+        const button = document.createElement("button");
         button.type = "button";
-        button.className = "secondary";
+        button.className = mismatch || !published ? "primary btn-sm" : "secondary btn-sm";
+        button.textContent = published ? "发布此版本" : "立即发布";
         button.addEventListener("click", () => applyObservedBuild(item));
-        row.append(info, button);
-        return row;
+        actionCell.append(button);
+
+        tr.append(platCell, chCell, verCell, identCell, timeCell, statusCell, actionCell);
+        return tr;
     }));
     updateReleaseReference();
 }
@@ -348,19 +890,50 @@ function formatBytes(bytes) {
 
 function renderSync(data) {
     const { config, storage, usage } = data;
-    const cards = [
-        ["服务状态", config.enabled ? "已开启" : "已关闭", `注册${config.registrationEnabled ? "已开放" : "已关闭"} · ${storage.type === "local" ? "本地磁盘" : "私有 S3"}`],
-        ["全站占用", formatBytes(usage.totalBytes), `上限 ${formatBytes(config.totalBytes)} · 素材 ${numbers.format(usage.assets)} 个`],
-        ["账号与工作区", `${numbers.format(usage.accounts)} 账号`, `工作区 ${numbers.format(usage.workspaces)}（协作 ${numbers.format(usage.sharedWorkspaces)}）· 成员 ${numbers.format(usage.members)} · SSE ${numbers.format(usage.sseConnections)}`],
-    ];
-    $("sync-summary").replaceChildren(...cards.map(([title, value, note]) => {
-        const card = document.createElement("article");
-        card.append(element("h2", title), element("strong", value), element("small", note));
-        return card;
-    }));
+    lastSyncLocation = storage.location || "";
+    const ratio = config.totalBytes > 0 ? Math.min(100, (usage.totalBytes / config.totalBytes) * 100) : 0;
+    const tone = ratio >= 90 ? "danger" : ratio >= 75 ? "warn" : "ok";
+
+    const statusCard = document.createElement("article");
+    statusCard.className = "panel sync-status-card";
+    const statusHead = document.createElement("div");
+    statusHead.className = "kpi-top";
+    const stateBadge = element("span", config.enabled ? "运行中" : "已暂停");
+    stateBadge.className = config.enabled ? "badge badge-ok" : "badge badge-muted";
+    statusHead.append(element("h2", "协同服务状态"), stateBadge);
+    const statusNote = element("p", `存储后端：${storage.type === "local" ? "本地磁盘（自签限时链接）" : "私有 S3 对象存储"} · 公开注册${config.registrationEnabled ? "已开放" : "已关闭"}`);
+    statusNote.className = "hint";
+    const liveStats = document.createElement("div");
+    liveStats.className = "sync-stats-row";
+    for (const [label, val] of [["账号", usage.accounts], ["工作区", usage.workspaces], ["协作区", usage.sharedWorkspaces], ["成员", usage.members], ["在线 SSE", usage.sseConnections]]) {
+        const span = document.createElement("span");
+        span.append(`${label} `, element("b", numbers.format(val)));
+        liveStats.append(span);
+    }
+    statusCard.append(statusHead, statusNote, liveStats);
+
+    const capCard = document.createElement("article");
+    capCard.className = "panel sync-capacity-card";
+    const capHead = document.createElement("div");
+    capHead.className = "sync-capacity-head";
+    const capTitle = document.createElement("div");
+    capTitle.append(element("h2", "全站存储容量"), element("strong", formatBytes(usage.totalBytes)));
+    const capPct = element("span", `${ratio.toFixed(1)}%`);
+    capPct.className = `badge badge-${tone}`;
+    capHead.append(capTitle, capPct);
+    const capMeta = document.createElement("div");
+    capMeta.className = "sync-stats-row";
+    const limitSpan = document.createElement("span");
+    limitSpan.append("总上限 ", element("b", formatBytes(config.totalBytes)));
+    const assetSpan = document.createElement("span");
+    assetSpan.append("已存储素材 ", element("b", `${numbers.format(usage.assets)} 个`));
+    capMeta.append(limitSpan, assetSpan);
+    capCard.append(capHead, createMeter(ratio, 100, tone), capMeta);
+
+    $("sync-summary").replaceChildren(statusCard, capCard);
     $("sync-storage-info").textContent = storage.type === "local"
-        ? `当前素材目录：${storage.location}（下载与上传通过云服务自签限时链接传输，账号工作区长期保留直至所有者主动清理）`
-        : `当前 S3 存储位置：${storage.location}`;
+        ? `素材目录：${storage.location}`
+        : `S3 存储位置：${storage.location}`;
     syncFields.enabled.checked = Boolean(config.enabled);
     syncFields.workspaceMiB.value = Math.max(1, Math.round(config.workspaceBytes / MiB));
     syncFields.totalGiB.value = Math.max(1, Math.round(config.totalBytes / GiB));
@@ -406,17 +979,20 @@ function pluginClientsCell(plugin, labels) {
         return input;
     });
     picker.addEventListener("change", () => {
-        save.disabled = inputs.every((input) => input.checked === plugin.supportedClients.includes(input.value));
+        const unchanged = inputs.every((input) => input.checked === plugin.supportedClients.includes(input.value));
+        save.disabled = unchanged;
+        save.classList.toggle("is-dirty", !unchanged);
     });
     save.addEventListener("click", async () => {
         const supportedClients = inputs.filter((input) => input.checked).map((input) => input.value);
         if (!supportedClients.length) {
-            status("plugin-visibility-message", "请至少选择一种客户端。暂停分发可关闭客户端可见。", true);
+            status("plugin-visibility-message", "请至少选择一种客户端。暂停分发可关闭客户端可见。", true, true);
             inputs[0].focus();
             return;
         }
         const active = session;
         save.disabled = true;
+        save.classList.remove("is-dirty");
         inputs.forEach((input) => input.disabled = true);
         try {
             await request("plugins/clients", {
@@ -425,10 +1001,11 @@ function pluginClientsCell(plugin, labels) {
                 body: JSON.stringify({ name: plugin.name, supportedClients }),
             }, active);
             plugin.supportedClients = supportedClients;
-            if (session === active) status("plugin-visibility-message", `已保存「${plugin.title}」支持的客户端。`);
+            if (session === active) status("plugin-visibility-message", `已保存「${plugin.title}」支持的客户端。`, false, true);
         } catch (error) {
             save.disabled = false;
-            if (session === active) status("plugin-visibility-message", error.message, true);
+            save.classList.add("is-dirty");
+            if (session === active) status("plugin-visibility-message", error.message, true, true);
         } finally {
             inputs.forEach((input) => input.disabled = false);
             if (document.activeElement === document.body) inputs[0].focus();
@@ -439,35 +1016,50 @@ function pluginClientsCell(plugin, labels) {
     return cell;
 }
 
-function renderPlugins(data) {
-    $("plugin-index-url").value = new URL(data.indexPath, location.href).href;
-    const lastSync = data.lastSync ? new Date(data.lastSync).toLocaleString("zh-CN") : "";
-    const message = data.syncing ? "正在从 GitHub 同步…"
-        : data.syncError ? `同步失败：${data.syncError}`
-        : lastSync ? `最近同步成功：${lastSync}` : "尚未完成首次同步。";
-    status("plugins-status", message, !data.syncing && Boolean(data.syncError));
-    const list = Array.isArray(data.plugins) ? data.plugins : [];
-    status("plugin-list-message", list.length ? "" : "暂无已发布插件。");
+function renderPluginRows() {
+    if (!lastPluginsData) return;
+    const list = Array.isArray(lastPluginsData.plugins) ? lastPluginsData.plugins : [];
+    const keyword = $("plugin-search-input").value.trim().toLowerCase();
+    const visible = list.filter((plugin) => {
+        if (pluginFilter === "enabled" && !plugin.enabled) return false;
+        if (pluginFilter === "disabled" && plugin.enabled) return false;
+        if (pluginFilter === "upload" && plugin.source !== "upload") return false;
+        if (pluginFilter === "github" && plugin.source === "upload") return false;
+        if (keyword && !`${plugin.title} ${plugin.name}`.toLowerCase().includes(keyword)) return false;
+        return true;
+    });
+    $("plugin-count-badge").textContent = `${visible.length} / ${list.length} 个`;
+    status("plugin-list-message", visible.length ? "" : list.length ? "没有匹配的插件。" : "暂无已发布插件。");
+
     const focusedPlugin = document.activeElement?.dataset.pluginVisibility;
     let focusTarget;
-    const rows = list.map((plugin) => {
+    const rows = visible.map((plugin) => {
         const row = document.createElement("tr");
+        if (!plugin.enabled) row.className = "is-hidden";
 
-        const nameCell = element("td", plugin.title);
-        nameCell.append(document.createElement("br"), element("small", plugin.name));
+        const nameCell = document.createElement("td");
+        const identity = document.createElement("div");
+        identity.className = "plugin-identity";
+        const icon = element("span", (plugin.title || plugin.name || "P").slice(0, 1).toUpperCase());
+        icon.className = plugin.source === "upload" ? "plugin-icon-badge" : "plugin-icon-badge is-github";
+        const nameWrap = document.createElement("div");
+        nameWrap.className = "cell-stack";
+        nameWrap.append(element("strong", plugin.title), element("small", plugin.name));
+        identity.append(icon, nameWrap);
+        nameCell.append(identity);
 
         const currentCell = document.createElement("td");
         const currentWrap = document.createElement("div");
         currentWrap.className = "plugin-current-version";
         const versionBadge = element("span", `v${plugin.activeVersion}`);
-        versionBadge.className = "badge badge-ok";
+        versionBadge.className = plugin.enabled ? "badge badge-ok" : "badge badge-muted";
         currentWrap.append(versionBadge, element("small", `API ${plugin.pluginApi}`));
         currentCell.append(currentWrap);
 
         const switchCell = document.createElement("td");
         if (plugin.versions.length <= 1) {
-            const single = element("span", "仅 1 个版本");
-            single.className = "hint";
+            const single = element("span", "单版本");
+            single.className = "tag";
             switchCell.append(single);
         } else {
             const picker = document.createElement("div");
@@ -478,18 +1070,17 @@ function renderPlugins(data) {
                 const option = document.createElement("option");
                 option.value = item.version;
                 option.selected = item.active;
-                const tag = item.active ? "（当前）" : "";
-                option.textContent = `v${item.version}${tag}`;
+                option.textContent = `v${item.version}${item.active ? "（当前）" : ""}`;
                 select.append(option);
             }
-            const applyButton = element("button", "切换版本");
+            const applyButton = element("button", "切换");
             applyButton.type = "button";
             applyButton.className = "secondary";
             const syncButtonState = () => {
                 const unchanged = select.value === plugin.activeVersion;
                 const busy = pendingPluginVersion.has(plugin.name);
                 applyButton.disabled = unchanged || busy;
-                applyButton.textContent = busy ? "切换中…" : unchanged ? "当前版本" : "切换版本";
+                applyButton.textContent = busy ? "切换中…" : unchanged ? "当前" : "切换";
             };
             select.addEventListener("change", syncButtonState);
             applyButton.addEventListener("click", () => void switchPluginVersion(plugin, select.value, applyButton));
@@ -498,26 +1089,83 @@ function renderPlugins(data) {
             switchCell.append(picker);
         }
 
-        const sourceCell = element("td", plugin.source === "upload" ? "手动上传" : "GitHub");
+        const sourceCell = document.createElement("td");
+        const sourceTag = element("span", plugin.source === "upload" ? "手动上传" : "GitHub");
+        sourceTag.className = plugin.source === "upload" ? "tag tag-accent" : "tag";
+        sourceCell.append(sourceTag);
 
         const visibilityCell = document.createElement("td");
-        const toggleButton = element("button", plugin.enabled ? "已启用" : "已禁用");
+        const toggleButton = document.createElement("button");
         toggleButton.type = "button";
-        toggleButton.className = "secondary";
+        toggleButton.className = "switch-btn";
         toggleButton.dataset.pluginVisibility = plugin.name;
         toggleButton.setAttribute("role", "switch");
         toggleButton.setAttribute("aria-label", `${plugin.title}在客户端可见`);
         toggleButton.setAttribute("aria-checked", String(plugin.enabled));
         if (pendingPluginVisibility.has(plugin.name)) toggleButton.setAttribute("aria-disabled", "true");
+        const track = document.createElement("span");
+        track.className = "switch-btn-track";
+        track.setAttribute("aria-hidden", "true");
+        const thumb = document.createElement("span");
+        thumb.className = "switch-btn-thumb";
+        track.append(thumb);
+        const stateText = element("span", plugin.enabled ? "显示中" : "已隐藏");
+        stateText.className = "switch-btn-label";
+        toggleButton.append(track, stateText);
         toggleButton.addEventListener("click", () => void setPluginVisibility(plugin, toggleButton));
         if (focusedPlugin === plugin.name) focusTarget = toggleButton;
         visibilityCell.append(toggleButton);
 
-        row.append(nameCell, currentCell, switchCell, sourceCell, pluginClientsCell(plugin, data.clientLabels), visibilityCell);
+        row.append(nameCell, currentCell, switchCell, sourceCell, pluginClientsCell(plugin, lastPluginsData.clientLabels), visibilityCell);
         return row;
     });
     $("plugin-rows").replaceChildren(...rows);
     focusTarget?.focus();
+}
+
+function renderPlugins(data) {
+    lastPluginsData = data;
+    $("plugin-index-url").value = new URL(data.indexPath, location.href).href;
+    const lastSync = data.lastSync ? new Date(data.lastSync).toLocaleString("zh-CN") : "";
+    const syncBadge = $("plugins-sync-badge");
+    if (syncBadge) {
+        if (data.syncing) {
+            syncBadge.className = "badge badge-warn";
+            syncBadge.textContent = "正在同步";
+        } else if (data.syncError) {
+            syncBadge.className = "badge badge-danger";
+            syncBadge.textContent = "同步失败";
+        } else if (lastSync) {
+            syncBadge.className = "badge badge-ok";
+            syncBadge.textContent = "同步正常";
+        } else {
+            syncBadge.className = "badge badge-muted";
+            syncBadge.textContent = "未同步";
+        }
+    }
+    const message = data.syncing ? "正在从 GitHub 同步…"
+        : data.syncError ? `同步失败：${data.syncError}`
+        : lastSync ? `最近同步成功：${lastSync}` : "尚未完成首次同步。";
+    status("plugins-status", message, !data.syncing && Boolean(data.syncError));
+
+    const list = Array.isArray(data.plugins) ? data.plugins : [];
+    const enabledCount = list.filter((p) => p.enabled).length;
+    const uploadCount = list.filter((p) => p.source === "upload").length;
+    const githubCount = list.length - uploadCount;
+    const summaryCards = [
+        ["已发布插件", String(list.length), `客户端可见 ${enabledCount} 个`, true],
+        ["显示中", String(enabledCount), list.length - enabledCount ? `${list.length - enabledCount} 个已隐藏` : "全部正常分发", false],
+        ["手动上传", String(uploadCount), ".tgz 本地上传发布", false],
+        ["GitHub 镜像", String(githubCount), "自动定时拉取更新", false],
+    ];
+    $("plugins-summary").replaceChildren(...summaryCards.map(([title, value, note, hero]) => {
+        const card = document.createElement("article");
+        if (hero) card.className = "kpi-hero";
+        card.append(element("h2", title), element("strong", value), element("small", note));
+        return card;
+    }));
+
+    renderPluginRows();
 }
 
 async function switchPluginVersion(plugin, version, button) {
@@ -534,7 +1182,7 @@ async function switchPluginVersion(plugin, version, button) {
             body: JSON.stringify({ name: plugin.name, version }),
         }, active);
         if (session === active) {
-            status("plugin-visibility-message", `「${plugin.title}」已切换为 v${version}，客户端将自动同步该版本。`);
+            status("plugin-visibility-message", `「${plugin.title}」已切换为 v${version}，客户端将自动同步该版本。`, false, true);
             renderPlugins(data);
         }
     } catch (error) {
@@ -558,7 +1206,7 @@ async function setPluginVisibility(release, button) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ name: release.name, enabled }),
         }, active);
-        if (session === active) status("plugin-visibility-message", `${release.title}已${enabled ? "启用" : "禁用"}。`);
+        if (session === active) status("plugin-visibility-message", `${release.title}已${enabled ? "启用" : "禁用"}。`, false, true);
     } catch (error) {
         if (session === active) status("plugin-visibility-message", error.message, true);
     } finally {
@@ -585,8 +1233,49 @@ async function loadPlugins(manual = false) {
     }
 }
 
+setupThemeToggle();
 dates.from.value = dates.through.value = day;
 updateReleaseFields();
+
+// 登录令牌明文显隐切换
+$("token-toggle").addEventListener("click", () => {
+    const input = $("token");
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    $("token-toggle").textContent = show ? "隐藏" : "显示";
+    $("token-toggle").setAttribute("aria-label", show ? "隐藏令牌" : "显示令牌");
+});
+
+// 使用统计快捷日期与明细筛选
+for (const chip of document.querySelectorAll("[data-usage-range]")) {
+    chip.addEventListener("click", () => {
+        const range = Number(chip.dataset.usageRange);
+        for (const other of document.querySelectorAll("[data-usage-range]")) {
+            other.setAttribute("aria-pressed", String(other === chip));
+        }
+        dates.from.value = formatDayOffset(-(range - 1));
+        dates.through.value = formatDayOffset(0);
+        void loadUsage();
+    });
+}
+for (const chip of document.querySelectorAll("[data-usage-platform]")) {
+    chip.addEventListener("click", () => {
+        setUsagePlatformFilter(chip.dataset.usagePlatform);
+    });
+}
+$("usage-version-filter").addEventListener("input", renderUsageTable);
+$("sync-copy-path").addEventListener("click", () => void copyText(lastSyncLocation, "存储路径"));
+$("plugin-copy-url").addEventListener("click", () => void copyText($("plugin-index-url").value, "客户端下载源地址"));
+for (const chip of document.querySelectorAll("[data-plugin-filter]")) {
+    chip.addEventListener("click", () => {
+        pluginFilter = chip.dataset.pluginFilter;
+        for (const other of document.querySelectorAll("[data-plugin-filter]")) {
+            other.setAttribute("aria-pressed", String(other === chip));
+        }
+        renderPluginRows();
+    });
+}
+$("plugin-search-input").addEventListener("input", renderPluginRows);
 $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const token = $("token").value.trim();
@@ -641,7 +1330,7 @@ pluginUpload.addEventListener("submit", async (event) => {
         }, active);
         if (session !== active) return;
         pluginUpload.reset();
-        status("plugin-upload-message", "插件已发布。");
+        status("plugin-upload-message", "插件已发布。", false, true);
         await loadPlugins();
     } catch (error) {
         if (session === active) status("plugin-upload-message", error.message, true);
@@ -679,7 +1368,7 @@ syncForm.addEventListener("submit", async (event) => {
         }, active);
         if (session !== active) return;
         renderSync(updated);
-        status("sync-message", "配置已保存并立即生效。");
+        status("sync-message", "配置已保存并立即生效。", false, true);
     } catch (error) {
         if (session === active) status("sync-message", error.message, true);
     } finally {
@@ -687,42 +1376,28 @@ syncForm.addEventListener("submit", async (event) => {
     }
 });
 $("date-form").addEventListener("submit", (event) => { event.preventDefault(); void loadUsage(); });
+bindDialogDismiss(releaseDrawer);
+$("release-close-x").addEventListener("click", () => closeDialog(releaseDrawer));
+$("release-cancel").addEventListener("click", () => closeDialog(releaseDrawer));
+$("release-new").addEventListener("click", () => openReleaseDrawer({ platform: "web", channel: activeReleaseChannel, mode: "new" }));
+for (const button of document.querySelectorAll("[data-release-channel]")) {
+    button.addEventListener("click", () => {
+        activeReleaseChannel = button.dataset.releaseChannel;
+        for (const other of document.querySelectorAll("[data-release-channel]")) {
+            other.setAttribute("aria-pressed", String(other === button));
+        }
+        renderReleaseCards();
+        renderObservedBuilds(observedBuilds);
+    });
+}
 $("releases-refresh").addEventListener("click", () => {
     status("release-message", "");
     void loadReleases();
 });
 releaseFields.platform.addEventListener("change", updateReleaseFields);
 releaseFields.channel.addEventListener("change", updateReleaseReference);
-$("release-withdraw").addEventListener("click", async () => {
-    const active = session;
-    if (!active) return;
-    const platform = releaseFields.platform.value;
-    const channel = releaseFields.channel.value;
-    const published = findCurrentRelease(platform, channel);
-    if (!published) return;
-    const ident = releaseIdentifierText(published);
-    const label = `${platformNames[platform]}（${channelNames[channel]}）v${published.version}${ident ? ` · ${ident}` : ""}`;
-    if (!window.confirm(`确认撤回「${label}」的线上发布？\n撤回后客户端将不再提示此更新，且可重新发布更低版本代码。`)) return;
-    const withdrawButton = $("release-withdraw");
-    const submitButton = releaseForm.querySelector("button[type=submit]");
-    withdrawButton.disabled = true;
-    submitButton.disabled = true;
-    status("release-message", "正在撤回发布…");
-    try {
-        const result = await request(`releases/${encodeURIComponent(platform)}/${encodeURIComponent(channel)}`, { method: "DELETE" }, active);
-        if (session !== active) return;
-        releaseForm.reset();
-        releaseFields.platform.value = platform;
-        releaseFields.channel.value = channel;
-        updateReleaseFields();
-        await loadReleases();
-        status("release-message", result.fallback ? "已撤回后台发布，当前已回退到默认清单版本。" : "已撤回发布，客户端将不再提示此更新。");
-    } catch (error) {
-        if (session === active) status("release-message", error.message, true);
-    } finally {
-        withdrawButton.disabled = false;
-        submitButton.disabled = false;
-    }
+$("release-withdraw").addEventListener("click", () => {
+    void withdrawRelease(releaseFields.platform.value, releaseFields.channel.value);
 });
 releaseForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -730,18 +1405,23 @@ releaseForm.addEventListener("submit", async (event) => {
     if (release.versionCode) release.versionCode = Number(release.versionCode);
     if (release.sha256) release.sha256 = release.sha256.toLowerCase();
     if ("downloadUrl" in release && !String(release.downloadUrl).trim()) delete release.downloadUrl;
-    const button = releaseForm.querySelector("button[type=submit]");
+    const button = document.querySelector('button[form="release-form"][type="submit"]');
     const active = session;
-    button.disabled = true;
+    if (button) button.disabled = true;
     status("release-message", "正在发布…");
     try {
         await request("releases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(release) }, active);
         if (session !== active) return;
-        status("release-message", "已发布。客户端下次检查更新时可读取此版本。");
+        activeReleaseChannel = release.channel;
+        for (const other of document.querySelectorAll("[data-release-channel]")) {
+            other.setAttribute("aria-pressed", String(other.dataset.releaseChannel === activeReleaseChannel));
+        }
+        closeDialog(releaseDrawer);
         await loadReleases();
+        showToast(`${platformNames[release.platform]} v${release.version} 已发布。`, "ok");
     } catch (error) {
-        if (session === active) status("release-message", error.message, true);
+        if (session === active) status("release-message", error.message, true, true);
     } finally {
-        button.disabled = false;
+        if (button) button.disabled = false;
     }
 });
