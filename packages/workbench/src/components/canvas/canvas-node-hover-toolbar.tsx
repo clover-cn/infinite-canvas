@@ -43,6 +43,8 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
     const top = viewport.y + node.position.y * viewport.k - 14;
     const touchScale = Math.max(2 / 3, Math.min(1, viewport.k));
     const isImage = node.type === CanvasNodeType.Image;
+    const labeled = isImage && preferences.showLabels;
+    const half = "min(21rem, 50% - 0.5rem)";
     const hasImage = isImage && readNodeResource(node, "render")?.kind === "image";
 
     function openImageToolSettings() {
@@ -76,7 +78,8 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
             <div
                 className="absolute z-[70] flex h-12 origin-bottom -translate-x-1/2 -translate-y-full items-center overflow-visible rounded-[18px] border text-[15px] shadow-lg [@media(any-pointer:coarse)]:scale-[var(--canvas-node-toolbar-scale)]"
                 data-node-toolbar={node.id}
-                style={{ left, top: `max(3rem, ${top}px)`, "--canvas-node-toolbar-scale": touchScale, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text } as CSSProperties}
+                data-canvas-no-zoom
+                style={{ left: labeled ? `clamp(${half}, ${left}px, 100% - ${half})` : left, width: labeled ? "min(42rem, 100% - 1rem)" : undefined, top: `max(3rem, ${top}px)`, "--canvas-node-toolbar-scale": touchScale, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text } as CSSProperties}
                 onMouseEnter={() => onKeep(node.id)}
                 onMouseLeave={() => {
                     if (!imageToolSettingsOpen) onLeave();
@@ -84,7 +87,14 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
             >
-                <CanvasToolbarContent target={{ location: "canvas.nodeToolbar", nodeId: node.id }} items={toolbarTools} showLabels={!isImage || preferences.showLabels} />
+                <div key={node.id} className={labeled ? "thin-scrollbar flex h-full w-full touch-pan-x items-center overflow-x-auto overscroll-contain rounded-[inherit]" : "contents"}
+                    onWheel={event => {
+                        if (!labeled) return;
+                        event.stopPropagation();
+                        if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
+                    }}>
+                    <CanvasToolbarContent target={{ location: "canvas.nodeToolbar", nodeId: node.id }} items={toolbarTools} showLabels={!isImage || preferences.showLabels} />
+                </div>
             </div>
             {isImage ? (
                 <ImageToolSettingsModal
