@@ -1,8 +1,15 @@
 import { createPluginNotifier, type PluginContext, type PluginNoticeUnread } from "@infinite-canvas/plugin-sdk";
-import { assets, newBook, pageId, pictureRequest, reading, readScript, replaceRole, scriptPrompt, type Book, type Panel, type Role } from "./book";
+import { assets, newBook, pageId, panel, pictureRequest, reading, readScript, replaceRole, scriptPrompt, validTarget, type Book, type Panel, type Role } from "./book";
 
 type Library = { books: Book[]; active: string };
-type State = Library & { loading: boolean; busy: string; thinkingSince?: number; drawingId: string; unread?: PluginNoticeUnread; error: string; status: string; saving: string };
+type PanelTask = "image" | "audio";
+type State = Library & {
+    loading: boolean; busy: string; unread?: PluginNoticeUnread; error: string; status: string; saving: string;
+    drawing?: { id: string; kind: PanelTask };
+    thinkingSince?: number;
+    reviewId?: string;
+    panelErrors: Record<string, Partial<Record<PanelTask, string>>>;
+};
 type Task = (signal: AbortSignal, report: (message: string) => void) => Promise<void>;
 
 export function dataUrl(file: Blob) {
@@ -24,7 +31,7 @@ export async function decode(file: Blob) {
 
 export function createStudio(ctx: PluginContext) {
     const blank = newBook();
-    let state: State = { books: [blank], active: blank.id, loading: true, busy: "", drawingId: "", error: "", status: "", saving: "" };
+    let state: State = { books: [blank], active: blank.id, loading: true, busy: "", panelErrors: {}, error: "", status: "", saving: "" };
     let pending = Promise.resolve();
     let saved = new Set<string>();
     let task: AbortController | undefined;
@@ -51,7 +58,7 @@ export function createStudio(ctx: PluginContext) {
     }
 
     function save(books: Book[], active: string) {
-        update({ books, active, saving: "保存中", status: "" });
+        update({ books, active, saving: "保存中", status: "", reviewId: undefined });
         pending = pending.then(async () => {
             if (state.books !== books || state.active !== active || ctx.signal.aborted) return;
             try {
@@ -72,6 +79,15 @@ export function createStudio(ctx: PluginContext) {
         return save(state.books.map(b => b.id === state.active ? { ...b, ...patch } : b), state.active);
     }
     function change(id: string, patch: Partial<Panel>) {
+        if (state.panelErrors[id] && (patch.image || patch.audio)) {
+            const panelErrors = { ...state.panelErrors };
+            const remaining = { ...panelErrors[id] };
+            if (patch.image) delete remaining.image;
+            if (patch.audio) delete remaining.audio;
+            if (remaining.image || remaining.audio) panelErrors[id] = remaining;
+            else delete panelErrors[id];
+            update({ panelErrors });
+        }
         return edit({ panels: current().panels.map(p => p.id === id ? { ...p, ...patch } : p) });
     }
     function role(id: string, patch: Partial<Role>) {
@@ -116,14 +132,23 @@ export function createStudio(ctx: PluginContext) {
             if (signal.aborted) update({ status: "已停止，已完成的内容仍保留。" });
             else {
                 const error = err instanceof Error && err.cause instanceof Error ? err.cause : err;
-                update({ error: error instanceof Error ? error.message : "操作失败，请重试。" });
-                if (notify) notifier.notify("error", "漫画与绘本 · " + title + "失败，请查看详情");
+                const message = error instanceof Error && error.message || "操作失败，请重试。";
+                const target = state.drawing;
+                if (target && state.saving !== "保存失败") {
+                    const { id, kind } = target;
+                    update({ panelErrors: { ...state.panelErrors, [id]: { ...state.panelErrors[id], [kind]: message } } });
+                    const number = current().panels.findIndex(p => p.id === id) + 1;
+                    if (notify) notifier.notify("error", "漫画与绘本 · 第 " + number + " 格" + (kind === "image" ? "插画" : "配音") + "失败");
+                } else {
+                    update({ error: message });
+                    if (notify) notifier.notify("error", "漫画与绘本 · " + title + "失败，请查看详情");
+                }
             }
             return false;
         } finally {
             task = undefined;
             end();
-            update({ busy: "", drawingId: "", thinkingSince: undefined });
+            update({ busy: "", drawing: undefined, thinkingSince: undefined });
         }
     }
 
@@ -146,8 +171,16 @@ export function createStudio(ctx: PluginContext) {
         return run("导入", async signal => assign(await put(blob, signal, audio)), false);
     }
 
-    async function plan(signal: AbortSignal) {
-        const book = current();
+    async function plan(signal: AbortSignal, reuse: boolean) {
+        const original = current();
+        // 编剧输入和分镜解析共用同一份素材，避免同名角色重新关联旧立绘。
+        const book = original.story.trim() && !reuse
+            ? { ...original, roles: [], panels: original.panels.map(panel) }
+            : original;
+        if (!validTarget(book)) throw new Error("请填写正整数格数。");
+        if (book.fixedCount && book.panels.slice(Number(book.target)).some(p => p.sketch)) {
+            throw new Error("指定格数未覆盖全部参考草图，请增加格数或调整草图顺序。");
+        }
         const refs = book.panels.flatMap(p => p.sketch ? [p.sketch] : []);
         update({ busy: "正在连接 AI 编剧…" });
         const { text } = await ctx.models.generateText({
@@ -178,7 +211,7 @@ export function createStudio(ctx: PluginContext) {
         for (const p of panels) {
             signal.throwIfAborted();
             const book = current();
-            update({ drawingId: p.id });
+            update({ drawing: { id: p.id, kind: "image" } });
             report("绘制第 " + (book.panels.findIndex(item => item.id === p.id) + 1) + " 格");
             const roles = book.roles.map(r => ({ ...r, portrait: r.portrait || first.get(r.id) || "" }));
             const { prompt, keys } = pictureRequest({ ...book, roles }, p);
@@ -197,7 +230,7 @@ export function createStudio(ctx: PluginContext) {
             const sample = book.sample ? await reference(book.sample) : undefined;
             for (const p of panels) {
                 signal.throwIfAborted();
-                update({ drawingId: p.id });
+                update({ drawing: { id: p.id, kind: "audio" } });
                 report("朗读第 " + (book.panels.indexOf(p) + 1) + " 格");
                 const spoken = reading(p);
                 const { url } = await ctx.models.generateAudio({
@@ -210,7 +243,46 @@ export function createStudio(ctx: PluginContext) {
         });
     }
 
+    // 侧栏和画板共用同一批待绘分镜，已有插画只在明确重绘时替换。
+    function creation() {
+        const book = current();
+        const panels = book.panels;
+        const drawable = panels.filter(p => p.scene.trim() || p.sketch);
+        const missing = drawable.filter(p => !p.image);
+        const drawn = panels.filter(p => p.image).length;
+        const canPlan = validTarget(book) && (!!book.story.trim() || drawable.length > 0);
+        const planned = book.plannedStory != null || drawn > 0 || panels.some(p => p.scene.trim() || p.bubbles.length || p.narration.trim());
+        const modified = book.plannedStory != null && book.story.trim() !== book.plannedStory;
+        const common = { drawn, canPlan, modified, canRedraw: drawable.length === panels.length };
+        if (!planned) {
+            const count = book.fixedCount && validTarget(book) ? book.target : null;
+            return {
+                ...common, kind: "start" as const, label: count ? "一键创作 · " + count + " 格" : "一键创作",
+                hint: "先拆分并保存新稿，确认后再绘制插画。",
+            };
+        }
+        if (drawn === panels.length) return {
+            ...common, kind: "export" as const, label: "导出作品", hint: "插画已完成，可继续编辑分镜、添加配音或导出。",
+        };
+        if (!missing.length) {
+            const index = panels.findIndex(p => !p.image);
+            return {
+                ...common, kind: "edit" as const, label: "编辑第 " + (index + 1) + " 格", panelId: panels[index].id,
+                hint: "先填写画面描述或添加草图，再生成插画。",
+            };
+        }
+        const retry = missing.every(p => state.panelErrors[p.id]?.image);
+        const label = retry ? "重试失败" : drawn ? "继续绘制" : "生成插画";
+        const skipped = panels.length - drawn - missing.length;
+        return {
+            ...common, kind: "draw" as const, label: label + " · " + missing.length + " 格",
+            hint: "沿用当前角色和分镜，仅绘制缺图。" + (skipped ? "跳过 " + skipped + " 格未填写画面描述或草图的分镜。" : ""),
+            execute: () => run("绘制插画", (signal, report) => draw(missing, signal, report)),
+        };
+    }
+
     return {
+        creation,
         getSnapshot: () => state,
         subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
         enter: () => notifier.enter(),
@@ -222,10 +294,12 @@ export function createStudio(ctx: PluginContext) {
             if (!books.length) books.push(newBook());
             return save(books, books[0].id);
         },
-        plan: (auto: boolean) => run(auto ? "创作绘本" : "拆分故事", async (signal, report) => {
-            await plan(signal);
-            if (auto && state.saving !== "保存失败") await draw(current().panels, signal, report);
-        }),
+        dismissReview: () => update({ reviewId: undefined }),
+        async plan(review: boolean, reuse = false) {
+            const ok = await run("拆分故事", signal => plan(signal, reuse));
+            if (ok && review) update({ reviewId: current().id });
+            return ok;
+        },
         draw: (panels: Panel[]) => run("绘制插画", (signal, report) => draw(panels, signal, report)),
         portrait: (r: Role) => run("绘制角色", async signal => {
             const prompt = current().style + "，单人全身立绘，纯色背景，清晰展示造型和配色，无文字。" + r.name + "，" + r.look;

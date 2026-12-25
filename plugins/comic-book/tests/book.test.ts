@@ -2,13 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
 import type { PluginContext, GenerateImageInput, GenerateTextInput, GenerateAudioInput } from "@infinite-canvas/plugin-sdk";
-import { bubble, newBook, pages, panel, pictureRequest, reading, readScript, replaceRole, scriptPrompt } from "../src/lib/book";
+import { bubble, newBook, outline, pages, panel, pictureRequest, reading, readScript, replaceRole, scriptPrompt } from "../src/lib/book";
 import { createStudio } from "../src/lib/studio";
 import { pdf } from "../src/lib/export";
 
 const role = { name: "可可", look: "戴黄帽的白兔" };
 const scene = { scene: "可可翻过山坡", dialogue: ["快看！"], cast: [role.name], narration: "天亮了。" };
-const script = JSON.stringify({ title: "晨光", roles: [role], panels: [scene, scene] });
+const stage = { title: "登山", summary: "可可翻过山坡。", panels: [scene, scene] };
+const script = JSON.stringify({ title: "晨光", roles: [role], stages: [stage] });
 const image = "data:image/png;base64,AA==";
 const audio = "data:audio/wav;base64,AA==";
 Object.assign(globalThis, {
@@ -81,13 +82,131 @@ test("停止后迟到的编剧事件不能恢复提示或替换原稿", async ()
     assert.equal(studio.getSnapshot().books.length, 1);
 });
 
-test("默认六格，换版后按原顺序分页，不遗漏末页", () => {
+test("六格草稿换版后按原顺序分页，不遗漏末页", () => {
     const book = newBook();
     assert.deepEqual(pages(book).map(p => p.length), [6]);
     book.panels.push(panel());
     book.layout = "四格漫画";
     assert.deepEqual(pages(book).map(p => p.length), [4, 3]);
     assert.deepEqual(pages(book).flat(), book.panels);
+});
+
+async function confirmDrawing(studio: ReturnType<typeof createStudio>) {
+    assert.equal(studio.getSnapshot().reviewId, studio.current().id);
+    const step = studio.creation();
+    assert.equal(step.kind, "draw");
+    studio.dismissReview();
+    assert.equal(await step.execute(), true);
+}
+
+test("默认自动节奏拆为多页，保存后等待确认，绘制不再调用编剧", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "聊斋 兰若寺" });
+    assert.equal(studio.current().pacing, "自动");
+    assert.equal(studio.current().fixedCount, false);
+    assert.equal(studio.creation().label, "一键创作");
+    f.models.generateText = async input => {
+        f.text.push(input);
+        return { text: JSON.stringify({ title: "晨光", roles: [role], stages: [
+            { ...stage, panels: Array(6).fill(scene) },
+            { title: "日出", summary: "可可看到日出。", panels: [scene] },
+        ] }) };
+    };
+    assert.equal(await studio.plan(true), true);
+    const book = studio.current();
+    assert.match(f.text[0].prompt, /完整主线/);
+    assert.doesNotMatch(f.text[0].prompt, /严格输出|选取一个连贯片段/);
+    assert.equal(studio.getSnapshot().reviewId, book.id);
+    assert.equal(f.images.length, 0);
+    assert.deepEqual(pages(book).map(p => p.length), [6, 1]);
+    assert.deepEqual(outline(book.panels).map(r => [r.title, r.start, r.end]), [["登山", 1, 6], ["日出", 7, 7]]);
+    const again = f.fresh();
+    await again.load();
+    assert.deepEqual(again.current(), book);
+    studio.dismissReview();
+    assert.equal(studio.getSnapshot().reviewId, undefined);
+    assert.equal(f.images.length, 0);
+    const step = studio.creation();
+    assert.equal(step.kind, "draw");
+    assert.equal(await step.execute(), true);
+    assert.equal(f.text.length, 1);
+    assert.equal(f.images.length, 7);
+    await studio.move(book.panels[6].id, book.panels[1].id);
+    assert.deepEqual(outline(studio.current().panels).map(r => [r.start, r.end]), [[1, 1], [2, 2], [3, 7]]);
+    await studio.edit({ panels: studio.current().panels.filter(p => p.id !== book.panels[6].id) });
+    assert.deepEqual(outline(studio.current().panels).map(r => [r.start, r.end]), [[1, 6]]);
+});
+
+test("四种节奏均不暗示格数，单独拆分不弹确认，空大纲拒绝入库", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    for (const pacing of ["自动", "精简", "标准", "细腻"] as const) {
+        await studio.edit({ pacing, story: "晨光", target: 100 });
+        assert.equal(await studio.plan(false), true);
+        assert.doesNotMatch(f.text.at(-1)!.prompt, /严格输出|\d+\s*格|100/);
+        assert.equal(studio.current().panels.length, 2);
+        assert.equal(studio.getSnapshot().reviewId, undefined);
+    }
+    const book = studio.current();
+    f.models.generateText = async () => ({ text: JSON.stringify({ title: "晨光", roles: [], stages: [] }) });
+    assert.equal(await studio.plan(true), false);
+    assert.equal(studio.current(), book);
+    assert.equal(studio.getSnapshot().reviewId, undefined);
+    assert.equal(f.images.length, 0);
+});
+
+test("指定一百格时先保存十七页，关闭确认不绘制，关闭数量开关后按剧情自由拆分", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "一只老鹰抓小鸡", pacing: "细腻", fixedCount: true, target: 100 });
+    const generate = f.models.generateText;
+    f.models.generateText = async input => {
+        f.text.push(input);
+        return { text: JSON.stringify({ title: "鹰与小鸡", roles: [role], stages: [{ ...stage, panels: Array(100).fill(scene) }] }) };
+    };
+    assert.equal(await studio.plan(true), true);
+    assert.match(f.text[0].prompt, /严格输出 100 格/);
+    assert.match(f.text[0].prompt, /展开人物情绪/);
+    assert.equal(pages(studio.current()).length, 17);
+    assert.equal(studio.getSnapshot().reviewId, studio.current().id);
+    studio.dismissReview();
+    const again = f.fresh();
+    await again.load();
+    assert.equal(again.current().panels.length, 100);
+    assert.equal(again.current().fixedCount, true);
+    assert.equal(again.current().pacing, "细腻");
+    assert.equal(f.text.length, 1);
+    assert.equal(f.images.length, 0);
+    f.models.generateText = generate;
+    await again.edit({ fixedCount: false });
+    assert.equal(await again.plan(true), true);
+    assert.doesNotMatch(f.text[1].prompt, /严格输出|100/);
+    assert.equal(again.current().panels.length, 2);
+    assert.equal(f.images.length, 0);
+});
+
+test("指定格数独立于画板，输入无效不请求，返回数量不符不绘制", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "晨光", fixedCount: true, target: 1.5 });
+    assert.equal(studio.creation().canPlan, false);
+    assert.equal(await studio.plan(true), false);
+    assert.equal(f.text.length, 0);
+    await studio.edit({ target: 8 });
+    assert.equal(await studio.plan(true), false);
+    assert.match(studio.getSnapshot().error, /需要 8 格/);
+    assert.equal(f.images.length, 0);
+    await studio.edit({ target: 2, layout: "单页绘本" });
+    assert.equal(studio.creation().label, "一键创作 · 2 格");
+    assert.equal(await studio.plan(true), true);
+    assert.match(f.text[1].prompt, /严格输出 2 格/);
+    assert.equal(f.images.length, 0);
+    await confirmDrawing(studio);
+    assert.equal(f.text.length, 2);
+    assert.equal(studio.getSnapshot().reviewId, undefined);
+    assert.equal(f.images.length, 2);
+    assert.equal(pages(studio.current()).length, 2);
 });
 
 test("角色按名字沿用立绘，参考图先角色后草图，对白不发给图片模型", () => {
@@ -103,15 +222,56 @@ test("角色按名字沿用立绘，参考图先角色后草图，对白不发�
     assert.equal(reading(p), "天亮了。\n快看！");
     assert.match(scriptPrompt(draft), /草图.*2/);
     const next = replaceRole(book, "hero", { name: "小青", look: "青蛙", portrait: "" });
+    assert.match(outline(next.panels)[0].summary, /小青/);
     assert.match(pictureRequest(next, next.panels[1]).prompt, /小青翻过山坡/);
     assert.deepEqual(pictureRequest(next, next.panels[1]).keys, ["sketch"]);
     assert.equal(book.roles[0].name, "可可");
 });
 
+test("换故事时隔离旧角色、同名立绘、画面和草图，明确开启参考才能沿用", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    const original = studio.current().id;
+    f.files.set("draft", new Blob([new Uint8Array([0])], { type: "image/png" }));
+    await studio.edit({
+        story: "聊斋 兰若寺", style: "彩色漫画", fixedCount: true, target: 2,
+        roles: [{ ...role, id: "old", look: "海边的狐狸", portrait: "old-portrait" }],
+        panels: [{ ...panel(), scene: "剪纸拼贴，灯塔和鲸鱼", sketch: "draft" }, panel()],
+    });
+    assert.equal(await studio.plan(true), true);
+    assert.match(f.text[0].prompt, /聊斋 兰若寺/);
+    assert.doesNotMatch(f.text[0].prompt, /狐狸|灯塔|鲸鱼|剪纸拼贴/);
+    assert.equal(f.text[0].references, undefined);
+    assert.equal(studio.current().roles[0].portrait, "");
+    assert.equal(studio.current().panels[0].sketch, "");
+    await confirmDrawing(studio);
+    assert.deepEqual(f.images[0].references, []);
+    assert.match(f.images[0].prompt, /彩色漫画/);
+    await studio.open(original);
+    assert.equal(await studio.plan(false, true), true);
+    assert.match(f.text[1].prompt, /海边的狐狸/);
+    assert.match(f.text[1].prompt, /灯塔和鲸鱼/);
+    assert.deepEqual(f.text[1].references, [image]);
+    assert.equal(studio.current().roles[0].portrait, "old-portrait");
+});
+
+test("指定格数不能遗漏参考草图，保存失败时不启动绘制", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "晨光", fixedCount: true, target: 2, panels: [panel(), panel(), { ...panel(), sketch: "draft" }] });
+    assert.equal(await studio.plan(true, true), false);
+    assert.equal(f.text.length, 0);
+    f.data.set = () => { throw new Error("模拟保存失败"); };
+    assert.equal(await studio.plan(true), false);
+    assert.equal(studio.getSnapshot().saving, "保存失败");
+    assert.equal(studio.getSnapshot().reviewId, undefined);
+    assert.equal(f.images.length, 0);
+});
+
 test("异常编剧结果不替换原稿", () => {
     const book = newBook();
     assert.throws(() => readScript(book, "无效响应"), /格式/);
-    assert.throws(() => readScript(book, script), /需要 6 格/);
+    assert.throws(() => readScript({ ...book, fixedCount: true, target: 6 }, script), /需要 6 格/);
     book.panels = [panel(), panel()];
     assert.throws(() => readScript(book, script.replace('"roles":[', '"roles2":[')), /格式/);
     assert.throws(() => readScript(book, script.replace('"name":"可可"', '"name":"小青"')), /缺少角色/);
@@ -123,8 +283,9 @@ test("无文字故事也可从手绘开始，一键逐格生成，重开后单�
     await studio.load();
     const draft = studio.current();
     f.files.set("draft", new Blob([new Uint8Array([0])], { type: "image/png" }));
-    await studio.edit({ panels: [{ ...panel(), sketch: "draft" }, panel()] });
+    await studio.edit({ fixedCount: true, target: 2, panels: [{ ...panel(), sketch: "draft" }, panel()] });
     assert.equal(await studio.plan(true), true);
+    await confirmDrawing(studio);
     assert.deepEqual(f.text[0].references, [image]);
     assert.equal(f.images.length, 2);
     assert.deepEqual(f.images[0].references, [image]);
@@ -145,6 +306,91 @@ test("无文字故事也可从手绘开始，一键逐格生成，重开后单�
     assert.equal(await f.files.get("draft")?.size, 1);
 });
 
+test("无字漫画在拆分和一键创作时过滤模型多给的对白，保留朗读旁白和原稿气泡", async () => {
+    const f = fixture();
+    const studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "晨光", panels: [panel(), panel()] });
+    await studio.plan(false);
+    const original = studio.current();
+    assert.equal(original.wordless, false);
+    assert.equal(original.panels[0].bubbles[0].text, "快看！");
+    await studio.edit({ wordless: true });
+    assert.equal(studio.current().panels[0].bubbles[0].text, "快看！");
+    await studio.plan(false);
+    assert.match(f.text[1].prompt, /无字漫画/);
+    assert.match(f.text[1].prompt, /"dialogue":\[\]/);
+    assert.ok(studio.current().panels.every(p => !p.bubbles.length && reading(p) === scene.narration));
+    const again = f.fresh();
+    await again.load();
+    assert.equal(again.current().wordless, true);
+    await again.plan(true);
+    await confirmDrawing(again);
+    assert.ok(again.current().panels.every(p => p.image && !p.bubbles.length));
+    assert.equal(original.panels[0].bubbles[0].text, "快看！");
+});
+
+test("拆分后重开和修改原稿只沿用当前分镜生成插画，完成后默认导出", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    assert.equal(studio.creation().canPlan, false);
+    await studio.edit({ story: "晨光", panels: [panel(), panel()] });
+    assert.equal(studio.creation().kind, "start");
+    assert.equal(await studio.plan(false), true);
+    assert.equal(studio.creation().label, "生成插画 · 2 格");
+    const book = studio.current();
+    await studio.change(book.panels[0].id, { scene: "可可穿过竹林", bubbles: [bubble("天亮啦")] });
+    await studio.edit({ story: "晨光，改成夜晚", style: "彩色漫画" });
+    const again = f.fresh();
+    await again.load();
+    const step = again.creation();
+    assert.equal(step.modified, true);
+    assert.equal(step.kind, "draw");
+    assert.equal(await step.execute(), true);
+    assert.equal(f.text.length, 1);
+    assert.equal(f.images.length, 2);
+    assert.match(f.images[0].prompt, /可可穿过竹林/);
+    assert.equal(again.current().id, book.id);
+    assert.equal(again.current().panels[0].bubbles[0].text, "天亮啦");
+    assert.equal(again.creation().kind, "export");
+    await again.edit({ story: "晨光", panels: [...again.current().panels, panel()] });
+    assert.equal(again.creation().modified, false);
+    assert.equal(again.creation().kind, "edit");
+    await again.change(again.current().panels[2].id, { scene: "林间日出" });
+    const added = again.creation();
+    assert.equal(added.kind, "draw");
+    assert.equal(await added.execute(), true);
+    assert.equal(f.images.length, 3);
+    assert.equal(f.text.length, 1);
+});
+
+test("继续绘制跳过空白格和已绘插画，失败时只重试缺图", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "晨光", panels: [panel(), panel()] });
+    await studio.plan(false);
+    const [first, second] = studio.current().panels;
+    await studio.edit({ panels: [first, second, panel()] });
+    await studio.draw([first]);
+    const imageKey = studio.current().panels[0].image;
+    const next = studio.creation();
+    assert.equal(next.kind, "draw");
+    assert.equal(next.label, "继续绘制 · 1 格");
+    const generate = f.models.generateImage;
+    f.models.generateImage = async () => { throw new Error("渠道异常"); };
+    assert.equal(await next.execute(), false);
+    const retry = studio.creation();
+    assert.equal(retry.kind, "draw");
+    assert.equal(retry.label, "重试失败 · 1 格");
+    f.models.generateImage = generate;
+    assert.equal(await retry.execute(), true);
+    assert.equal(studio.current().panels[0].image, imageKey);
+    assert.ok(studio.current().panels[1].image);
+    assert.equal(studio.creation().kind, "edit");
+    assert.equal(f.text.length, 1);
+    assert.equal(f.images.length, 2);
+});
+
 test("批量任务中途失败保留已完成插画，不再继续扣费请求", async () => {
     const f = fixture(), studio = f.fresh();
     await studio.load();
@@ -154,10 +400,41 @@ test("批量任务中途失败保留已完成插画，不再继续扣费请求",
         return { images: [image] };
     };
     await studio.draw(studio.current().panels);
-    assert.equal(studio.getSnapshot().error, "渠道异常");
+    const [first, failed] = studio.current().panels;
+    assert.equal(studio.getSnapshot().error, "");
+    assert.deepEqual(studio.getSnapshot().panelErrors, { [failed.id]: { image: "渠道异常" } });
     assert.equal(count, 2);
     assert.ok(studio.current().panels[0].image);
     assert.equal(studio.current().panels[1].image, "");
+    await studio.move(failed.id, first.id);
+    await studio.draw([first]);
+    assert.deepEqual(studio.getSnapshot().panelErrors, { [failed.id]: { image: "渠道异常" } });
+    await studio.draw([failed]);
+    assert.deepEqual(studio.getSnapshot().panelErrors, {});
+});
+
+test("重绘和配音失败分别归属当前分镜，保留旧图且独立清除错误", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    const [first, second] = studio.current().panels;
+    await studio.draw([first]);
+    const original = studio.current().panels[0].image;
+    f.models.generateImage = async () => { throw new Error("插画异常"); };
+    f.models.generateAudio = async () => { throw new Error("配音异常"); };
+    await studio.draw([first]);
+    await studio.draw([second]);
+    await studio.narrate([first]);
+    assert.equal(studio.current().panels[0].image, original);
+    assert.equal(studio.getSnapshot().error, "");
+    assert.deepEqual(studio.getSnapshot().panelErrors, {
+        [first.id]: { image: "插画异常", audio: "配音异常" },
+        [second.id]: { image: "插画异常" },
+    });
+    f.models.generateAudio = async () => ({ url: audio });
+    await studio.narrate([first]);
+    assert.deepEqual(studio.getSnapshot().panelErrors[first.id], { image: "插画异常" });
+    await studio.change(first.id, { image: "imported" });
+    assert.deepEqual(studio.getSnapshot().panelErrors, { [second.id]: { image: "插画异常" } });
 });
 
 test("停止、停用和重复操作不会写入迟到的图片", async () => {

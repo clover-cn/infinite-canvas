@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
-import { BookOpenText, Check, CircleAlert, CircleCheck, Download, FileText, GripVertical, Images, LoaderCircle, Mic, Pencil, PenLine, Plus, Sparkles, Square, Users, WandSparkles } from "lucide-react";
+import { BookOpenText, Check, ChevronDown, CircleAlert, CircleCheck, Download, FileText, GripVertical, Images, LoaderCircle, Mic, Pencil, PenLine, Plus, Sparkles, Square, Users, WandSparkles } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
 import type { PluginPage, PluginPageProps } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
-import { layouts, pageId, pages, panel, reading, sizes, type Book, type Panel } from "../lib/book";
+import { layouts, outline, pageId, pages, panel, reading, sizes, storyPacing, validTarget, type Book, type Panel } from "../lib/book";
+import { StoryPacing, StoryOutline, StoryReview } from "./story";
 import { publish, videoFormat, type Format } from "../lib/export";
 import { studio } from "../setup";
 import { Cast, Choice, Model, Remove, Voices } from "./controls";
@@ -55,8 +58,9 @@ function ThinkingTime({ since }: { since: number }) {
     return seconds > 0 ? <span aria-hidden="true">{seconds} 秒</span> : null;
 }
 
-function Status() {
-    const { error, busy, status, saving, thinkingSince } = useSyncExternalStore(studio.subscribe, studio.getSnapshot, studio.getSnapshot);
+function Status({ panelId }: { panelId?: string }) {
+    const { error, busy, status, saving, panelErrors, thinkingSince } = useSyncExternalStore(studio.subscribe, studio.getSnapshot, studio.getSnapshot);
+    const failures = panelId && panelErrors[panelId];
     if (saving === "保存失败") return <div role="alert" className="cb-banner" data-tone="error">
         <CircleAlert size={14} /><span>保存失败，请勿刷新。</span>
         <Button className="cb-end" size="sm" variant="outline" onClick={studio.retry}>重试保存</Button>
@@ -70,6 +74,13 @@ function Status() {
     if (error) return <div role="alert" className="cb-banner" data-tone="error">
         <CircleAlert size={14} /><span>{error}</span>
     </div>;
+    if (failures) return <div role="alert" className="cb-banner" data-tone="error">
+        <CircleAlert size={14} />
+        <div>
+            {failures.image && <div>插画生成失败：{failures.image}</div>}
+            {failures.audio && <div>配音生成失败：{failures.audio}</div>}
+        </div>
+    </div>;
     return status ? <div role="status" className="cb-banner" data-tone="info">
         <CircleCheck size={14} /><span>{status}</span>
     </div> : null;
@@ -78,10 +89,33 @@ function Status() {
 const tabs = [["故事", FileText], ["角色", Users], ["配音", Mic]] as const;
 const presets = ["水彩绘本", "黑白漫画", "彩色漫画", "剪纸拼贴"];
 
+const regenerate = { plan: "重新拆分故事与角色", draw: "重新绘制全部插画", all: "重新创作故事与插画" };
+type Regenerate = keyof typeof regenerate;
+
+function RegenerateMenu({ compact, canPlan, canRedraw, choose }: {
+    compact?: boolean; canPlan: boolean; canRedraw: boolean; choose: (action: Regenerate) => void;
+}) {
+    const [shown, setShown] = useState(false);
+    return <Popover open={shown} onOpenChange={setShown}>
+        <PopoverTrigger asChild>
+            <Button variant="outline" size={compact ? "sm" : "default"}>{compact ? "更多操作" : "重新生成"}<ChevronDown /></Button>
+        </PopoverTrigger>
+        <PopoverContent className="cb-stack" align="end">
+            {(Object.keys(regenerate) as Regenerate[]).map(action => <Button key={action} variant="ghost"
+                disabled={action === "draw" ? !canRedraw : !canPlan}
+                onClick={() => { setShown(false); choose(action); }}>{regenerate[action]}</Button>)}
+            {!canRedraw && <p className="cb-hint">全部重绘需要每格都有画面描述或草图。</p>}
+        </PopoverContent>
+    </Popover>;
+}
+
 function Studio({ ctx }: PluginPageProps) {
     const state = useSyncExternalStore(studio.subscribe, studio.getSnapshot, studio.getSnapshot);
     useEffect(studio.enter, []);
     const [tab, select] = useState("故事");
+    const [reuse, setReuse] = useState(false);
+    const [outlineOpen, setOutlineOpen] = useState(false);
+    const [confirm, setConfirm] = useState<Regenerate | null>(null);
     const [editing, open] = useState("");
     const [exporting, showExport] = useState(false);
     const [previewOrder, setPreviewOrder] = useState<string[] | null>(null);
@@ -93,7 +127,12 @@ function Studio({ ctx }: PluginPageProps) {
     const deskRef = useRef<HTMLDivElement>(null);
     const suppressClickRef = useRef(false);
     const book = studio.current();
-    const { books, busy, drawingId, saving } = state;
+    useEffect(() => setReuse(false), [book.id, book.story]);
+    useEffect(() => {
+        setOutlineOpen(false);
+        deskRef.current?.scrollTo({ top: 0 });
+    }, [book.id]);
+    const { books, busy, drawing, saving } = state;
     const { panels, style, layout, size } = book;
     const selected = panels.find(p => p.id === editing);
     const displayPanels = previewOrder
@@ -104,9 +143,16 @@ function Studio({ ctx }: PluginPageProps) {
     const [w, h] = sizes[size];
     const perPage = cols * rows;
     const pageCount = Math.max(1, list.length);
-    const ready = book.story.trim() || panels.some(p => p.sketch || p.scene.trim());
-    const missing = panels.filter(p => !p.image && (p.scene.trim() || p.sketch));
-    const drawnCount = panels.filter(p => p.image).length;
+    const step = studio.creation();
+    const stages = outline(panels);
+    const planCount = !validTarget(book) ? "请填写正整数格数" : book.fixedCount ? `指定 ${book.target} 格` : "按剧情安排格数";
+    const menuProps = { canPlan: step.canPlan, canRedraw: step.canRedraw, choose: setConfirm };
+    function advance() {
+        if (step.kind === "start") void studio.plan(true, reuse);
+        else if (step.kind === "draw") void step.execute();
+        else if (step.kind === "edit") open(step.panelId);
+        else showExport(true);
+    }
     const voicedCount = panels.filter(p => p.audio).length;
     const blank = panels.filter(p => !(p.image || p.sketch || p.bubbles.some(b => b.text.trim()))).length;
     const silent = panels.length - voicedCount;
@@ -372,9 +418,29 @@ function Studio({ ctx }: PluginPageProps) {
                     <div className="cb-section cb-section-first">
                         <label className="cb-field">故事原稿
                             <Textarea value={book.story} rows={5} onChange={e => studio.edit({ story: e.target.value })}
-                                placeholder="一只守灯塔的小狐狸，第一次在雾里听见鲸鱼的歌声……" />
+                                placeholder="输入故事、作品名或想改编的片段，也可以写明人物和情节……" />
                         </label>
-                        <p className="cb-hint">拆分会另存新稿，并附带手绘草图给支持识图的编剧模型。</p>
+                        {step.modified ? <div className="cb-stack" role="status">
+                            <p className="cb-hint">原稿已修改，当前分镜尚未更新。继续绘制仍使用现有分镜。</p>
+                            <Button size="sm" variant="outline" disabled={!step.canPlan} onClick={() => setConfirm("plan")}>重新拆分并另存新稿</Button>
+                        </div> : step.kind === "start" && <p className="cb-hint">{book.story.trim() ? "拆分会另存新稿。" : "也可根据手绘草图创作。"}</p>}
+                        <StoryPacing book={book} perPage={perPage} />
+                        <label className="cb-switch-row">
+                            <span className="cb-switch-copy">
+                                <strong>拆分时生成对白</strong>
+                                <span>{step.kind === "start" ? "关闭后生成无字漫画，保留朗读旁白" : "下次拆分生效，不改变当前气泡"}</span>
+                            </span>
+                            <Switch size="sm" checked={!book.wordless} onCheckedChange={enabled => studio.edit({ wordless: !enabled })} />
+                        </label>
+                        {book.story.trim() && (book.roles.length > 0 || panels.some(p => p.sketch || p.scene.trim())) && (
+                            <label className="cb-switch-row">
+                                <span className="cb-switch-copy">
+                                    <strong>拆分时参考当前角色和分镜</strong>
+                                    <span>包含立绘和草图，不影响直接绘制</span>
+                                </span>
+                                <Switch size="sm" checked={reuse} onCheckedChange={setReuse} />
+                            </label>
+                        )}
                     </div>
                     <div className="cb-section">
                         <label className="cb-field">画面风格
@@ -399,13 +465,19 @@ function Studio({ ctx }: PluginPageProps) {
                         </label>
                     </div>
                     <div className="cb-section">
-                        <Button className="cb-btn-lg" disabled={!ready} onClick={() => studio.plan(true)}>
-                            <Sparkles />一键创作 · {panels.length} 格
+                        {step.kind !== "start" && <div className="cb-between cb-section-title">
+                            <span>{step.drawn ? "插画进度" : "当前分镜"}</span>
+                            <span>{step.drawn ? `${step.drawn}/${panels.length} 格` : `${book.roles.length} 个角色 · ${panels.length} 格`}</span>
+                        </div>}
+                        <Button className="cb-btn-lg" disabled={step.kind === "start" && !step.canPlan} onClick={advance}>
+                            {step.kind === "export" ? <Download /> : step.kind === "edit" ? <PenLine /> : step.kind === "start" ? <Sparkles /> : <WandSparkles />}
+                            {step.label}
                         </Button>
-                        <Button variant="outline" disabled={!ready} onClick={() => studio.plan(false)}>
-                            <FileText />只拆分故事与角色
-                        </Button>
-                        <p className="cb-hint">按所选渠道计费。任务在后台执行，完成后会发送通知。</p>
+                        {step.kind === "export" ? <RegenerateMenu {...menuProps} /> : !step.modified &&
+                            <Button variant="outline" disabled={!step.canPlan} onClick={() => step.kind === "start" ? void studio.plan(false, reuse) : setConfirm("plan")}>
+                                <FileText />{step.kind === "start" ? "只拆分故事与角色" : regenerate.plan}
+                            </Button>}
+                        <p className="cb-hint">{step.hint}{(step.kind === "start" || step.kind === "draw") && "按所选渠道计费。"}</p>
                     </div>
                 </div>}
                 {tab === "角色" && <Cast key={book.id} book={book} />}
@@ -424,25 +496,41 @@ function Studio({ ctx }: PluginPageProps) {
                         <Remove title={"删除作品「" + book.title + "」"} action={studio.remove} />
                     </div>
                     <div className="cb-board-tools">
-                        <Choice label="版面" value={layout} options={Object.keys(layouts)} onChange={v => studio.edit({ layout: v as Book["layout"] })} />
+                        <Choice label="每页排版" value={layout} options={Object.keys(layouts)} onChange={v => studio.edit({ layout: v as Book["layout"] })} />
                         <Choice label="画幅" value={size} options={Object.keys(sizes)} onChange={v => studio.edit({ size: v as Book["size"] })} />
                     </div>
                 </fieldset>
                 <div className="cb-between" style={{ flexWrap: "wrap" }}>
                     <div className="cb-board-meta">
-                        <span className="cb-meta-pill"><strong>{panels.length}</strong> 格</span>
-                        <span className="cb-meta-pill"><strong>{pageCount}</strong> 页</span>
-                        <span className="cb-meta-pill">已绘 <strong>{drawnCount}/{panels.length}</strong></span>
+                        {step.kind === "start" ? <>
+                            <span className="cb-meta-pill">草稿 <strong>{panels.length}</strong> 格</span>
+                            <span className="cb-section-title">每页 {perPage} 格，{planCount}</span>
+                        </> : <>
+                            <span className="cb-meta-pill"><strong>{panels.length}</strong> 格</span>
+                            <span className="cb-meta-pill"><strong>{pageCount}</strong> 页</span>
+                            <span className="cb-meta-pill">已绘 <strong>{step.drawn}/{panels.length}</strong></span>
+                        </>}
+                        {stages.length > 0 && <Button size="sm" variant="ghost" aria-expanded={outlineOpen}
+                            onClick={() => setOutlineOpen(!outlineOpen)}>
+                            剧情大纲<ChevronDown style={{ transform: outlineOpen ? "rotate(180deg)" : undefined }} />
+                        </Button>}
                     </div>
                     <fieldset className="cb-row" disabled={locked}>
                         <Button size="sm" variant="outline" onClick={() => {
                             void studio.edit({ panels: [...panels, panel()] });
                             window.requestAnimationFrame(() => deskRef.current?.scrollTo({ top: deskRef.current.scrollHeight, behavior: "smooth" }));
                         }}><Plus />加一格</Button>
-                        <Button size="sm" variant={missing.length ? "secondary" : "outline"} disabled={!missing.length}
-                            onClick={() => studio.draw(missing)}><WandSparkles />补绘缺图 · {missing.length}</Button>
+                        {step.kind === "export" ? <RegenerateMenu compact {...menuProps} /> :
+                            step.kind !== "start" && <Button size="sm" variant="secondary" onClick={advance}>
+                                {step.kind === "edit" ? <PenLine /> : <WandSparkles />}{step.label}
+                            </Button>}
                     </fieldset>
                 </div>
+                {outlineOpen && stages.length > 0 && <StoryOutline rows={stages} jump={index => {
+                    const frame = deskRef.current?.querySelectorAll<HTMLButtonElement>("[data-panel-id]")[index];
+                    frame?.focus({ preventScroll: true });
+                    frame?.scrollIntoView({ block: "center", behavior: "auto" });
+                }} />}
                 <div className="cb-desk" ref={deskRef}>
                     {list.map((group, i) => <section key={i} className="cb-paper">
                         <div className="cb-grid" style={{ gridTemplateColumns: "repeat(" + cols + ", minmax(0,1fr))" }}>
@@ -450,7 +538,9 @@ function Studio({ ctx }: PluginPageProps) {
                                 const number = i * perPage + j + 1;
                                 const empty = !p.image && !p.sketch && !p.bubbles.some(b => b.text.trim());
                                 const isSlot = overlay?.id === p.id;
-                                const isWorking = drawingId === p.id && !!busy;
+                                const isWorking = drawing?.id === p.id && !!busy;
+                                const failure = state.panelErrors[p.id];
+                                const failed = failure?.image ? (failure.audio ? "插画和配音失败" : "插画失败") : failure?.audio ? "配音失败" : "";
                                 const frameClass = [
                                     "cb-frame",
                                     isSlot && "is-drag-slot",
@@ -463,7 +553,7 @@ function Studio({ ctx }: PluginPageProps) {
                                     className={frameClass}
                                     style={{ aspectRatio: w + "/" + h }}
                                     draggable={false}
-                                    aria-label={"编辑第 " + number + " 格"}
+                                    aria-label={"编辑第 " + number + " 格" + (failed ? "，" + failed : "")}
                                     onPointerDown={e => startDrag(e, p.id)}
                                     onClick={() => {
                                         if (locked) return;
@@ -486,9 +576,12 @@ function Studio({ ctx }: PluginPageProps) {
                                         </span>
                                         {!locked && <span className="cb-frame-hover" aria-hidden="true">编辑</span>}
                                         {p.audio && <span className="cb-sound" aria-label="已配音"><Mic size={12} /></span>}
+                                        {!isWorking && failed && <span className="cb-working-badge cb-failed-badge" role="alert">
+                                            <CircleAlert size={14} />{failed}
+                                        </span>}
                                         {isWorking && <span className="cb-working-badge" aria-live="polite">
                                             <LoaderCircle className="size-3.5 animate-spin" />
-                                            <span>{busy.startsWith("朗读") ? "配音中…" : "绘制中…"}</span>
+                                            <span>{drawing?.kind === "audio" ? "配音中…" : "绘制中…"}</span>
                                         </span>}
                                     </>}
                                     {isSlot && <span className="cb-slot-hint" aria-hidden="true">{String(number).padStart(2, "0")}</span>}
@@ -526,6 +619,26 @@ function Studio({ ctx }: PluginPageProps) {
                 {liftedPanel.audio && <span className="cb-sound"><Mic size={12} /></span>}
             </div>
         </div>}
+        {state.reviewId === book.id && step.kind === "draw" &&
+            <StoryReview book={book} pageCount={pageCount} draw={step.execute} />}
+        <AlertDialog open={!!confirm} onOpenChange={value => { if (!value) setConfirm(null); }}>
+            <AlertDialogContent>
+                <AlertDialogTitle>{confirm && regenerate[confirm]}？</AlertDialogTitle>
+                <AlertDialogDescription>
+                    {confirm === "draw"
+                        ? `沿用当前角色、分镜和画风，预计调用插画模型 ${panels.length} 次。逐格成功后替换原图，失败的格子保留原图。不会重新编剧。`
+                        : `叙事节奏「${storyPacing(book)}」，${planCount}。将重新生成角色、分镜${book.wordless ? "和朗读旁白，不生成对白" : "、对白和旁白"}，保留当前作品并另存新稿。预计调用编剧模型 1 次，${confirm === "all" ? "拆分后请确认数量再开始绘制" : "不生成插画"}。`}
+                    按所选渠道计费。
+                </AlertDialogDescription>
+                <AlertDialogFooter>
+                    <AlertDialogCancel>取消</AlertDialogCancel>
+                    <AlertDialogAction disabled={locked} onClick={() => {
+                        if (confirm === "draw") void studio.draw(panels);
+                        else if (confirm) void studio.plan(confirm === "all", reuse);
+                    }}>{confirm === "draw" ? "确认重绘" : confirm === "plan" ? "确认拆分" : "确认重新创作"}</AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
         <Dialog open={!!selected || exporting} onOpenChange={value => { if (!value) { open(""); showExport(false); } }}>
             <DialogContent className="cb-dialog">
                 <div className="cb-dialog-head">
@@ -538,7 +651,7 @@ function Studio({ ctx }: PluginPageProps) {
                     <DialogDescription>{selected ? "插画与配音生成成功后替换本格对应内容，按所选渠道计费。" :
                         "按当前版面输出，气泡已合入画面；未绘制的格子保留手绘稿。"}</DialogDescription>
                 </div>
-                <Status />
+                <Status panelId={selected?.id} />
                 <fieldset disabled={locked}>
                     {selected && <PanelEditor key={selected.id} book={book} panel={selected} close={() => open("")} />}
                     {exporting && <div className="cb-stack">

@@ -12,7 +12,7 @@
     margin: 0 auto;
     height: 100%;
     min-height: 0;
-    overflow: hidden;
+    overflow-y: auto;
     padding: clamp(14px, 1.8vw, 22px) clamp(16px, 2.2vw, 28px);
     display: flex;
     flex-direction: column;
@@ -450,6 +450,38 @@
 .cb-board-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .cb-board-tools [role="combobox"] { height: 32px; }
 
+.cb-length { display: grid; gap: 7px; }
+.cb-length .cb-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cb-length label { font-size: 12px; }
+.cb-length input[type="number"] { width: 78px; font-variant-numeric: tabular-nums; }
+.cb-dialog.cb-review[data-slot="dialog-content"] { width: min(500px, 95vw); overflow-wrap: anywhere; }
+.cb-outline {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    overflow-y: auto;
+    max-height: 32dvh;
+    scrollbar-width: thin;
+    border-block: 1px solid var(--border);
+}
+.cb-review .cb-outline { max-height: 44dvh; }
+.cb-outline li + li { border-top: 1px solid var(--border); }
+.cb-outline li > :is(button,div) {
+    display: grid;
+    width: 100%;
+    gap: 3px;
+    padding: 9px 10px;
+    text-align: left;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+.cb-outline li > * > span:first-child { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.cb-outline strong { font-size: 13px; font-weight: 600; color: var(--foreground); }
+.cb-outline small { font: inherit; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cb-outline button:is(:hover,:focus-visible) { background: var(--accent); cursor: pointer; }
+.cb-board .cb-frame:focus { outline: 2px solid var(--ring); outline-offset: 3px; }
+
 /* 书稿排版舞台：浅点阵底衬托暖白实体稿纸，撑满右侧并在内部滚动展示全部页面。 */
 .cb-desk {
     display: flex;
@@ -517,6 +549,11 @@
     font-weight: 550;
     white-space: nowrap;
     pointer-events: none;
+}
+.cb-failed-badge {
+    background: var(--card);
+    color: var(--destructive);
+    border: 1px solid currentColor;
 }
 .cb-board.is-sorting .cb-frame:hover {
     box-shadow: none;
