@@ -41,10 +41,11 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
     const activeNode = node;
     const left = viewport.x + (node.position.x + node.width / 2) * viewport.k;
     const top = viewport.y + node.position.y * viewport.k - 14;
-    const touchScale = Math.max(2 / 3, Math.min(1, viewport.k));
     const isImage = node.type === CanvasNodeType.Image;
+    const zoom = Math.min(1, viewport.k);
+    const toolbarScale = isImage ? 0.8 + 0.2 * zoom : Math.max(2 / 3, zoom);
     const labeled = isImage && preferences.showLabels;
-    const half = "min(21rem, 50% - 0.5rem)";
+    const half = `calc(min(21rem, 50% - 0.5rem) * ${toolbarScale} + 0.5rem)`;
     const hasImage = isImage && readNodeResource(node, "render")?.kind === "image";
 
     function openImageToolSettings() {
@@ -79,7 +80,14 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
                 className="absolute z-[70] flex h-12 origin-bottom -translate-x-1/2 -translate-y-full items-center overflow-visible rounded-[18px] border text-[15px] shadow-lg [@media(any-pointer:coarse)]:scale-[var(--canvas-node-toolbar-scale)]"
                 data-node-toolbar={node.id}
                 data-canvas-no-zoom
-                style={{ left: labeled ? `clamp(${half}, ${left}px, 100% - ${half})` : left, width: labeled ? "min(42rem, 100% - 1rem)" : undefined, top: `max(3rem, ${top}px)`, "--canvas-node-toolbar-scale": touchScale, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text } as CSSProperties}
+                style={{
+                    left: labeled ? `clamp(${half}, ${left}px, 100% - ${half})` : left,
+                    width: labeled ? "min(42rem, 100% - 1rem)" : undefined,
+                    top: `max(${isImage ? 3 * toolbarScale : 3}rem, ${top}px)`,
+                    scale: isImage ? toolbarScale : undefined,
+                    "--canvas-node-toolbar-scale": toolbarScale,
+                    background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text,
+                } as CSSProperties}
                 onMouseEnter={() => onKeep(node.id)}
                 onMouseLeave={() => {
                     if (!imageToolSettingsOpen) onLeave();
