@@ -420,17 +420,19 @@ export function useVideoEditor(session: CanvasSession) {
                     if (!node || node.type !== CanvasNodeType.Video) return items;
                     const resource = readNodeResource(node, "render", ctx.scope);
                     if (resource?.kind !== "video" || !(resource.storageKey || resource.url)) return items;
-                    return [
-                        {
-                            id: "builtin:video-edit",
-                            type: "action" as const,
-                            title: "剪辑",
-                            tooltip: "打开独立视频剪辑工作台",
-                            icon: createElement(Scissors),
-                            run: () => { void openEditorForNode(node.id); },
-                        },
-                        ...items,
-                    ];
+                    const editItem = {
+                        id: "builtin:video-edit",
+                        type: "action" as const,
+                        title: "剪辑",
+                        tooltip: "打开独立视频剪辑工作台",
+                        icon: createElement(Scissors),
+                        run: () => { void openEditorForNode(node.id); },
+                    };
+                    const deleteIndex = items.findIndex((item) => item.id === "builtin:video-delete");
+                    if (deleteIndex < 0) return [...items, editItem];
+                    const next = [...items];
+                    next.splice(deleteIndex + 1, 0, editItem);
+                    return next;
                 },
             },
         });
