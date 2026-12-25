@@ -35,6 +35,8 @@ let lastSyncLocation = "";
 let activeReleaseChannel = "stable";
 let lastPluginsData = null;
 let pluginFilter = "all";
+let pluginPollTimer;
+let pluginWasSyncing = false;
 const releaseDrawer = $("release-drawer");
 const pendingPluginVisibility = new Set();
 const pendingPluginVersion = new Set();
@@ -80,8 +82,16 @@ compactNav.addEventListener("change", () => {
     setNavOpen(false);
 });
 
+function stopPluginPoll() {
+    if (pluginPollTimer) {
+        clearTimeout(pluginPollTimer);
+        pluginPollTimer = undefined;
+    }
+}
+
 function screen(name) {
     setNavOpen(false);
+    if (name !== "plugins") stopPluginPoll();
     for (const item of document.querySelectorAll("[data-screen]")) {
         $(item.dataset.screen).hidden = item.dataset.screen !== name;
         if (item.dataset.screen === name) {
@@ -101,6 +111,8 @@ function screen(name) {
 }
 
 function logout(message = "") {
+    stopPluginPoll();
+    pluginWasSyncing = false;
     session?.controller.abort();
     session = undefined;
     announcementAdmin.reset();
@@ -1123,10 +1135,26 @@ function renderPluginRows() {
     focusTarget?.focus();
 }
 
+function formatPluginSyncError(errorText, pluginCount) {
+    const base = `上次同步失败：${errorText}`;
+    if (errorText.includes("503")) {
+        return `${base} GitHub 服务暂时不可用或服务器出口波动，已保留现有 ${pluginCount} 个插件，客户端下载不受影响。`;
+    }
+    return `${base} 已保留现有 ${pluginCount} 个插件，可稍后点击「手动同步 GitHub」重试。`;
+}
+
 function renderPlugins(data) {
+    const wasSyncing = pluginWasSyncing;
+    pluginWasSyncing = Boolean(data.syncing);
     lastPluginsData = data;
     $("plugin-index-url").value = new URL(data.indexPath, location.href).href;
     const lastSync = data.lastSync ? new Date(data.lastSync).toLocaleString("zh-CN") : "";
+    const list = Array.isArray(data.plugins) ? data.plugins : [];
+    const syncButton = $("plugins-sync");
+    if (syncButton) {
+        syncButton.disabled = Boolean(data.syncing);
+        syncButton.textContent = data.syncing ? "同步中…" : "手动同步 GitHub";
+    }
     const syncBadge = $("plugins-sync-badge");
     if (syncBadge) {
         if (data.syncing) {
@@ -1143,12 +1171,21 @@ function renderPlugins(data) {
             syncBadge.textContent = "未同步";
         }
     }
-    const message = data.syncing ? "正在从 GitHub 同步…"
-        : data.syncError ? `同步失败：${data.syncError}`
+    const message = data.syncing ? "正在从 GitHub 拉取插件索引与安装包，完成后将自动更新…"
+        : data.syncError ? formatPluginSyncError(data.syncError, list.length)
         : lastSync ? `最近同步成功：${lastSync}` : "尚未完成首次同步。";
     status("plugins-status", message, !data.syncing && Boolean(data.syncError));
 
-    const list = Array.isArray(data.plugins) ? data.plugins : [];
+    if (wasSyncing && !data.syncing) {
+        if (data.syncError) showToast(`插件同步失败：${data.syncError}`, "error");
+        else showToast("GitHub 插件同步已完成", "ok");
+    }
+
+    stopPluginPoll();
+    if (data.syncing && !$("plugins").hidden && session) {
+        // 同步接口返回 202 后在后台执行，前端定期刷新直至结束。
+        pluginPollTimer = window.setTimeout(() => void loadPlugins(false, true), 1500);
+    }
     const enabledCount = list.filter((p) => p.enabled).length;
     const uploadCount = list.filter((p) => p.source === "upload").length;
     const githubCount = list.length - uploadCount;
@@ -1218,18 +1255,28 @@ async function setPluginVisibility(release, button) {
     }
 }
 
-async function loadPlugins(manual = false) {
+async function loadPlugins(manual = false, silent = false) {
     const active = session;
+    if (!active) return;
     const current = pluginRequest = Symbol();
     const button = $("plugins-sync");
-    if (manual) button.disabled = true;
+    if (manual) {
+        stopPluginPoll();
+        button.disabled = true;
+        button.textContent = "同步中…";
+    }
     try {
         const data = await request(manual ? "plugins/sync" : "plugins", manual ? { method: "POST" } : {}, active);
         if (session === active && pluginRequest === current) renderPlugins(data);
     } catch (error) {
-        if (session === active && pluginRequest === current) status("plugins-status", error.message, true);
-    } finally {
-        if (manual) button.disabled = false;
+        stopPluginPoll();
+        if (manual) {
+            button.disabled = false;
+            button.textContent = "手动同步 GitHub";
+        }
+        if (session === active && pluginRequest === current) {
+            status("plugins-status", error.message, true, !silent);
+        }
     }
 }
 
