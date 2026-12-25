@@ -1,5 +1,5 @@
 import { compareItems } from "../compare-items";
-import { Columns2, Expand, Brush, Camera, Upload, Copy, Download, FileText, FolderPlus, Grid2x2, Info, Lock, LockOpen, Maximize2, RefreshCw, Scissors, Trash2, ZoomIn } from "lucide-react";
+import { Palette, Columns2, Expand, Brush, Camera, Upload, Copy, Download, FileText, FolderPlus, Grid2x2, Info, Lock, LockOpen, Maximize2, RefreshCw, Scissors, Trash2, ZoomIn } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodePreviewImage, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -20,6 +20,7 @@ export function registerBuiltinImageTools() {
         ["download", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "下载图片", label: "下载", icon: <Download className="size-4" />, run: () => hostActions.nodeDownloadResource({ nodeId: ctx.node.id }) } : null],
         ["copy-prompt", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "复制生成该图片的提示词", label: "复制提示词", icon: <Copy className="size-4" />, run: () => hostActions.nodeCopyPrompt({ nodeId: ctx.node.id }) } : null],
         ["reverse-prompt", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "创建反推提示词的文本节点", label: "反推提示词", icon: <FileText className="size-4" />, run: () => hostActions.nodeCreateImageReversePrompt({ nodeId: ctx.node.id }) } : null],
+        ["extract-style", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "提取风格与色卡", label: "提取风格", icon: <Palette className="size-4" />, run: () => hostActions.nodeExtractStyle({ nodeId: ctx.node.id }) } : null],
         ["replace", (ctx) => ({ title: `${hasNodeMedia(ctx.node) ? "替换" : "上传"}图片`, label: `${hasNodeMedia(ctx.node) ? "替换" : "上传"}图片`, icon: <Upload className="size-4" />, run: () => hostActions.canvasOpenMediaPicker({ nodeId: ctx.node.id }) })],
         ["resize", (ctx) => readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? {
             title: ctx.node.metadata?.freeResize ? "切换为等比缩放" : "切换为自由比例",

@@ -14,6 +14,7 @@ export type HostActionMap = {
     nodeCreateImageFromText: [Nodes, CanvasSnapshot];
     nodeDownloadResource: [Nodes & { slotId?: string }, void];
     nodeCopyPrompt: [Nodes, void];
+    nodeExtractStyle: [Nodes, void];
     nodeCreateImageReversePrompt: [Nodes, CanvasSnapshot];
     nodeSetImageFreeResize: [Nodes & { freeResize: boolean }, CanvasSnapshot];
     nodeOpenImageEditor: [Nodes & { tool: "crop" | "split" | "upscale" | "angle" | "mask" | "expand" }, void];

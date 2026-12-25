@@ -20,6 +20,7 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Dialog } from "radix-ui";
 import { CanvasDialog } from "@workbench/components/canvas/canvas-dialog";
+import { StyleEditor } from "@workbench/components/canvas/side-panel/styles";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { ActiveConnectionPath, ConnectionPath } from "@workbench/components/canvas/canvas-connections";
@@ -276,6 +277,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     }, [nodes, comparison]);
     const clearConfirmation = useCanvasClearConfirmation(session);
     const [imagePreview, setImagePreview] = useState<ImagePreviewRecord | null>(null);
+    const [styleSource, setStyleSource] = useState<{ storageKey?: string; url?: string }>();
     const imagePreviewRef = useRef<ImagePreviewRecord | null>(null);
     const [expandedBatchNodeIds, setExpandedBatchNodeIds] = useState<Set<string>>(new Set());
     const [isNodeDragging, setIsNodeDragging] = useState(false);
@@ -371,7 +373,11 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 } catch (error) { record.close(); throw error; }
             } },
         ];
-        const disposers: (() => void)[] = [bindHostActions(session, { nodeDownloadResource: async (input, context) => {
+        const disposers: (() => void)[] = [bindHostActions(session, { nodeExtractStyle: (input, context) => {
+            const { media } = resolve(input, context);
+            if (media.kind !== "image") throw new PluginError("PLUGIN_NOT_FOUND");
+            setStyleSource({ storageKey: media.storageKey, url: media.url });
+        }, nodeDownloadResource: async (input, context) => {
             const access = capture(input, context);
             try {
                 const { node, media, signal } = access;
@@ -1377,6 +1383,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     return (
         <main className="relative isolate flex h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
             {view ? <CanvasSidePanel view={view} /> : null}
+            {styleSource && view && <StyleEditor source={styleSource} insert={handleAssetInsert} onClose={() => setStyleSource(undefined)} />}
             <section className="relative min-w-0 flex-1 overflow-hidden">
                 {view ? <CanvasChrome session={session} view={view} /> : null}
 

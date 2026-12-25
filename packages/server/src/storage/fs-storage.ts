@@ -25,10 +25,12 @@ import { applyWorkspaceConfigMutation, defaultWorkspaceConfig, storedWorkspaceCo
 
 const directories: Record<string, string> = {
     projects: "projects", works: "works", library: "library", scripts: "scripts", state: "state", preferences: "preferences", appPreferences: "app-preferences",
+    styles: "styles",
+    imageStyles: "image-styles",
     imageRecords: "records/image", videoRecords: "records/video", audioRecords: "records/audio", agentRecords: "records/agent", chats: "chats",
     images: "assets/images", previews: "assets/previews", media: "assets/media", privateChannels: "private/channels", privateConfig: "private/config", task: "private/task",
 };
-export const publicStorageCollections = ["projects", "works", "library", "scripts", "state", "preferences", "appPreferences", "imageRecords", "videoRecords", "audioRecords", "agentRecords", "chats", "images", "previews", "media"] as const;
+export const publicStorageCollections = ["projects", "works", "library", "styles", "imageStyles", "scripts", "state", "preferences", "appPreferences", "imageRecords", "videoRecords", "audioRecords", "agentRecords", "chats", "images", "previews", "media"] as const;
 export const lanStorageCollection = (collection: LanSyncCollection) => collection === "channels" ? "privateChannels" : collection;
 const binaryDirectories = ["assets/images", "assets/previews", "assets/media"];
 const recordDirectories = [...Object.values(directories).filter((directory) => !directory.startsWith("assets/") && !directory.startsWith("private/")), directories.task];

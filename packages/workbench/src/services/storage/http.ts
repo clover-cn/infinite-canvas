@@ -227,6 +227,8 @@ export function createHttpStorage(): StorageAdapter & { subscribeChannels(listen
             },
         },
         preferences,
+        styles: collection("styles"),
+        imageStyles: collection("imageStyles"),
         images: collection("images"), previews: collection("previews"), media: collection("media"),
         agentRecords: collection("agentRecords"),
         imageRecords: collection("imageRecords"), videoRecords: collection("videoRecords"), audioRecords: collection("audioRecords"),

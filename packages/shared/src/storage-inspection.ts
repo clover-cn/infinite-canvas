@@ -88,6 +88,8 @@ export const storageCategoryInfo = {
     chats: { label: "助手消息", kind: "records" },
     promptCache: { label: "提示词缓存", kind: "records" },
     library: { label: "素材库", kind: "records" },
+    styles: { label: "风格库", kind: "records" },
+    imageStyles: { label: "图片提取结果", kind: "records" },
     scripts: { label: "调用脚本", kind: "records" },
     pluginPackages: { label: "已安装插件", kind: "summary" },
     pluginData: { label: "插件数据", kind: "summary" },
