@@ -780,6 +780,8 @@
 .cb-cast-chip[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); font-weight: 600; }
 
 /* 精细化滑杆与数值徽章 */
+.cb-speaker [role="combobox"] { max-width: 100%; }
+.cb-speaker input { flex: 1 1 100px; }
 .cb-bubble {
     padding: 10px;
     border: 1px solid var(--border);

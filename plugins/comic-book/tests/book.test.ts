@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
 import type { PluginContext, GenerateImageInput, GenerateTextInput, GenerateAudioInput } from "@infinite-canvas/plugin-sdk";
-import { bubble, newBook, outline, pages, panel, pictureRequest, reading, readScript, replaceRole, scriptPrompt } from "../src/lib/book";
+import { bubble, dialogueChanged, newBook, outline, pages, panel, pictureRequest, reading, readScript, replaceRole, scriptPrompt, visibleBubbles } from "../src/lib/book";
+import { sheet } from "../src/lib/render";
 import { createStudio } from "../src/lib/studio";
 import { pdf } from "../src/lib/export";
 
 const role = { name: "可可", look: "戴黄帽的白兔" };
-const scene = { scene: "可可翻过山坡", dialogue: ["快看！"], cast: [role.name], narration: "天亮了。" };
+const scene = { scene: "可可翻过山坡", dialogue: [{ speaker: role.name, emotion: "兴奋", text: "快看！" }], cast: [role.name], narration: "天亮了。" };
 const stage = { title: "登山", summary: "可可翻过山坡。", panels: [scene, scene] };
 const script = JSON.stringify({ title: "晨光", roles: [role], stages: [stage] });
 const image = "data:image/png;base64,AA==";
@@ -209,8 +210,9 @@ test("指定格数独立于画板，输入无效不请求，返回数量不符�
     assert.equal(pages(studio.current()).length, 2);
 });
 
-test("角色按名字沿用立绘，参考图先角色后草图，对白不发给图片模型", () => {
+test("可编辑气泡不发送台词，预留空间，参考图先角色后草图", () => {
     const draft = newBook();
+    draft.dialogueMode = "editable";
     draft.panels = [panel(), { ...panel(), sketch: "sketch" }];
     draft.roles = [{ ...role, id: "hero", portrait: "portrait" }];
     const book = readScript(draft, "以下是分镜\n" + script);
@@ -219,6 +221,7 @@ test("角色按名字沿用立绘，参考图先角色后草图，对白不发�
     assert.deepEqual(req.keys, ["portrait", "sketch"]);
     assert.match(req.prompt, /戴黄帽/);
     assert.doesNotMatch(req.prompt, /快看/);
+    assert.match(req.prompt, /预留低细节背景/);
     assert.equal(reading(p), "天亮了。\n快看！");
     assert.match(scriptPrompt(draft), /草图.*2/);
     const next = replaceRole(book, "hero", { name: "小青", look: "青蛙", portrait: "" });
@@ -226,6 +229,107 @@ test("角色按名字沿用立绘，参考图先角色后草图，对白不发�
     assert.match(pictureRequest(next, next.panels[1]).prompt, /小青翻过山坡/);
     assert.deepEqual(pictureRequest(next, next.panels[1]).keys, ["sketch"]);
     assert.equal(book.roles[0].name, "可可");
+});
+
+test("缺少说话人时保留台词，静默分镜不向插画模型请求对白或预留空间", () => {
+    const book = readScript(newBook(), JSON.stringify({ title: "晨光", roles: [role], stages: [
+        { ...stage, panels: [{ ...scene, dialogue: ["听！"] }, { ...scene, dialogue: [] }] },
+    ] }));
+    assert.equal(book.panels[0].bubbles[0].speaker, "");
+    assert.match(pictureRequest(book, book.panels[0]).prompt, /听！/);
+    const quiet = pictureRequest(book, book.panels[1]);
+    assert.match(quiet.prompt, /无字插画/);
+    assert.doesNotMatch(quiet.prompt, /天亮了|预留|听！/);
+});
+
+test("原生对白按发言顺序传递说话人和情绪，保留配音文本，修改后提示重绘", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "晨光" });
+    assert.equal(await studio.plan(false), true);
+    assert.match(f.text[0].prompt, /speaker.*emotion/);
+    const book = studio.current(), p = book.panels[0];
+    assert.equal(book.dialogueMode, "native");
+    assert.equal(p.bubbles[0].speaker, book.roles[0].id);
+    await studio.role(book.roles[0].id, { name: "小青" });
+    await studio.change(p.id, { bubbles: [...p.bubbles, bubble("太阳出来了！")] });
+    await studio.draw([studio.current().panels[0]]);
+    assert.match(f.images[0].prompt, /小青.*兴奋.*快看！.*太阳出来了！/);
+    assert.doesNotMatch(f.images[0].prompt, /天亮了。|无字插画/);
+    const result = studio.current().panels[0];
+    assert.equal(result.imageMode, "native");
+    assert.equal(dialogueChanged(studio.current(), result), false);
+    assert.deepEqual(visibleBubbles(studio.current(), result), []);
+    assert.equal(reading(result), "天亮了。\n快看！\n太阳出来了！");
+    await studio.change(p.id, { bubbles: [bubble("晚安")] });
+    assert.ok(dialogueChanged(studio.current(), studio.current().panels[0]));
+    assert.equal(f.images.length, 1);
+    await studio.draw([studio.current().panels[0]]);
+    assert.match(f.images[1].prompt, /晚安/);
+    assert.equal(dialogueChanged(studio.current(), studio.current().panels[0]), false);
+});
+
+test("拆分后关闭对白优先于单格设置，不重复编剧，不删除文字，重开后可恢复", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "晨光" });
+    await studio.plan(false);
+    await studio.change(studio.current().panels[0].id, { dialogueOverride: "native" });
+    await studio.edit({ wordless: true });
+    const step = studio.creation();
+    assert.equal(step.kind, "draw");
+    await step.execute();
+    assert.equal(f.text.length, 1);
+    for (const request of f.images) {
+        assert.match(request.prompt, /无字插画/);
+        assert.doesNotMatch(request.prompt, /快看|兴奋|预留|天亮了/);
+    }
+    const again = f.fresh();
+    await again.load();
+    const p = again.current().panels[0];
+    assert.equal(p.imageMode, "none");
+    assert.equal(p.bubbles[0].text, "快看！");
+    await again.edit({ wordless: false, dialogueMode: "editable" });
+    assert.deepEqual(visibleBubbles(again.current(), p), []);
+    await again.draw(again.current().panels);
+    assert.match(f.images[2].prompt, /快看/);
+    assert.doesNotMatch(f.images[3].prompt, /快看/);
+    assert.equal(f.text.length, 1);
+    assert.deepEqual(again.current().panels.map(p => p.imageMode), ["native", "editable"]);
+});
+
+test("混合模式重绘失败保留原图与显示方式，整页和视频帧只给可编辑插画叠字", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "晨光" });
+    await studio.plan(false);
+    await studio.change(studio.current().panels[1].id, { dialogueOverride: "editable" });
+    await studio.draw(studio.current().panels);
+    const panels = studio.current().panels;
+    await studio.edit({ wordless: true });
+    f.models.generateImage = async () => { throw new Error("模拟重绘失败"); };
+    assert.equal(await studio.draw(panels), false);
+    const book = studio.current();
+    assert.deepEqual(book.panels, panels);
+    assert.equal(visibleBubbles(book, panels[0]).length, 0);
+    assert.equal(visibleBubbles(book, panels[1]).length, 1);
+    const printed: string[] = [];
+    const document = globalThis.document;
+    Object.assign(globalThis, { document: { createElement() {
+        return { getContext() {
+            return new Proxy({
+                canvas: this, measureText: () => ({ width: 20 }), fillText: (text: string) => printed.push(text),
+            }, { get: (ctx, key) => Reflect.get(ctx, key) ?? (() => {}) });
+        } };
+    } } });
+    try {
+        await sheet(book, panels, studio.file, f.owner.signal);
+        assert.deepEqual(printed, ["快看！"]);
+        await sheet(book, [panels[0]], studio.file, f.owner.signal, true);
+        assert.deepEqual(printed, ["快看！"]);
+    } finally {
+        Object.assign(globalThis, { document });
+    }
 });
 
 test("换故事时隔离旧角色、同名立绘、画面和草图，明确开启参考才能沿用", async () => {

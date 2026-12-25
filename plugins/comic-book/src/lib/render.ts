@@ -1,4 +1,4 @@
-import { layouts, sizes, type Book, type Bubble, type Panel } from "./book";
+import { layouts, sizes, visibleBubbles, type Book, type Bubble, type Panel } from "./book";
 import { decode } from "./studio";
 
 type Pen = CanvasRenderingContext2D;
@@ -106,7 +106,7 @@ export async function sheet(book: Book, panels: Panel[], read: FileReaderFn, sig
     for (const [i, p] of panels.entries()) {
         signal.throwIfAborted();
         const key = p.image || p.sketch;
-        paint(tile, key ? await decode(await read(key)) : undefined, p.bubbles);
+        paint(tile, key ? await decode(await read(key)) : undefined, visibleBubbles(book, p));
         const x = gap + i % columns * (w + gap), y = gap + Math.floor(i / columns) * (h + gap);
         pen.drawImage(tile, x, y);
         pen.lineWidth = 5;

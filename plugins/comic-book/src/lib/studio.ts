@@ -214,9 +214,9 @@ export function createStudio(ctx: PluginContext) {
             update({ drawing: { id: p.id, kind: "image" } });
             report("绘制第 " + (book.panels.findIndex(item => item.id === p.id) + 1) + " 格");
             const roles = book.roles.map(r => ({ ...r, portrait: r.portrait || first.get(r.id) || "" }));
-            const { prompt, keys } = pictureRequest({ ...book, roles }, p);
+            const { prompt, keys, imageMode, drawnDialogue } = pictureRequest({ ...book, roles }, p);
             const result = await image(prompt, keys, signal, book.size);
-            await change(p.id, { image: result });
+            await change(p.id, { image: result, imageMode, drawnDialogue });
             if (book.continuity) {
                 for (const id of p.cast) if (!first.has(id)) first.set(id, result);
             }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Eraser, PenLine, Undo2 } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
-import { sizes, type Book, type Bubble, type Panel } from "../lib/book";
+import { sizes, visibleBubbles, type Book, type Bubble, type Panel } from "../lib/book";
 import { paint, png, type Rect } from "../lib/render";
 import { decode } from "../lib/studio";
 import { studio } from "../setup";
@@ -25,9 +25,11 @@ function position(e: PointerEvent<HTMLCanvasElement>) {
     return { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height };
 }
 
-type ArtworkProps = { panel: Panel; size: Book["size"]; move?: (bubbles: Bubble[]) => void };
+type ArtworkProps = { panel: Panel; book: Book; move?: (bubbles: Bubble[]) => void };
 
-export function Artwork({ panel, size, move }: ArtworkProps) {
+export function Artwork({ panel, book, move }: ArtworkProps) {
+    const { size } = book;
+    const bubbles = visibleBubbles(book, panel);
     const ref = useRef<HTMLCanvasElement>(null);
     const [image, set] = useState<HTMLImageElement>();
     const [error, fail] = useState(false);
@@ -42,7 +44,7 @@ export function Artwork({ panel, size, move }: ArtworkProps) {
         if (key) studio.file(key).then(decode).then(img => { if (live) set(img); }).catch(() => { if (live) fail(true); });
         return () => { live = false; };
     }, [key]);
-    useEffect(() => { rects.current = paint(ref.current!, image, panel.bubbles); }, [image, panel.bubbles, size]);
+    useEffect(() => { rects.current = paint(ref.current!, image, bubbles); }, [image, bubbles, size]);
     function start(e: PointerEvent<HTMLCanvasElement>) {
         if (!move || drag.current) return;
         const { x, y } = position(e);

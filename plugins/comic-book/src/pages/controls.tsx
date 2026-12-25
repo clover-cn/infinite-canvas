@@ -6,7 +6,7 @@ import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, AlertDialogTrigger } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
 import type { PluginContext } from "@infinite-canvas/plugin-sdk";
-import { reading, type Book, type Role } from "../lib/book";
+import { reading, removeFromCast, type Book, type Role } from "../lib/book";
 import { studio } from "../setup";
 import { useMedia } from "./artwork";
 
@@ -93,7 +93,7 @@ function RoleCard({ role, book, expanded, onToggle, onRemoved }: {
                     onRemoved();
                     void studio.edit({
                         roles: book.roles.filter(r => r.id !== role.id),
-                        panels: book.panels.map(p => ({ ...p, cast: p.cast.filter(id => id !== role.id) })),
+                        panels: book.panels.map(p => ({ ...p, ...removeFromCast(p, role.id) })),
                     });
                 }} />
             </div>

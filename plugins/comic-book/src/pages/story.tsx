@@ -3,7 +3,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
-import { outline, pacing, storyPacing, validTarget, type Book } from "../lib/book";
+import { dialogueLabels, nextMode, outline, pacing, storyPacing, validTarget, type Book } from "../lib/book";
 import { studio } from "../setup";
 
 export function StoryPacing({ book, perPage }: { book: Book; perPage: number }) {
@@ -39,6 +39,30 @@ export function StoryPacing({ book, perPage }: { book: Book; perPage: number }) 
     </div>;
 }
 
+export function DialogueSettings({ book }: { book: Book }) {
+    const mode = nextMode(book);
+    return <>
+        <label className="cb-switch-row">
+            <span className="cb-switch-copy">
+                <strong>生成对白</strong>
+                <span>{book.wordless ? "后续绘制无字插画，保留原稿和朗读旁白" : "用于拆分和后续绘制，已有插画保持原样"}</span>
+            </span>
+            <Switch size="sm" checked={!book.wordless} onCheckedChange={enabled => studio.edit({ wordless: !enabled })} />
+        </label>
+        {!book.wordless && <div className="cb-length">
+            <h3>对白方式</h3>
+            <div className="cb-tabs" role="group" aria-label="对白方式" style={{ gridTemplateColumns: "1fr 1fr" }}>
+                {(["native", "editable"] as const).map(value =>
+                    <button key={value} aria-pressed={mode === value}
+                        onClick={() => studio.edit({ dialogueMode: value })}>{dialogueLabels[value]}</button>)}
+            </div>
+            <p>{mode === "native" ? "AI 将对白画入插画。改字需重绘，按渠道计费。" : "生成纯净插画，气泡可拖动、改字和调整字号。"}</p>
+            {book.plannedStory != null && !book.panels.some(p => p.bubbles.some(b => b.text.trim())) &&
+                <p role="status">当前分镜没有对白。可点开单格补充，留空将绘制无字插画。</p>}
+        </div>}
+    </>;
+}
+
 export function StoryOutline({ rows, jump }: { rows: ReturnType<typeof outline>; jump?: (index: number) => void }) {
     return <ol className="cb-outline" aria-label="剧情大纲">
         {rows.map(({ start, end, title, summary }) => {
@@ -60,7 +84,7 @@ export function StoryReview({ book, pageCount, draw }: { book: Book; pageCount: 
             <DialogTitle>故事拆分完成</DialogTitle>
             <DialogDescription>{book.title} · {count} 格 · {book.roles.length} 个角色 · {pageCount} 页</DialogDescription>
             <StoryOutline rows={outline(book.panels)} />
-            <p>分镜已保存。开始绘制将生成 {count} 张插画，按所选渠道计费。</p>
+            <p>分镜已保存。{dialogueLabels[nextMode(book)]} · 将生成 {count} 张插画，按所选渠道计费。</p>
             <div className="cb-row">
                 <Button className="cb-end" variant="outline" onClick={studio.dismissReview}>先检查分镜</Button>
                 <Button onClick={() => { studio.dismissReview(); draw(); }}><WandSparkles />开始绘制 · {count} 格</Button>

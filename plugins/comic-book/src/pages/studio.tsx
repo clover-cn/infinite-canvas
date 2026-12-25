@@ -8,8 +8,8 @@ import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
-import { layouts, outline, pageId, pages, panel, reading, sizes, storyPacing, validTarget, type Book, type Panel } from "../lib/book";
-import { StoryPacing, StoryOutline, StoryReview } from "./story";
+import { dialogueChanged, emptyFrame, layouts, outline, pageId, pages, panel, reading, sizes, storyPacing, validTarget, type Book, type Panel } from "../lib/book";
+import { DialogueSettings, StoryPacing, StoryOutline, StoryReview } from "./story";
 import { publish, videoFormat, type Format } from "../lib/export";
 import { studio } from "../setup";
 import { Cast, Choice, Model, Remove, Voices } from "./controls";
@@ -154,7 +154,7 @@ function Studio({ ctx }: PluginPageProps) {
         else showExport(true);
     }
     const voicedCount = panels.filter(p => p.audio).length;
-    const blank = panels.filter(p => !(p.image || p.sketch || p.bubbles.some(b => b.text.trim()))).length;
+    const blank = panels.filter(p => emptyFrame(book, p)).length;
     const silent = panels.length - voicedCount;
     const locked = !!busy;
     const pack = ctx.images.canPackGenerated !== false;
@@ -425,13 +425,7 @@ function Studio({ ctx }: PluginPageProps) {
                             <Button size="sm" variant="outline" disabled={!step.canPlan} onClick={() => setConfirm("plan")}>重新拆分并另存新稿</Button>
                         </div> : step.kind === "start" && <p className="cb-hint">{book.story.trim() ? "拆分会另存新稿。" : "也可根据手绘草图创作。"}</p>}
                         <StoryPacing book={book} perPage={perPage} />
-                        <label className="cb-switch-row">
-                            <span className="cb-switch-copy">
-                                <strong>拆分时生成对白</strong>
-                                <span>{step.kind === "start" ? "关闭后生成无字漫画，保留朗读旁白" : "下次拆分生效，不改变当前气泡"}</span>
-                            </span>
-                            <Switch size="sm" checked={!book.wordless} onCheckedChange={enabled => studio.edit({ wordless: !enabled })} />
-                        </label>
+                        <DialogueSettings book={book} />
                         {book.story.trim() && (book.roles.length > 0 || panels.some(p => p.sketch || p.scene.trim())) && (
                             <label className="cb-switch-row">
                                 <span className="cb-switch-copy">
@@ -536,7 +530,7 @@ function Studio({ ctx }: PluginPageProps) {
                         <div className="cb-grid" style={{ gridTemplateColumns: "repeat(" + cols + ", minmax(0,1fr))" }}>
                             {group.map((p, j) => {
                                 const number = i * perPage + j + 1;
-                                const empty = !p.image && !p.sketch && !p.bubbles.some(b => b.text.trim());
+                                const empty = emptyFrame(book, p);
                                 const isSlot = overlay?.id === p.id;
                                 const isWorking = drawing?.id === p.id && !!busy;
                                 const failure = state.panelErrors[p.id];
@@ -563,7 +557,7 @@ function Studio({ ctx }: PluginPageProps) {
                                 >
                                     {!isSlot && <>
                                         {empty ? <div className="cb-empty"><PenLine /><span>{p.scene || "手绘或编辑"}</span></div> :
-                                            <Artwork panel={p} size={size} />}
+                                            <Artwork panel={p} book={book} />}
                                         <span className="cb-number">{String(number).padStart(2, "0")}</span>
                                         <span
                                             className="cb-grip"
@@ -591,7 +585,7 @@ function Studio({ ctx }: PluginPageProps) {
                         <footer>— 第 {i + 1} 页 —</footer>
                     </section>)}
                 </div>
-                <p className="cb-hint">点选分镜可手绘、换图或编辑气泡；长按或直接拖动分镜即可跨页排序，切换版面自动重新分页。</p>
+                <p className="cb-hint">点选分镜可手绘、换图或编辑对白。长按或拖动分镜可跨页排序，切换版面自动重新分页。</p>
             </section>
         </div>
         {overlay && liftedPanel && <div
@@ -612,9 +606,9 @@ function Studio({ ctx }: PluginPageProps) {
                         node.height = overlay.snapshot.height;
                         node.getContext("2d")?.drawImage(overlay.snapshot, 0, 0);
                     }} />
-                    : !liftedPanel.image && !liftedPanel.sketch && !liftedPanel.bubbles.some(b => b.text.trim())
+                    : emptyFrame(book, liftedPanel)
                         ? <div className="cb-empty"><PenLine /><span>{liftedPanel.scene || "手绘或编辑"}</span></div>
-                        : <Artwork panel={liftedPanel} size={size} />}
+                        : <Artwork panel={liftedPanel} book={book} />}
                 {liftedIndex >= 0 && <span className="cb-number">{String(liftedIndex + 1).padStart(2, "0")}</span>}
                 {liftedPanel.audio && <span className="cb-sound"><Mic size={12} /></span>}
             </div>
@@ -649,7 +643,7 @@ function Studio({ ctx }: PluginPageProps) {
                         {selected?.audio && <span className="cb-chip-badge" data-tone="strong">已配音</span>}
                     </div>
                     <DialogDescription>{selected ? "插画与配音生成成功后替换本格对应内容，按所选渠道计费。" :
-                        "按当前版面输出，气泡已合入画面；未绘制的格子保留手绘稿。"}</DialogDescription>
+                        "按当前画面导出，可编辑气泡会合入图片，未绘制的格子保留草稿。"}</DialogDescription>
                 </div>
                 <Status panelId={selected?.id} />
                 <fieldset disabled={locked}>
@@ -657,6 +651,7 @@ function Studio({ ctx }: PluginPageProps) {
                     {exporting && <div className="cb-stack">
                         <div className="cb-pane-card">
                             <span className="cb-section-title">图片与文档导出</span>
+                            {panels.some(p => dialogueChanged(book, p)) && <p role="alert">部分原生对白已修改，导出仍使用重绘前的图片。</p>}
                             {blank > 0 && <p className="cb-hint">还有 {blank} 格为空白，导出时会保留空位。</p>}
                             <div className="cb-export-grid">
                                 <Button onClick={() => download("长图")}><Images />长图 PNG</Button>
