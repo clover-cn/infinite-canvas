@@ -1,6 +1,6 @@
 {
   "name": "canvas-plugin-comic-book",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "author": "clover",
   "type": "module",
   "files": ["dist/client.js", "dist/client.js.files.json", "plugin.json", "icon.svg", "GUIDE.md"],

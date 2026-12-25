@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@infinite
 import { dialogueChanged, emptyFrame, layouts, outline, pageId, pages, panel, reading, sizes, storyPacing, validTarget, type Book, type Panel } from "../lib/book";
 import { DialogueSettings, StoryPacing, StoryOutline, StoryReview } from "./story";
 import { publish, videoFormat, type Format } from "../lib/export";
+import { canEditPanel } from "../lib/studio";
 import { studio } from "../setup";
 import { Cast, Choice, Model, Remove, Voices } from "./controls";
 import { Artwork } from "./artwork";
@@ -59,11 +60,17 @@ function ThinkingTime({ since }: { since: number }) {
 }
 
 function Status({ panelId }: { panelId?: string }) {
-    const { error, busy, status, saving, panelErrors, thinkingSince } = useSyncExternalStore(studio.subscribe, studio.getSnapshot, studio.getSnapshot);
+    const state = useSyncExternalStore(studio.subscribe, studio.getSnapshot, studio.getSnapshot);
+    const { error, busy, status, saving, panelErrors, thinkingSince } = state;
     const failures = panelId && panelErrors[panelId];
     if (saving === "保存失败") return <div role="alert" className="cb-banner" data-tone="error">
         <CircleAlert size={14} /><span>保存失败，请勿刷新。</span>
         <Button className="cb-end" size="sm" variant="outline" onClick={studio.retry}>重试保存</Button>
+    </div>;
+    if (state.importing) return <div role="status" className="cb-banner"><LoaderCircle className="size-3.5 animate-spin" />正在导入素材…</div>;
+    if (busy && panelId && canEditPanel(state, panelId)) return <div role="status" className="cb-banner" data-tone={error ? "error" : "info"}>
+        <LoaderCircle className="size-3.5 animate-spin" />
+        <span>{error || `正在${busy}，本格可编辑。绘制结束后可生成插画和配音。`}</span>
     </div>;
     if (busy) return <div role="status" className="cb-banner cb-banner-running">
         <LoaderCircle className="size-3.5 animate-spin" />
@@ -156,7 +163,7 @@ function Studio({ ctx }: PluginPageProps) {
     const voicedCount = panels.filter(p => p.audio).length;
     const blank = panels.filter(p => emptyFrame(book, p)).length;
     const silent = panels.length - voicedCount;
-    const locked = !!busy;
+    const locked = !!busy || !!state.importing;
     const pack = ctx.images.canPackGenerated !== false;
     const saveTone = saving === "保存失败" ? "error" : saving ? "saving" : "ok";
     const liftedPanel = overlay ? panels.find(p => p.id === overlay.id) : undefined;
@@ -533,6 +540,7 @@ function Studio({ ctx }: PluginPageProps) {
                                 const empty = emptyFrame(book, p);
                                 const isSlot = overlay?.id === p.id;
                                 const isWorking = drawing?.id === p.id && !!busy;
+                                const editable = canEditPanel(state, p.id);
                                 const failure = state.panelErrors[p.id];
                                 const failed = failure?.image ? (failure.audio ? "插画和配音失败" : "插画失败") : failure?.audio ? "配音失败" : "";
                                 const frameClass = [
@@ -545,12 +553,13 @@ function Studio({ ctx }: PluginPageProps) {
                                     type="button"
                                     data-panel-id={p.id}
                                     className={frameClass}
+                                    disabled={!editable}
+                                    data-edit-only={locked && editable}
                                     style={{ aspectRatio: w + "/" + h }}
                                     draggable={false}
                                     aria-label={"编辑第 " + number + " 格" + (failed ? "，" + failed : "")}
                                     onPointerDown={e => startDrag(e, p.id)}
                                     onClick={() => {
-                                        if (locked) return;
                                         if (suppressClickRef.current) { suppressClickRef.current = false; return; }
                                         open(p.id);
                                     }}
@@ -559,7 +568,7 @@ function Studio({ ctx }: PluginPageProps) {
                                         {empty ? <div className="cb-empty"><PenLine /><span>{p.scene || "手绘或编辑"}</span></div> :
                                             <Artwork panel={p} book={book} />}
                                         <span className="cb-number">{String(number).padStart(2, "0")}</span>
-                                        <span
+                                        {!locked && <span
                                             className="cb-grip"
                                             aria-hidden="true"
                                             title="拖动调整顺序"
@@ -567,8 +576,8 @@ function Studio({ ctx }: PluginPageProps) {
                                             onClick={e => e.stopPropagation()}
                                         >
                                             <GripVertical size={12} />
-                                        </span>
-                                        {!locked && <span className="cb-frame-hover" aria-hidden="true">编辑</span>}
+                                        </span>}
+                                        {editable && <span className="cb-frame-hover" aria-hidden="true">编辑</span>}
                                         {p.audio && <span className="cb-sound" aria-label="已配音"><Mic size={12} /></span>}
                                         {!isWorking && failed && <span className="cb-working-badge cb-failed-badge" role="alert">
                                             <CircleAlert size={14} />{failed}
@@ -646,8 +655,8 @@ function Studio({ ctx }: PluginPageProps) {
                         "按当前画面导出，可编辑气泡会合入图片，未绘制的格子保留草稿。"}</DialogDescription>
                 </div>
                 <Status panelId={selected?.id} />
-                <fieldset disabled={locked}>
-                    {selected && <PanelEditor key={selected.id} book={book} panel={selected} close={() => open("")} />}
+                <fieldset disabled={selected ? !canEditPanel(state, selected.id) : locked}>
+                    {selected && <PanelEditor key={selected.id} book={book} panel={selected} busy={locked} close={() => open("")} />}
                     {exporting && <div className="cb-stack">
                         <div className="cb-pane-card">
                             <span className="cb-section-title">图片与文档导出</span>

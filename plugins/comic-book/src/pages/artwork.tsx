@@ -192,7 +192,7 @@ export function Sketch({ panel, size, done }: { panel: Panel; size: Book["size"]
         setSaving(true);
         try {
             const file = await png(ref.current!);
-            if (await studio.upload(file, sketch => studio.change(panel.id, { sketch }))) done();
+            if (await studio.upload(file, sketch => studio.change(panel.id, { sketch }), false, panel.id)) done();
             else fail(studio.getSnapshot().error || "保存失败");
         } catch { fail("无法保存草稿。"); }
         finally { setSaving(false); }

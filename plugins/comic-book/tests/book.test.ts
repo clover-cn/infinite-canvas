@@ -5,7 +5,7 @@ import type { PluginContext, GenerateImageInput, GenerateTextInput, GenerateAudi
 import { bubble, dialogueChanged, newBook, outline, pages, panel, pictureRequest, reading, readScript, replaceRole, scriptPrompt, visibleBubbles } from "../src/lib/book";
 import { paint, sheet } from "../src/lib/render";
 import { defaultTail, moveTail, tailGeometry } from "../src/lib/tail";
-import { createStudio } from "../src/lib/studio";
+import { canEditPanel, createStudio } from "../src/lib/studio";
 import { pdf } from "../src/lib/export";
 
 const role = { name: "可可", look: "戴黄帽的白兔" };
@@ -541,6 +541,90 @@ test("继续绘制跳过空白格和已绘插画，失败时只重试缺图", as
     assert.equal(studio.creation().kind, "edit");
     assert.equal(f.text.length, 1);
     assert.equal(f.images.length, 2);
+});
+
+test("单格重绘期间可编辑另一格并保存手绘，重绘完成和重开后两格结果都保留", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    const [first, second] = studio.current().panels;
+    await studio.draw([first]);
+    const previous = studio.current().panels[0];
+    const pending = Promise.withResolvers<{ images: string[] }>();
+    f.models.generateImage = () => pending.promise;
+    const job = studio.draw([previous]);
+    assert.equal(canEditPanel(studio.getSnapshot(), first.id), false);
+    assert.equal(canEditPanel(studio.getSnapshot(), second.id), true);
+    await studio.change(first.id, { scene: "禁止改写当前格" });
+    await studio.change(second.id, { scene: "小桥流水", narration: "入夜了", bubbles: [bubble("小心")] });
+    const draft = new Blob(["手绘"], { type: "image/png" });
+    assert.equal(await studio.upload(draft, sketch => studio.change(second.id, { sketch }), false, second.id), true);
+    assert.equal(studio.getSnapshot().drawing?.id, first.id);
+    assert.equal(await studio.draw([second]), false);
+    assert.equal(await studio.narrate([second]), false);
+    const edited = studio.current().panels[1];
+    assert.ok(edited.sketch);
+    pending.resolve({ images: [image] });
+    assert.equal(await job, true);
+    assert.equal(canEditPanel(studio.getSnapshot(), first.id), true);
+    assert.match(studio.getSnapshot().status, /第 1 格/);
+    const again = f.fresh();
+    await again.load();
+    const [updated, saved] = again.current().panels;
+    assert.notEqual(updated.image, previous.image);
+    assert.equal(updated.scene, previous.scene);
+    assert.deepEqual(saved, edited);
+    assert.equal(saved.scene, "小桥流水");
+    assert.equal(reading(saved), "入夜了\n小心");
+    assert.equal(await (await again.file(saved.sketch)).text(), "手绘");
+});
+
+test("重绘先完成时，另一格仍可完成本地导入，两个附件均保留", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    const [first, second] = studio.current().panels;
+    const model = Promise.withResolvers<{ images: string[] }>();
+    f.models.generateImage = () => model.promise;
+    const job = studio.draw([first]);
+    const file = new Blob(["插画"], { type: "image/png" });
+    assert.equal(await studio.upload(file, key => studio.change(first.id, { image: key }), false, first.id), false);
+    const ready = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    const importing = studio.upload(file, async key => {
+        ready.resolve();
+        await finish.promise;
+        await studio.change(second.id, { image: key });
+    }, false, second.id);
+    await ready.promise;
+    model.resolve({ images: [image] });
+    assert.equal(await job, true);
+    assert.equal(studio.getSnapshot().importing, true);
+    finish.resolve();
+    assert.equal(await importing, true);
+    const again = f.fresh();
+    await again.load();
+    const [a, b] = again.current().panels;
+    assert.ok(f.files.has(a.image));
+    assert.notEqual(a.image, b.image);
+    assert.equal(await (await again.file(b.image)).text(), "插画");
+});
+
+test("批量绘制保护队列内的格子，停止或失败不影响队列外的修改", async () => {
+    for (const stop of [false, true]) {
+        const f = fixture(), studio = f.fresh();
+        await studio.load();
+        const [first, queued, other] = studio.current().panels;
+        const pending = Promise.withResolvers<{ images: string[] }>();
+        f.models.generateImage = () => pending.promise;
+        const job = studio.draw([first, queued]);
+        assert.equal(canEditPanel(studio.getSnapshot(), queued.id), false);
+        assert.equal(canEditPanel(studio.getSnapshot(), other.id), true);
+        await studio.change(other.id, { narration: "夜幕降临" });
+        if (stop) studio.stop();
+        pending.reject(new Error("插画失败"));
+        assert.equal(await job, false);
+        assert.equal(canEditPanel(studio.getSnapshot(), queued.id), true);
+        assert.equal(studio.current().panels[2].narration, "夜幕降临");
+        assert.deepEqual(studio.getSnapshot().panelErrors, stop ? {} : { [first.id]: { image: "插画失败" } });
+    }
 });
 
 test("批量任务中途失败保留已完成插画，不再继续扣费请求", async () => {

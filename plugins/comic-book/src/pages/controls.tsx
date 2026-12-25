@@ -30,22 +30,24 @@ export function Model({ ctx, kind, book }: { ctx: PluginContext; kind: "image" |
         onChange={v => studio.edit({ [key]: v === "default" ? "" : v })} /></label>;
 }
 
-export function Import({ children, action, audio = false }: { children: ReactNode; action: (key: string) => Promise<void>; audio?: boolean }) {
+export function Import({ children, action, audio = false, panelId }: {
+    children: ReactNode; action: (key: string) => Promise<void>; audio?: boolean; panelId?: string;
+}) {
     const ref = useRef<HTMLInputElement>(null);
     return <>
         <input hidden ref={ref} type="file" accept={audio ? "audio/*" : "image/*"} onChange={e => {
             const file = e.target.files?.[0];
             e.target.value = "";
-            if (file) void studio.upload(file, action, audio);
+            if (file) void studio.upload(file, action, audio, panelId);
         }} />
         <Button variant="outline" size="sm" onClick={() => ref.current?.click()}>{audio ? <Upload /> : <ImagePlus />}{children}</Button>
     </>;
 }
 
-export function Remove({ title, action }: { title: string; action: () => void }) {
+export function Remove({ title, action, disabled }: { title: string; action: () => void; disabled?: boolean }) {
     return <AlertDialog>
         <AlertDialogTrigger asChild>
-            <Button size="icon-sm" variant="ghost" className="cb-remove-btn" aria-label={title} title={title}><Trash2 /></Button>
+            <Button size="icon-sm" variant="ghost" className="cb-remove-btn" disabled={disabled} aria-label={title} title={title}><Trash2 /></Button>
         </AlertDialogTrigger>
         <AlertDialogContent>
             <AlertDialogTitle>确认{title}？</AlertDialogTitle>

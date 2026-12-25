@@ -5,12 +5,18 @@ type Library = { books: Book[]; active: string };
 type PanelTask = "image" | "audio";
 type State = Library & {
     loading: boolean; busy: string; unread?: PluginNoticeUnread; error: string; status: string; saving: string;
-    drawing?: { id: string; kind: PanelTask };
+    drawing?: { id: string; kind: "image"; targets: ReadonlySet<string> } | { id: string; kind: "audio" };
+    importing?: boolean;
     thinkingSince?: number;
     reviewId?: string;
     panelErrors: Record<string, Partial<Record<PanelTask, string>>>;
 };
 type Task = (signal: AbortSignal, report: (message: string) => void) => Promise<void>;
+
+export function canEditPanel(state: State, id: string) {
+    return !state.loading && !state.importing &&
+        (!state.busy || (state.drawing?.kind === "image" && !state.drawing.targets.has(id)));
+}
 
 export function dataUrl(file: Blob) {
     return new Promise<string>((resolve, reject) => {
@@ -115,7 +121,7 @@ export function createStudio(ctx: PluginContext) {
         return edit({ panels: next });
     }
     async function run(title: string, action: Task, notify = true) {
-        if (task || state.loading || ctx.signal.aborted) return false;
+        if (task || state.importing || state.loading || ctx.signal.aborted) return false;
         task = new AbortController();
         const signal = AbortSignal.any([task.signal, ctx.signal]);
         if (notify) notifier.clearUnread();
@@ -125,7 +131,9 @@ export function createStudio(ctx: PluginContext) {
             await action(signal, busy => update({ busy }));
             signal.throwIfAborted();
             if (state.saving === "保存失败") throw new Error("未能保存到工作区，请先重试保存。");
-            update({ status: title + "完成" });
+            const drawing = state.drawing;
+            const single = drawing?.kind === "image" && drawing.targets.size === 1;
+            update({ status: single ? `第 ${current().panels.findIndex(p => p.id === drawing.id) + 1} 格绘制完成` : title + "完成" });
             if (notify) notifier.notify("success", "漫画与绘本 · " + title + "完成");
             return true;
         } catch (err) {
@@ -167,8 +175,21 @@ export function createStudio(ctx: PluginContext) {
         signal.throwIfAborted();
         return key;
     }
-    function upload(blob: Blob, assign: (key: string) => Promise<void>, audio = false) {
-        return run("导入", async signal => assign(await put(blob, signal, audio)), false);
+    async function upload(blob: Blob, assign: (key: string) => Promise<void>, audio = false, panelId?: string) {
+        const write = async (signal: AbortSignal) => assign(await put(blob, signal, audio));
+        if (!panelId || !state.drawing) return run("导入", write, false);
+        if (!canEditPanel(state, panelId) || ctx.signal.aborted) return false;
+        // 其他格的手绘和本地导入独立保存，不占用绘制任务，也不随绘制停止。
+        update({ importing: true, error: "" });
+        try {
+            await write(ctx.signal);
+            return !ctx.signal.aborted && state.saving !== "保存失败";
+        } catch (err) {
+            update({ error: err instanceof Error ? err.message : "导入失败，请重试。" });
+            return false;
+        } finally {
+            update({ importing: false });
+        }
     }
 
     async function plan(signal: AbortSignal, reuse: boolean) {
@@ -208,10 +229,12 @@ export function createStudio(ctx: PluginContext) {
     }
     async function draw(panels: Panel[], signal: AbortSignal, report: (s: string) => void) {
         const first = new Map<string, string>();
+        // 整批共用角色参考图，批次外的分镜可继续编辑。
+        const targets = new Set(panels.map(p => p.id));
         for (const p of panels) {
             signal.throwIfAborted();
             const book = current();
-            update({ drawing: { id: p.id, kind: "image" } });
+            update({ drawing: { id: p.id, kind: "image", targets } });
             report("绘制第 " + (book.panels.findIndex(item => item.id === p.id) + 1) + " 格");
             const roles = book.roles.map(r => ({ ...r, portrait: r.portrait || first.get(r.id) || "" }));
             const { prompt, keys, imageMode, drawnDialogue } = pictureRequest({ ...book, roles }, p);
@@ -286,7 +309,11 @@ export function createStudio(ctx: PluginContext) {
         getSnapshot: () => state,
         subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
         enter: () => notifier.enter(),
-        current, load, edit, change, move, reorder, role, add, run, file, upload, narrate,
+        current, load, edit, move, reorder, role, add, run, file, upload, narrate,
+        change(id: string, patch: Partial<Panel>) {
+            if (state.drawing?.kind === "image" && state.drawing.targets.has(id)) return Promise.resolve();
+            return change(id, patch);
+        },
         retry: () => save(state.books, state.active),
         open: (id: string) => save(state.books, id),
         remove() {

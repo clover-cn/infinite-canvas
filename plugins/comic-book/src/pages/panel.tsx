@@ -9,7 +9,7 @@ import { Artwork, Sketch } from "./artwork";
 import { defaultTail } from "../lib/tail";
 import { Choice, Import, Remove, Sound } from "./controls";
 
-export function PanelEditor({ book, panel, close }: { book: Book; panel: Panel; close: () => void }) {
+export function PanelEditor({ book, panel, busy, close }: { book: Book; panel: Panel; busy: boolean; close: () => void }) {
     const [draw, setDraw] = useState(false);
     const [active, select] = useState(-1);
     const edit = (patch: Partial<Panel>) => studio.change(panel.id, patch);
@@ -43,11 +43,11 @@ export function PanelEditor({ book, panel, close }: { book: Book; panel: Panel; 
             <div className="cb-action-bar">
                 <div className="cb-row">
                     <Button size="sm" variant="outline" onClick={() => setDraw(true)}><PenLine />{panel.sketch ? "修改草稿" : "手绘分镜"}</Button>
-                    <Import action={image => edit({ image, imageMode: mode === "editable" ? "editable" : "none", drawnDialogue: "" })}>导入插画</Import>
+                    <Import panelId={panel.id} action={image => edit({ image, imageMode: mode === "editable" ? "editable" : "none", drawnDialogue: "" })}>导入插画</Import>
                 </div>
                 <div className="cb-row">
                     {panel.sketch && <Remove title="删除参考草稿" action={() => edit({ sketch: "" })} />}
-                    {book.panels.length > 1 && <Remove title="删除本格" action={() => {
+                    {book.panels.length > 1 && <Remove title="删除本格" disabled={busy} action={() => {
                         close();
                         void studio.edit({ panels: book.panels.filter(p => p.id !== panel.id) });
                     }} />}
@@ -84,7 +84,7 @@ export function PanelEditor({ book, panel, close }: { book: Book; panel: Panel; 
                     </div>}
                 {current !== mode && <p role="status">当前为{dialogueLabels[current]}，重绘成功后改为{dialogueLabels[mode]}。</p>}
                 {dialogueChanged(book, panel) && <p role="alert">对白已修改，当前插画尚未更新。重绘后生效。</p>}
-                <Button className="cb-btn-lg" disabled={!panel.scene.trim() && !panel.sketch} onClick={() => studio.draw([panel])}>
+                <Button className="cb-btn-lg" disabled={busy || (!panel.scene.trim() && !panel.sketch)} onClick={() => studio.draw([panel])}>
                     <Sparkles />{panel.image ? "重绘这一格" : "生成这一格"}{panel.sketch && " · 使用草稿"}
                 </Button>
             </div>
@@ -128,8 +128,8 @@ export function PanelEditor({ book, panel, close }: { book: Book; panel: Panel; 
                 {panel.audio && <Sound id={panel.audio} />}
                 {panel.audio && reading(panel) !== panel.spoken && <p className="cb-hint">文字已修改，音频仍是上一版。</p>}
                 <div className="cb-row">
-                    <Button size="sm" variant="outline" disabled={!reading(panel)} onClick={() => studio.narrate([panel])}><Mic />合成配音</Button>
-                    <Import audio action={audio => edit({ audio, spoken: reading(panel) })}>导入音轨</Import>
+                    <Button size="sm" variant="outline" disabled={busy || !reading(panel)} onClick={() => studio.narrate([panel])}><Mic />合成配音</Button>
+                    <Import audio panelId={panel.id} action={audio => edit({ audio, spoken: reading(panel) })}>导入音轨</Import>
                     {panel.audio && <Remove title="删除配音" action={() => edit({ audio: "", spoken: "" })} />}
                 </div>
             </div>
