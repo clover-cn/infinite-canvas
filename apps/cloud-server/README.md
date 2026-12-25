@@ -79,6 +79,20 @@ pnpm build:cloud
 
 运行 `pnpm start:cloud`，打开服务地址的 `/admin/`，输入 `.env` 中的 `CLOUD_ADMIN_TOKEN`。默认本机入口为 [云服务管理](http://localhost:8180/admin/)。访问服务根路径会进入后台。管理令牌仅保存在当前页面内存中，退出或刷新后需重新输入。
 
+### 本地无数据库预览后台 UI
+
+修改 `admin/` 下的 HTML、CSS 或 JS 时，如果本机没有启动 PostgreSQL，可以直接运行内置的纯内存模拟预览服务：
+
+```bash
+pnpm --filter @infinite-canvas/cloud-server preview:admin
+```
+
+也可以直接运行 `node apps/cloud-server/scripts/preview-admin.mjs`。该脚本只读取 `apps/cloud-server/admin/` 与 `assets/` 的实时文件，不连接数据库、不修改真实数据，也不会被 `pnpm build:cloud` 打入正式部署包。
+
+- 默认预览地址：`http://127.0.0.1:8181/admin/`（可通过环境变量 `HOST` / `PORT` 覆盖，例如 PowerShell 中 `$env:PORT=8182; node apps/cloud-server/scripts/preview-admin.mjs`）。
+- 登录令牌：输入任意非空字符（如 `demo`）即可进入。
+- 响应头与正式后台保持同一套严格 CSP，修改页面后强刷浏览器（`Ctrl+Shift+R`）即可立即验证样式与交互。
+
 「使用统计」可选择起止日期，查看 Web、Android、鸿蒙的活跃安装数、版本与云同步状态。跨天的平台卡片显示每日活跃安装数之和，同一安装连续几天活跃会计入相应天数。
 
 在「软件更新」填写平台、渠道、版本和更新说明后发布。发布信息保存在 PostgreSQL，所选平台与渠道的客户端下次检查更新时通过原接口读取。其他条目继续使用原清单。生产的新项目可从 `[]` 起步。示例清单的下载地址和摘要仅用于联调。

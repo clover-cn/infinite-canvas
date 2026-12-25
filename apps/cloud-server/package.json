@@ -7,6 +7,7 @@
   },
   "scripts": {
     "start": "node --import tsx --env-file-if-exists=.env src/index.mjs",
+    "preview:admin": "node scripts/preview-admin.mjs",
     "build": "node build.mjs"
   },
   "dependencies": {

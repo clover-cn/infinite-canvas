@@ -21,7 +21,7 @@ import {
     setAdminUserDisabled,
     updateAdminUserQuota,
 } from "./sync.mjs";
-import { readObservedBuilds, readUsage } from "./usage.mjs";
+import { readObservedBuilds, readUsage, readUsageSummary } from "./usage.mjs";
 
 const directory = fileURLToPath(new URL("../admin/", import.meta.url));
 const assetsDirectory = fileURLToPath(new URL("../assets/", import.meta.url));
@@ -59,6 +59,9 @@ export function serveAdmin(app, { pool, token, secret, releasesFile, syncSetting
         const { from = today, through = today } = req.query;
         if (!validDay(from) || !validDay(through) || from > through) return void res.sendStatus(400);
         res.json(await readUsage(pool, from, through));
+    });
+    admin.get("/usage/summary", async (_req, res) => {
+        res.json(await readUsageSummary(pool));
     });
     admin.get("/releases", async (_req, res) => res.json([...((await readReleases(pool, releasesFile)).values())]));
     admin.get("/observed-builds", async (_req, res) => res.json(await readObservedBuilds(pool)));

@@ -85,6 +85,20 @@ export async function readUsage(pool, from, through) {
     return rows;
 }
 
+/** 汇总历史全部日期各平台的累计活跃安装人次与覆盖天数（现有协议按日轮换标识，无法跨日去重）。 */
+export async function readUsageSummary(pool) {
+    const { rows } = await pool.query(`
+        SELECT platform, sum(installs)::text AS total, count(DISTINCT day)::int AS days
+        FROM (
+            SELECT day, platform, installs FROM cloud_usage_daily
+            UNION ALL
+            SELECT day, platform, count(*) AS installs FROM cloud_usage_seen GROUP BY 1, 2
+        ) AS usage
+        GROUP BY 1
+    `);
+    return rows;
+}
+
 /** 读取后台最近收到的各端线上实测版本、构建标识与版本代码，便于发布软件更新时核对。 */
 export async function readObservedBuilds(pool) {
     const { rows } = await pool.query(`
