@@ -87,7 +87,7 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
             >
-                <div key={node.id} className={labeled ? "thin-scrollbar flex h-full w-full touch-pan-x items-center overflow-x-auto overscroll-contain rounded-[inherit]" : "contents"}
+                <div key={node.id} className={labeled ? "hide-scrollbar flex h-full w-full touch-pan-x items-center overflow-x-auto overscroll-contain rounded-[inherit]" : "contents"}
                     onWheel={event => {
                         if (!labeled) return;
                         event.stopPropagation();
