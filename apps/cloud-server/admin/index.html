@@ -398,35 +398,41 @@
                         </form>
                         <p id="feedback-message" class="message" role="status"></p>
                     </div>
-                    <div class="prompt-layout">
-                        <div class="panel prompt-stack">
+                    <div class="prompt-layout feedback-workbench">
+                        <div class="panel feedback-inbox-card">
                             <div class="panel-head"><h2>收件箱</h2></div>
                             <div id="feedback-list" class="feedback-list"></div>
                         </div>
-                        <div class="panel prompt-stack">
-                            <p id="feedback-detail-empty" class="hint">选择左侧一条反馈查看详细内容、附件截图与设备信息。</p>
-                            <div id="feedback-detail-panel" class="prompt-stack" hidden>
-                                <div class="panel-head">
-                                    <h2 id="feedback-detail-title"></h2>
-                                    <span id="feedback-detail-status-badge" class="badge"></span>
+                        <div class="panel feedback-detail-card">
+                            <div id="feedback-detail-empty" class="prompt-empty-state feedback-empty-fill">
+                                <strong>选择左侧一条反馈</strong>
+                                <p class="hint">在此查看反馈正文、附件截图与设备详细信息，并更新处理状态。</p>
+                            </div>
+                            <div id="feedback-detail-panel" class="feedback-detail-layout" hidden>
+                                <div class="feedback-detail-head">
+                                    <div class="feedback-detail-title-row">
+                                        <h2 id="feedback-detail-title"></h2>
+                                        <span id="feedback-detail-status-badge" class="badge"></span>
+                                    </div>
+                                    <p id="feedback-detail-meta" class="hint"></p>
                                 </div>
-                                <p id="feedback-detail-meta" class="hint"></p>
-                                <div class="feedback-content-box"><pre id="feedback-detail-content"></pre></div>
-                                <div id="feedback-detail-images-wrap" class="prompt-stack" hidden>
-                                    <h3>附件图片</h3>
-                                    <div id="feedback-detail-images" class="prompt-image-gallery"></div>
+                                <div class="feedback-detail-scroll">
+                                    <div class="feedback-content-box"><pre id="feedback-detail-content"></pre></div>
+                                    <div id="feedback-detail-images-wrap" class="prompt-stack" hidden>
+                                        <h3>附件图片</h3>
+                                        <div id="feedback-detail-images" class="prompt-image-gallery"></div>
+                                    </div>
+                                    <div class="feedback-device-section">
+                                        <h3>设备详细信息</h3>
+                                        <dl id="feedback-detail-device-list" class="feedback-device-grid"></dl>
+                                        <details class="feedback-raw-device">
+                                            <summary class="hint">查看原始设备 JSON</summary>
+                                            <pre id="feedback-detail-device-json"></pre>
+                                        </details>
+                                    </div>
                                 </div>
-                                <div class="prompt-stack">
-                                    <h3>设备详细信息</h3>
-                                    <dl id="feedback-detail-device-list" class="feedback-device-grid"></dl>
-                                    <details class="feedback-raw-device">
-                                        <summary class="hint">查看原始设备 JSON</summary>
-                                        <pre id="feedback-detail-device-json"></pre>
-                                    </details>
-                                </div>
-                                <form id="feedback-update-form" class="prompt-stack feedback-update-form">
-                                    <h3>处理跟进</h3>
-                                    <div class="pair">
+                                <form id="feedback-update-form" class="feedback-update-bar">
+                                    <div class="feedback-update-fields">
                                         <label>处理状态
                                             <select name="status">
                                                 <option value="open">待处理</option>
@@ -435,13 +441,15 @@
                                                 <option value="closed">已忽略</option>
                                             </select>
                                         </label>
+                                        <label class="feedback-note-field">管理员备注
+                                            <input name="adminNote" maxlength="1000" placeholder="记录定位结论、关联版本或处理说明">
+                                        </label>
                                     </div>
-                                    <label>管理员备注<textarea name="adminNote" rows="3" maxlength="1000" placeholder="记录定位结论、关联版本或处理说明"></textarea></label>
-                                    <div class="panel-footer">
+                                    <div class="feedback-update-actions">
                                         <span id="feedback-action-message" class="message" role="status"></span>
                                         <div class="panel-footer-actions">
-                                            <button id="feedback-delete" class="secondary danger" type="button">删除反馈</button>
-                                            <button class="primary" type="submit">保存处理</button>
+                                            <button id="feedback-delete" class="secondary btn-sm danger" type="button">删除反馈</button>
+                                            <button class="primary primary-accent btn-sm" type="submit">保存处理</button>
                                         </div>
                                     </div>
                                 </form>

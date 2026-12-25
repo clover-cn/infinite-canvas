@@ -169,7 +169,7 @@ export function setupFeedbackAdmin(request, getSession) {
         for (const [key, label] of deviceFieldLabels) {
             const value = deviceInfo[key];
             if (value === undefined || value === null || value === "") continue;
-            const row = node("div", "", "feedback-device-item");
+            const row = node("div", "", key === "userAgent" ? "feedback-device-item feedback-device-item-wide" : "feedback-device-item");
             row.append(node("dt", label), node("dd", formatDeviceValue(key, value)));
             pairs.push(row);
         }
