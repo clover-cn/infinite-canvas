@@ -2,12 +2,15 @@ import { readDebugImageLabelOption, writeDebugImageLabelOption } from "@workbenc
 import { requiresGeneratedExport } from "@workbench/services/workbench-device";
 import { Check, Plus, RotateCcw, X } from "lucide-react";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { useId, useRef, useState } from "react";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
+import { reasoningEfforts, type ReasoningEffort } from "@infinite-canvas/shared/model-execution";
+import { generationLevelLabels } from "@workbench/constant/labels";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { generationOptionCatalog, normalizeGenerationOptions, type GenerationOptionCategory } from "@workbench/lib/generation-options";
 import { useConfigStore, useEffectiveConfig } from "@workbench/stores/use-config-store";
@@ -126,19 +129,31 @@ export function ConfigPreferences() {
                 </div>
                 <div className="grid gap-x-4 gap-y-3.5 rounded-xl border border-(--channel-line) bg-muted/20 p-4 md:grid-cols-2">
                     {modelGroups.map(({ capability, modelKey, label }) => (
-                        <div key={modelKey} className="min-w-0 space-y-1.5">
-                            <label htmlFor={`${sectionId}-${modelKey}`} className="block w-fit text-xs font-medium text-(--channel-secondary)">{label}</label>
-                            <ModelPicker
-                                id={`${sectionId}-${modelKey}`}
-                                config={config}
-                                value={config[modelKey]}
-                                onChange={(model) => updateConfig(modelKey, model)}
-                                capability={capability}
-                                className="bg-background dark:bg-background/60"
-                                fullWidth
-                            />
+                        <div key={modelKey} className="flex min-w-0 gap-3">
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                                <label htmlFor={`${sectionId}-${modelKey}`} className="block w-fit text-xs font-medium text-(--channel-secondary)">{label}</label>
+                                <ModelPicker
+                                    id={`${sectionId}-${modelKey}`}
+                                    config={config}
+                                    value={config[modelKey]}
+                                    onChange={(model) => updateConfig(modelKey, model)}
+                                    capability={capability}
+                                    className="bg-background dark:bg-background/60"
+                                    fullWidth
+                                />
+                            </div>
+                            {capability === "text" && <div className="w-24 shrink-0 space-y-1.5">
+                                <label htmlFor={`${sectionId}-reasoning`} className="block text-xs font-medium text-(--channel-secondary)">文本推理强度</label>
+                                <Select value={config.reasoningEffort} onValueChange={value => updateConfig("reasoningEffort", value as ReasoningEffort)}>
+                                    <SelectTrigger id={`${sectionId}-reasoning`} className="w-full bg-background dark:bg-background/60"><SelectValue /></SelectTrigger>
+                                    <SelectContent position="popper" align="end">
+                                        {reasoningEfforts.map(value => <SelectItem key={value} value={value}>{value === "medium" ? "中等" : generationLevelLabels[value]}</SelectItem>)}
+                                    </SelectContent>
+                                </Select>
+                            </div>}
                         </div>
                     ))}
+                    <p className="m-0 text-xs leading-5 text-(--channel-tertiary) md:col-span-2">提取风格与色卡等文本任务使用默认推理强度，节点和对话的单独设置优先。模型不支持时可选「自动」。</p>
                 </div>
             </section>
 

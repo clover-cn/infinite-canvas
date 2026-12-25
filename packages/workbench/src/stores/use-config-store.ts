@@ -85,7 +85,7 @@ export const defaultConfig: AiConfig = {
     videoWatermark: "false",
     videoMode: "frames",
     systemPrompt: "",
-    reasoningEffort: "auto",
+    reasoningEffort: "medium",
     models: [],
     quality: "auto",
     size: "1:1",
@@ -241,10 +241,15 @@ export const useConfigStore = create<ConfigStore>()(persist(
         storage: createJSONStorage(() => localStorage),
         version: 3,
         partialize: (state) => {
-            const { imageToolbar: _toolbar, ...config } = state.config;
+            const { imageToolbar: _toolbar, reasoningEffort: _effort, ...config } = state.config;
             return { config: { ...config, audioVoice: defaultConfig.audioVoice, channels: [], models: [], apiKey: "", baseUrl: "" } };
         },
-        merge: (persisted, current) => ({ ...current, config: { ...defaultConfig, ...(persisted as Pick<ConfigStore, "config"> | undefined)?.config, audioVoice: defaultConfig.audioVoice, channels: [], models: [] } }),
+        merge: (persisted, current) => ({ ...current, config: {
+            ...defaultConfig,
+            ...(persisted as Pick<ConfigStore, "config"> | undefined)?.config,
+            reasoningEffort: defaultConfig.reasoningEffort,
+            audioVoice: defaultConfig.audioVoice, channels: [], models: [],
+        } }),
     },
 ));
 

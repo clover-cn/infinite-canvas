@@ -3,9 +3,7 @@ import { type ReactNode } from "react";
 
 import { type CanvasTheme } from "@workbench/lib/canvas-theme";
 import type { AiConfig } from "@workbench/stores/use-config-store";
-import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
-
-const reasoningEffortOptions: ReasoningEffort[] = ["auto", "low", "medium", "high", "xhigh"];
+import { reasoningEfforts as reasoningEffortOptions, type ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 
 type TextSettingsPanelProps = {
     config: AiConfig;

@@ -7,6 +7,7 @@ import { canvasDocumentNodes, canvasNodeMedia } from "./canvas/ops/archive-resou
 import { serializeCanvasDocument, serializeStorageData, StorageError } from "./storage-data.js";
 import { channelsSchema } from "./channels.js";
 import { audioReferenceModes, modelCapabilities } from "./models.js";
+import { reasoningEfforts } from "./model-execution.js";
 
 export const appPreferencesKey = "app-preferences";
 const imageToolbarSchema = z.object({
@@ -36,6 +37,7 @@ export const appPreferencesSchema = z.object({
     imageModel: z.string(),
     videoModel: z.string(),
     textModel: z.string(),
+    reasoningEffort: z.enum(reasoningEfforts),
     audioModel: z.string(),
     canvasImageCount: z.string(),
     autoFocusOnSelect: z.boolean(),

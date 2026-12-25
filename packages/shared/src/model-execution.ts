@@ -2,7 +2,8 @@ import type { ModelMediaInput } from "./model-http.js";
 
 export type TextAgentProtocol = "responses" | "chat-completions" | "anthropic" | "gemini";
 
-export type ReasoningEffort = "auto" | "low" | "medium" | "high" | "xhigh";
+export const reasoningEfforts = ["auto", "low", "medium", "high", "xhigh"] as const;
+export type ReasoningEffort = typeof reasoningEfforts[number];
 export type AgentModelSettings = {
     /**
      * 模型的上下文窗口大小。
