@@ -11,7 +11,7 @@ export type CloudSyncRow = CloudSyncEntry & Pick<LanSyncRow, "revision">;
 
 export function isCloudDeleted(row: Pick<CloudSyncEntry, "collection" | "value"> | null | undefined) {
     if (row?.value !== null) return false;
-    return row.collection === "projects" || row.collection === "chats" || row.collection === "agentRecords" ||
+    return row.collection === "projects" || row.collection === "chats" || row.collection === "agentRecords" || row.collection === "styles" ||
         row.collection === "imageRecords" || row.collection === "videoRecords" || row.collection === "audioRecords";
 }
 

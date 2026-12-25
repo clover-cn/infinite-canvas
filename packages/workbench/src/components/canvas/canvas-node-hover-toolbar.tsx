@@ -15,7 +15,8 @@ import { type ViewportTransform } from "@workbench/types/canvas";
 import type { CanvasNodeToolbarItem, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { CanvasToolbarContent } from "./canvas-toolbar-content";
 import { ImageToolSettingsModal } from "./canvas-image-toolbar-settings-modal";
-import { IMAGE_TOOLBAR_PREFERENCES_KEY, isImageToolbarToolVisible, mergeImageToolOrder, orderedImageTools, type ImageToolbarPreferences } from "./canvas-image-toolbar-preferences";
+import { useConfigStore } from "@workbench/stores/use-config-store";
+import { isImageToolbarToolVisible, mergeImageToolOrder, orderedImageTools } from "./canvas-image-toolbar-preferences";
 
 type CanvasNodeHoverToolbarProps = {
     node: CanvasNodeData | null;
@@ -26,10 +27,8 @@ type CanvasNodeHoverToolbarProps = {
 };
 
 export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraTools = [] }: CanvasNodeHoverToolbarProps) {
-    const [preferences, setPreferences] = useState<ImageToolbarPreferences>(() => {
-        const stored = window.localStorage.getItem(IMAGE_TOOLBAR_PREFERENCES_KEY);
-        return stored ? JSON.parse(stored) : { visibility: {}, showLabels: false };
-    });
+    const preferences = useConfigStore(state => state.config.imageToolbar);
+    const updateConfig = useConfigStore(state => state.updateConfig);
     const [draftPreferences, setDraftPreferences] = useState(preferences);
     const [imageToolSettingsOpen, setImageToolSettingsOpen] = useState(false);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -108,8 +107,7 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
 
     const saveImageToolSettings = () => {
         if (scrollerRef.current && preferences.order !== draftPreferences.order) scrollerRef.current.scrollLeft = 0;
-        setPreferences(draftPreferences);
-        window.localStorage.setItem(IMAGE_TOOLBAR_PREFERENCES_KEY, JSON.stringify(draftPreferences));
+        updateConfig("imageToolbar", draftPreferences);
         closeImageToolSettings();
     };
 

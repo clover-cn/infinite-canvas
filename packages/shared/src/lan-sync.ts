@@ -9,7 +9,30 @@ import { channelsSchema } from "./channels.js";
 import { audioReferenceModes, modelCapabilities } from "./models.js";
 
 export const appPreferencesKey = "app-preferences";
+const imageToolbarSchema = z.object({
+    order: z.array(z.string()).optional(),
+    visibility: z.record(z.string(), z.boolean()),
+    showLabels: z.boolean(),
+});
+export type ImageToolbarPreferences = z.infer<typeof imageToolbarSchema>;
+
+// 图片上的提取结果允许保留未填完的编辑内容，收藏时再校验名称和色值。
+const imageStyleSchema = z.object({
+    name: z.string(), category: z.string(), subcategory: z.string(), prompt: z.string(),
+    colors: z.array(z.object({ label: z.string(), value: z.string() })),
+});
+const imageStyleRecord = z.union([imageStyleSchema, z.object({ deleted: z.literal(true) })]);
+export type ImageStyleRecord = z.infer<typeof imageStyleRecord>;
+const styleText = z.string().trim().min(1);
+export const canvasStyleSchema = imageStyleSchema.extend({
+    name: styleText, prompt: styleText,
+    category: z.string().trim().default(""), subcategory: z.string().trim().default(""),
+    colors: z.array(z.object({ label: styleText, value: z.string().regex(/^#[0-9a-f]{6}$/i) })),
+});
+const libraryStyleSchema = canvasStyleSchema.extend({ id: z.string(), updatedAt: z.number() });
+
 export const appPreferencesSchema = z.object({
+    imageToolbar: imageToolbarSchema,
     imageModel: z.string(),
     videoModel: z.string(),
     textModel: z.string(),
@@ -21,7 +44,7 @@ export const appPreferencesSchema = z.object({
     generationOptions: z.record(z.string(), z.array(z.object({ value: z.string(), label: z.string(), enabled: z.boolean(), custom: z.boolean().optional() }))),
 }).partial();
 
-export const lanSyncCollections = ["scripts", "channels", "appPreferences", "library", "projects", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords"] as const;
+export const lanSyncCollections = ["scripts", "channels", "appPreferences", "library", "projects", "chats", "agentRecords", "imageRecords", "videoRecords", "audioRecords", "styles", "imageStyles"] as const;
 export const lanSyncCollectionSchema = z.enum(lanSyncCollections);
 export type LanSyncCollection = z.infer<typeof lanSyncCollectionSchema>;
 export const lanSingletonKeys: Partial<Record<LanSyncCollection, string>> = { channels: "channels", appPreferences: "state", scripts: "state", library: "state" };
@@ -72,7 +95,7 @@ function keyed(items: unknown[], field: string) {
 }
 
 /** 同一属性冲突时采用主机已接收的值。删除优先于对同一条记录的编辑。 */
-function mergeValue(base: unknown, local: unknown, host: unknown, channelField?: string): unknown {
+function mergeValue(base: unknown, local: unknown, host: unknown, fieldName?: string): unknown {
     if (sameLanValue(local, base) || sameLanValue(local, host)) return host;
     if (sameLanValue(host, base)) return local;
     if (base !== undefined && (local === undefined || host === undefined)) return undefined;
@@ -81,17 +104,19 @@ function mergeValue(base: unknown, local: unknown, host: unknown, channelField?:
         const keys = new Set([...Object.keys(before), ...Object.keys(host), ...Object.keys(local)]);
         return Object.fromEntries([...keys].flatMap((key) => {
             const get = (row: Record<string, unknown>) => Object.hasOwn(row, key) ? row[key] : undefined;
-            const value = mergeValue(get(before), get(local), get(host), channelField === undefined ? undefined : key);
+            const value = mergeValue(get(before), get(local), get(host), fieldName === undefined ? undefined : key);
             return value === undefined ? [] : [[key, value]];
         }));
     }
     if (Array.isArray(local) && Array.isArray(host) && (base === undefined || Array.isArray(base))) {
         const before = base ?? [];
-        const field = channelField === "models" ? "name" : "id";
+        // 工具顺序和色卡按完整列表解决并发冲突，不能合并成重复的两组。
+        if (fieldName === "order" || fieldName === "colors") return host;
+        const field = fieldName === "models" ? "name" : "id";
         const old = keyed(before, field), ours = keyed(local, field), theirs = keyed(host, field);
         if (old && ours && theirs) {
             return [...new Set([...theirs.keys(), ...ours.keys()])].flatMap((id) => {
-                const value = mergeValue(old.get(id), ours.get(id), theirs.get(id), channelField);
+                const value = mergeValue(old.get(id), ours.get(id), theirs.get(id), fieldName);
                 return value === undefined ? [] : [value];
             });
         }
@@ -108,7 +133,15 @@ function mergeValue(base: unknown, local: unknown, host: unknown, channelField?:
 }
 
 export function mergeLanValue(collection: LanSyncCollection, base: unknown, local: unknown, host: unknown) {
-    const value = mergeValue(base ?? undefined, local ?? undefined, host ?? undefined, collection === "channels" ? collection : undefined) ?? null;
+    // 同一图片重新提取时仍使用原键，已见过删除的设备可以写入新结果。
+    if (collection === "imageStyles") {
+        if (sameLanValue(local, base)) return host ?? null;
+        if (sameLanValue(host, base)) return local ?? null;
+        if ((object(local) && local.deleted === true) || (object(host) && host.deleted === true)) return { deleted: true };
+        return host ?? local ?? null;
+    }
+    const field = collection === "channels" || collection === "appPreferences" || collection === "styles" ? collection : undefined;
+    const value = mergeValue(base ?? undefined, local ?? undefined, host ?? undefined, field) ?? null;
     if (value === null) return value;
     if (collection === "scripts") {
         const directory = lanScriptsSchema.parse(value);
@@ -159,6 +192,10 @@ export function portableLanValue(collection: LanSyncCollection, key: string, val
     if (expected && key !== expected) throw new StorageError("STORAGE_INVALID");
     if (value == null) return null;
     if (collection === "appPreferences") return appPreferencesSchema.parse(value);
+    if (collection === "imageStyles") {
+        if (!/^[a-f0-9]{64}$/.test(key)) throw new StorageError("STORAGE_INVALID");
+        return imageStyleRecord.parse(value);
+    }
     if (collection === "channels") {
         const parsed = channelsSchema.safeParse(value);
         if (!parsed.success) throw new StorageError("STORAGE_INVALID");
@@ -187,6 +224,7 @@ export function portableLanValue(collection: LanSyncCollection, key: string, val
         return serializeStorageData(chat);
     }
     if (!object(value) || value.id !== key) throw new StorageError("STORAGE_INVALID");
+    if (collection === "styles") return libraryStyleSchema.parse(value);
     if (collection === "agentRecords") return serializeStorageData(value);
     const kind = collection === "imageRecords" ? "image" : collection === "videoRecords" ? "video" : "audio";
     const log = portableGenerationRecord(kind, value);
@@ -195,7 +233,7 @@ export function portableLanValue(collection: LanSyncCollection, key: string, val
 }
 
 export function lanMediaReferences(collection: LanSyncCollection, value: unknown): LanSyncMedia[] {
-    if (collection === "scripts" || collection === "channels" || collection === "appPreferences") return [];
+    if (collection === "scripts" || collection === "channels" || collection === "appPreferences" || collection === "styles" || collection === "imageStyles") return [];
     if (!object(value)) return [];
     if (collection === "projects") return canvasNodeMedia(canvasDocumentNodes(canvasDocumentSchema.parse(value)))
         .filter((resource): resource is LanSyncMedia => resource.collection === "images" || resource.collection === "media");

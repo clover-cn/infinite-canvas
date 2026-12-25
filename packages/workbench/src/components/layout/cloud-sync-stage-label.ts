@@ -7,6 +7,8 @@ const syncStageLabels = {
     channels: "正在同步模型渠道…",
     appPreferences: "正在同步工作台偏好…",
     library: "正在同步素材库…",
+    styles: "正在同步风格库…",
+    imageStyles: "正在同步图片风格与色卡…",
     projects: "正在同步画布及其素材…",
     chats: "正在同步聊天记录及其素材…",
     agentRecords: "正在同步创作对话及其素材…",

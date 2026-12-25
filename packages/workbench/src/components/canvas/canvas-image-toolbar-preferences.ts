@@ -1,19 +1,5 @@
 import type { CanvasNodeToolbarItem } from "@infinite-canvas/plugin-sdk";
 
-export type ImageToolbarPreferences = {
-    order?: string[];
-    /**
-     * 按贡献 ID 保存用户选择，暂时不可用的工具仍保留选择。
-     */
-    visibility: Record<string, boolean>;
-    /**
-     * 是否在按钮旁显示文字。
-     */
-    showLabels: boolean;
-};
-
-export const IMAGE_TOOLBAR_PREFERENCES_KEY = "canvas-image-toolbar-preferences";
-
 export function orderedImageTools(tools: CanvasNodeToolbarItem[], order?: string[]) {
     if (!order?.length) return tools;
     const positions = new Map(order.map((id, index) => [id, index]));

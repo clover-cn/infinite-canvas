@@ -2,7 +2,7 @@ import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { resolveTrialVoice, trialPoolId } from "@infinite-canvas/shared/trial";
 import { useTrialStore } from "./use-trial-store";
-import { appPreferencesKey, appPreferencesSchema, sameLanValue } from "@infinite-canvas/shared/lan-sync";
+import { appPreferencesKey, appPreferencesSchema, sameLanValue, type ImageToolbarPreferences } from "@infinite-canvas/shared/lan-sync";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -53,6 +53,7 @@ export type AiConfig = {
     proxyEnabled: boolean;
     proxyUrl: string;
     autoFocusOnSelect: boolean;
+    imageToolbar: ImageToolbarPreferences;
     hideTrialModels: boolean;
     generationOptions: GenerationOptions;
 };
@@ -94,6 +95,7 @@ export const defaultConfig: AiConfig = {
     proxyEnabled: false,
     proxyUrl: DEFAULT_LOCAL_PROXY_URL,
     autoFocusOnSelect: false,
+    imageToolbar: { visibility: {}, showLabels: false },
     hideTrialModels: false,
     generationOptions: defaultGenerationOptions,
 };
@@ -238,12 +240,15 @@ export const useConfigStore = create<ConfigStore>()(persist(
         name: CONFIG_STORE_KEY,
         storage: createJSONStorage(() => localStorage),
         version: 3,
-        partialize: (state) => ({ config: { ...state.config, audioVoice: defaultConfig.audioVoice, channels: [], models: [], apiKey: "", baseUrl: "" } }),
+        partialize: (state) => {
+            const { imageToolbar: _toolbar, ...config } = state.config;
+            return { config: { ...config, audioVoice: defaultConfig.audioVoice, channels: [], models: [], apiKey: "", baseUrl: "" } };
+        },
         merge: (persisted, current) => ({ ...current, config: { ...defaultConfig, ...(persisted as Pick<ConfigStore, "config"> | undefined)?.config, audioVoice: defaultConfig.audioVoice, channels: [], models: [] } }),
     },
 ));
 
-/** 读取工作区偏好，只同步偏好页字段。浏览器现有偏好用于首次初始化。 */
+/** 读取工作区偏好，只同步偏好协议中的字段。浏览器现有偏好用于首次初始化。 */
 export async function loadAppPreferences() {
     const read = async () => {
         const value = await storage.state.getItem<string>(appPreferencesKey);

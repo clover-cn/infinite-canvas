@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, LoaderCircle, Palette, Plus, Trash2, X } from "lucide-react";
 import { sha256 } from "@infinite-canvas/shared/utils/sha256";
+import { sameLanValue, type ImageStyleRecord } from "@infinite-canvas/shared/lan-sync";
 import { nanoid } from "nanoid";
 import { toast } from "sonner";
 import type { CanvasAssetInput, PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
@@ -42,7 +43,11 @@ export function CanvasStylesTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
     const [selection, setSelection] = useState<string[] | null>(null);
     const [removing, setRemoving] = useState<Entry[]>([]);
     const [working, setWorking] = useState(false);
-    const query = useQuery({ queryKey: libraryKey, queryFn: loadStyles });
+    const query = useQuery({ queryKey: libraryKey, queryFn: loadStyles, refetchOnMount: "always" });
+    const client = useQueryClient();
+    useEffect(() => storage.styles.subscribe?.(() => {
+        void client.invalidateQueries({ queryKey: libraryKey });
+    }), [client]);
     const items = query.data?.filter(item => [item.name, item.category, item.subcategory, styleText(item)].join(" ").toLowerCase().includes(keyword.trim().toLowerCase()));
     async function removeStyles() {
         setWorking(true);
@@ -125,6 +130,11 @@ export function CanvasStylesTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
 
 type EditorProps = { source?: { storageKey?: string; url?: string }; entry?: Entry; insert: Insert; onClose: () => void };
 
+async function readImageStyle(key: string) {
+    const record = await storage.imageStyles.getItem<ImageStyleRecord>(key);
+    return record && !("deleted" in record) ? record : undefined;
+}
+
 function StyleFields({ style, change, image }: { style: Style; change: (next: Style) => void; image: string }) {
     const { colors } = style;
     const update = (index: number, patch: Partial<Style["colors"][number]>) =>
@@ -167,6 +177,7 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
     const [error, setError] = useState("");
     const [deleting, setDeleting] = useState(false);
     const [imageKey, setImageKey] = useState("");
+    const [changedElsewhere, setChangedElsewhere] = useState(false);
     const persisted = useRef<Style | undefined>(undefined);
     const owner = useRef<AbortController | null>(null);
     useEffect(() => {
@@ -174,7 +185,7 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
         owner.current = controller;
         const { signal } = controller;
         if (source) void sha256(new TextEncoder().encode(source.storageKey || source.url).buffer).then(async key => {
-            const saved = await storage.imageStyles.getItem<Style>(key);
+            const saved = await readImageStyle(key);
             if (signal.aborted) return;
             setImageKey(key);
             if (saved) {
@@ -187,6 +198,28 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
         }).catch(() => { if (!signal.aborted) setError("图片读取失败，请检查原图后重新打开。"); });
         return () => controller.abort();
     }, [source]);
+
+    useEffect(() => {
+        if (!imageKey) return;
+        let active = true;
+        const unsubscribe = storage.imageStyles.subscribe?.(async key => {
+            if (key !== null && key !== imageKey) return;
+            try {
+                const saved = await readImageStyle(imageKey);
+                if (!active || sameLanValue(saved, persisted.current)) return;
+                setDeleting(false);
+                if (busy || draft !== persisted.current) {
+                    setChangedElsewhere(true);
+                    return;
+                }
+                persisted.current = saved;
+                setDraft(saved);
+            } catch {
+                if (active) setError("同步后的图片风格读取失败，请重新打开。");
+            }
+        });
+        return () => { active = false; unsubscribe?.(); };
+    }, [imageKey, busy, draft]);
 
     async function analyze() {
         const signal = owner.current!.signal;
@@ -207,8 +240,14 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
     }
 
     async function persist(value: Style) {
-        if (!source || persisted.current === value) return;
+        if (!source || changedElsewhere || persisted.current === value) return;
         try {
+            const current = await readImageStyle(imageKey);
+            if (!sameLanValue(current, persisted.current)) {
+                setChangedElsewhere(true);
+                return false;
+            }
+            owner.current?.signal.throwIfAborted();
             await storage.imageStyles.setItem(imageKey, value);
             persisted.current = value;
         } catch {
@@ -226,15 +265,20 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
         try {
             if (action === "delete") {
                 failure = "删除提取结果失败，请重试。";
-                await storage.imageStyles.removeItem(imageKey);
+                await storage.imageStyles.setItem<ImageStyleRecord>(imageKey, { deleted: true });
             } else {
-                await persist(draft);
+                if (await persist(draft) === false) return;
                 if (signal.aborted) return;
                 if (action !== "close") {
                     const result = styleSchema.safeParse(draft);
                     if (!result.success) return setError("请填写名称、风格提示词和各颜色名称，色值使用 #RRGGBB 格式。");
                     if (action === "library") {
                         failure = "风格库写入失败，请重试。";
+                        if (entry && !sameLanValue(entry, await storage.styles.getItem<Entry>(entry.id))) {
+                            setError("这条风格已在其他设备修改或删除，请重新打开。");
+                            return;
+                        }
+                        signal.throwIfAborted();
                         await storage.styles.setItem(entry?.id ?? nanoid(), { ...result.data, updatedAt: Date.now() });
                         void client.invalidateQueries({ queryKey: libraryKey });
                     } else {
@@ -269,10 +313,11 @@ export function StyleEditor({ source, entry, insert, onClose }: EditorProps) {
                 <p className="text-xs leading-5 opacity-65">开始提取后会将原图发送给所选文本模型，可能产生调用费用。色值由模型估算，可在保存前调整。</p>
             </div>}
         </fieldset>
-        {source && draft && !deleting && <p className="mt-2 text-xs opacity-60">提取结果随图片保留。只有点击「加入风格库」才会收藏副本。</p>}
+        {changedElsewhere ? <p role="alert" className="mt-2 text-sm text-destructive">图片风格已在其他设备更新。可将当前内容加入风格库保留副本，关闭后将使用同步结果。</p>
+            : source && draft && !deleting && <p className="mt-2 text-xs opacity-60">提取结果随图片保留。只有点击「加入风格库」才会收藏副本。</p>}
         {error && <p role="alert" className="mt-3 break-words text-sm text-destructive">{error}</p>}
         <div className="mt-4 flex flex-wrap items-center justify-end gap-1">
-            {source && draft && !deleting && <button className={action + " mr-auto text-destructive"} disabled={busy} onClick={() => { setError(""); setDeleting(true); }}><Trash2 className="size-4" />删除结果</button>}
+            {source && draft && !deleting && !changedElsewhere && <button className={action + " mr-auto text-destructive"} disabled={busy} onClick={() => { setError(""); setDeleting(true); }}><Trash2 className="size-4" />删除结果</button>}
             {saving && <LoaderCircle className="size-4 animate-spin" aria-label="正在保存更改" />}
             <button className={action} disabled={saving} onClick={() => deleting ? setDeleting(false) : void finish("close")}>{busy && !draft ? "停止提取" : source && draft && !deleting ? "关闭" : "取消"}</button>
             {deleting ? <button className={action + " text-destructive"} disabled={busy} onClick={() => void finish("delete")}>确认删除</button>

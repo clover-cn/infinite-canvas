@@ -1445,7 +1445,7 @@ async function uploadMedia(storage: StorageCollection, connection: LanConnection
 export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) {
     if (useStorage) throw new Error("LAN_SYNC_ALREADY_INITIALIZED");
     const syncCollections: readonly LanSyncCollection[] = canUseCanvas() ? lanSyncCollections
-        : lanSyncCollections.filter((collection) => collection !== "projects" && collection !== "chats");
+        : lanSyncCollections.filter((collection) => collection !== "projects" && collection !== "chats" && collection !== "styles" && collection !== "imageStyles");
     let writes = Promise.resolve<unknown>(undefined);
     let syncing = false;
     let cloudRetry: { signal: AbortSignal; at: number } | undefined;
@@ -2048,6 +2048,8 @@ export function withLanSync(base: StorageAdapter, baseChannels: ChannelAdapter) 
             deleteThread: (id, projectId, updatedAt) => localWrite(() => base.chats.deleteThread(id, projectId, updatedAt), { collection: "chats", key: id }),
         },
         agentRecords: wrapped(base.agentRecords, "agentRecords"),
+        styles: wrapped(base.styles, "styles"),
+        imageStyles: wrapped(base.imageStyles, "imageStyles"),
         imageRecords: wrapped(base.imageRecords, "imageRecords"),
         videoRecords: wrapped(base.videoRecords, "videoRecords"),
         audioRecords: wrapped(base.audioRecords, "audioRecords"),

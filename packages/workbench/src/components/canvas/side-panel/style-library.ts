@@ -1,25 +1,19 @@
-import { z } from "zod";
+import type { z } from "zod";
+import { canvasStyleSchema } from "@infinite-canvas/shared/lan-sync";
 import { storage } from "@workbench/services/storage/runtime";
 import { requestImageQuestion } from "@workbench/services/api/image";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 
-const text = z.string().trim().min(1);
+export { canvasStyleSchema as styleSchema };
 export const hex = /^#[0-9a-f]{6}$/i;
-export const styleSchema = z.object({
-    name: text,
-    category: z.string().trim().default(""),
-    subcategory: z.string().trim().default(""),
-    prompt: text,
-    colors: z.array(z.object({ label: text, value: z.string().regex(hex) })),
-});
-export type Style = z.infer<typeof styleSchema>;
+export type Style = z.infer<typeof canvasStyleSchema>;
 export type Entry = Style & { id: string; updatedAt: number };
 export const libraryKey = ["canvas-styles"];
 
 export async function loadStyles() {
     const entries: Entry[] = [];
     await storage.styles.iterate<Entry, void>((item, id) => {
-        entries.push({ ...styleSchema.parse(item), id, updatedAt: item.updatedAt });
+        entries.push({ ...canvasStyleSchema.parse(item), id, updatedAt: item.updatedAt });
     });
     return entries.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -45,7 +39,7 @@ export async function extractStyle(config: AiConfig, url: string, signal: AbortS
     }], () => {}, { signal });
     signal.throwIfAborted();
     try {
-        const style = styleSchema.parse(JSON.parse(result.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "")));
+        const style = canvasStyleSchema.parse(JSON.parse(result.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "")));
         if (style.colors.length) return style;
     } catch {}
     throw new Error("模型未返回完整的风格与色卡，请重试或更换支持看图的文本模型。");
