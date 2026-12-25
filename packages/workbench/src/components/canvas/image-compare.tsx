@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeftRight, Check, Columns2, Eye, Link2, Maximize2, Pin, Search, Shuffle, SlidersHorizontal, X, Zap, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { loadImagePreview, readImageBlob } from "@workbench/services/image-storage";
@@ -28,7 +30,7 @@ function Thumbnail({ item }: { item: CompareItem }) {
         void loadImagePreview(item.storageKey, true).then(value => { if (live) setUrl(value); }).catch(() => {});
         return () => { live = false; };
     }, [item]);
-    return url ? <img alt="" src={url} className="size-10 object-contain" /> : null;
+    return url ? <img alt="" src={url} className="size-9 rounded-md object-contain" /> : <span className="size-9 rounded-md bg-muted" />;
 }
 
 function useOriginal(item: CompareItem) {
@@ -158,8 +160,16 @@ export default function ImageCompare({ items, close, apply }: {
             window.removeEventListener("blur", blur);
         };
     });
-    const button = "rounded-md px-2 py-1.5 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40";
-    const active = (on: boolean) => on ? { background: theme.toolbar.activeBg } : undefined;
+    const button = "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition hover:bg-black/6 disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-white/10";
+    const iconBtn = "inline-flex size-8 cursor-pointer items-center justify-center rounded-lg transition hover:bg-black/6 disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-white/10";
+    const active = (on: boolean) => on ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.toolbar.item };
+    const zoomPercent = Math.round(views[0].zoom * 100);
+    const modeItems = [
+        { key: "并排", Icon: Columns2 },
+        { key: "滑杆", Icon: SlidersHorizontal },
+        { key: "闪切", Icon: Zap },
+    ] as const;
+    const targetActionLabel = order[confirmation ?? 0]?.read ? "向桌面推荐" : items[0].nodeId === items[1].nodeId ? "设为主图" : "定位并选中";
     async function choose(index: number) {
         if (blind) { setWinner(index); return; }
         if (confirmation !== index) { setConfirmation(index); return; }
@@ -170,36 +180,84 @@ export default function ImageCompare({ items, close, apply }: {
     }
     return createPortal(<dialog ref={dialog} aria-label="图片对比" className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none p-0 text-sm open:flex open:flex-col"
         style={{ background: theme.canvas.background, color: theme.node.text }} onCancel={close} onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
-        <header className="flex flex-wrap items-center justify-center gap-1 p-2">
-            <button aria-label="关闭对比" className={button} onClick={close}><X size={18}/></button>
-            <strong className="mr-auto">图片对比</strong>
-            {["并排", "滑杆", "闪切"].map(m => <button key={m} className={button} style={active(mode === m)} onClick={() => setMode(m)}>{m}</button>)}
-            <button aria-label="交换基准图与候选图" className={button} onClick={() => { setA(b); setB(a); setViews([views[1], views[0]]); }}><ArrowLeftRight size={16}/></button>
-            {blind ? <button className={button} disabled={winner == null} onClick={() => {
-                if (winner == null) return;
-                if (winner !== a) setB(winner);
-                setBlind(false);
-                setDetails(true);
-            }}>{winner == null ? "请选择最佳" : "揭晓 #" + (winner + 1)}</button> : <>
-                <button className={button} onClick={shuffle}>盲选</button>
-                <button className={button} style={active(details)} onClick={() => setDetails(!details)}>参数</button>
-            </>}
-        </header>
-        {details && !blind && <aside className="absolute inset-x-0 bottom-0 z-10 max-h-[65dvh] overflow-auto p-4 shadow-lg md:inset-x-auto md:top-16 md:right-3 md:bottom-auto md:w-96 md:max-h-[80dvh]" style={{ background: theme.node.panel }}>
-            <div className="flex items-center justify-between"><strong>参数对比</strong>
-                <label><input type="checkbox" checked={different} onChange={e => setDifferent(e.target.checked)} /> 仅显示差异</label>
-                <button className={button} aria-label="关闭参数" onClick={() => setDetails(false)}><X size={16}/></button>
+        {/* 顶栏：左标题与盲选状态 / 中模式切换 / 右辅助工具 */}
+        <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4" style={{ background: theme.node.panel, borderColor: theme.toolbar.border }}>
+            <div className="flex min-w-0 items-center gap-2">
+                <button aria-label="关闭对比" className={iconBtn} onClick={close}><X size={18} /></button>
+                <strong className="truncate text-sm font-semibold">图片对比</strong>
+                {blind && <span className="shrink-0 rounded-full bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground">盲选 · 已隐去来源</span>}
             </div>
-            {winner != null && <button className={button} disabled={busy} onClick={() => void choose(winner)}>应用最佳 #{winner + 1} · {order[winner].title}</button>}
-            <div className="grid grid-cols-[4rem_1fr_1fr] gap-2 py-2"><span/><b>A</b><b>B</b></div>
-            {Object.entries(properties(order[a])).map(([label, left]) => {
-                const right = properties(order[b])[label];
-                if (different && left === right) return null;
-                return <div className="grid grid-cols-[4rem_1fr_1fr] gap-2 whitespace-pre-wrap break-all rounded p-2" key={label} style={active(left !== right)}>
-                    <span style={{ color: theme.node.label }}>{label}</span><span>{left || "未记录"}</span><span>{right || "未记录"}</span>
-                </div>;
-            })}
+            <div className="flex items-center gap-0.5 rounded-xl border p-0.5" style={{ background: theme.canvas.background, borderColor: theme.toolbar.border }}>
+                {modeItems.map(({ key, Icon }) => {
+                    const on = mode === key;
+                    return <button key={key} type="button" aria-pressed={on}
+                        className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[9px] px-3 text-xs font-medium transition ${on ? "bg-primary text-primary-foreground shadow-xs" : "opacity-75 hover:opacity-100"}`}
+                        onClick={() => setMode(key)}>
+                        <Icon className="size-3.5" />{key}
+                    </button>;
+                })}
+            </div>
+            <div className="flex items-center gap-1.5">
+                <button type="button" aria-label="交换 A 与 B" title="交换 A 与 B" className={button} style={{ color: theme.toolbar.item }}
+                    onClick={() => { setA(b); setB(a); setViews([views[1], views[0]]); }}>
+                    <ArrowLeftRight className="size-3.5" /><span className="hidden sm:inline">交换</span>
+                </button>
+                <span className="h-4 w-px" style={{ background: theme.toolbar.border }} aria-hidden />
+                {blind ? (
+                    <Button size="sm" className="h-8 rounded-lg px-3 text-xs" disabled={winner == null} onClick={() => {
+                        if (winner == null) return;
+                        if (winner !== a) setB(winner);
+                        setBlind(false);
+                        setDetails(true);
+                    }}>
+                        <Eye className="size-3.5" />{winner == null ? "请先选 A/B" : `揭晓 #${winner + 1}`}
+                    </Button>
+                ) : <>
+                    <button type="button" className={button} style={{ color: theme.toolbar.item }} onClick={shuffle}>
+                        <Shuffle className="size-3.5" /><span className="hidden sm:inline">盲选</span>
+                    </button>
+                    <button type="button" aria-pressed={details} className={button} style={active(details)} onClick={() => setDetails(!details)}>
+                        <SlidersHorizontal className="size-3.5" /><span className="hidden sm:inline">参数</span>
+                    </button>
+                </>}
+            </div>
+        </header>
+
+        {/* 参数对比抽屉 */}
+        {details && !blind && <aside className="thin-scrollbar absolute inset-x-3 bottom-24 z-30 max-h-[62dvh] overflow-auto rounded-2xl border p-4 shadow-2xl md:inset-x-auto md:top-[68px] md:right-4 md:bottom-auto md:w-[400px] md:max-h-[calc(100dvh-160px)]"
+            style={{ background: theme.node.panel, borderColor: theme.toolbar.border }}>
+            <div className="mb-3 flex items-center justify-between gap-2">
+                <strong className="text-sm font-semibold">参数对比</strong>
+                <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 text-xs" style={{ color: theme.node.muted }}>
+                    <span>仅看差异</span>
+                    <Switch size="sm" checked={different} onCheckedChange={setDifferent} />
+                </label>
+                <button className={iconBtn} aria-label="关闭参数" onClick={() => setDetails(false)}><X size={16} /></button>
+            </div>
+            {winner != null && <Button size="sm" className="mb-3 w-full justify-center" disabled={busy} onClick={() => void choose(winner)}>
+                <Check className="size-3.5" />应用最佳 #{winner + 1} · {order[winner].title}
+            </Button>}
+            <div className="grid grid-cols-[4.5rem_1fr_1fr] gap-2 border-b pb-2 text-xs font-semibold" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }}>
+                <span>参数</span>
+                <span>A · #{a + 1}</span>
+                <span>B · #{b + 1}</span>
+            </div>
+            <div className="divide-y" style={{ borderColor: theme.toolbar.border }}>
+                {Object.entries(properties(order[a])).map(([label, left]) => {
+                    const right = properties(order[b])[label];
+                    if (different && left === right) return null;
+                    const diff = left !== right;
+                    return <div className="grid grid-cols-[4.5rem_1fr_1fr] gap-2 whitespace-pre-wrap break-all rounded-md px-1.5 py-2 text-xs leading-5" key={label}
+                        style={diff ? { background: `color-mix(in srgb, ${theme.toolbar.activeBg} 70%, transparent)` } : undefined}>
+                        <span style={{ color: theme.node.muted }}>{label}</span>
+                        <span>{left || "未记录"}</span>
+                        <span>{right || "未记录"}</span>
+                    </div>;
+                })}
+            </div>
         </aside>}
+
+        {/* 主对比舞台 */}
         <div ref={stage} className="relative min-h-0 flex-1 touch-none select-none overflow-hidden"
             onWheel={e => {
                 const rect = e.currentTarget.getBoundingClientRect();
@@ -242,54 +300,136 @@ export default function ImageCompare({ items, close, apply }: {
             {sources.map((src, i) => {
                 const size = dims[i], view = views[i];
                 const slide = mode === "滑杆" && !flash;
+                const itemIndex = i ? b : a;
+                const picked = blind && winner === itemIndex;
                 return <div key={i} className="absolute inset-y-0 overflow-hidden" style={{
-                    left: each ? w * i : 0, width: w, background: theme.canvas.background,
+                    left: each ? w * i : 0,
+                    width: w,
+                    background: theme.canvas.background,
+                    borderRight: each && i === 0 ? `1px solid ${theme.toolbar.border}` : undefined,
                     visibility: each || slide || i === Number(flash) ? "visible" : "hidden",
                     clipPath: slide && i ? "inset(0 0 0 " + split + "%)" : undefined }}>
                     {src?.url ? <img alt={i ? "候选图" : "基准图"} draggable={false} src={src.url} className="absolute max-w-none" style={{
                         width: size.width, height: size.height, transform: "translate3d(" + (w / 2 - view.x * size.width) + "px," + (h / 2 - view.y * size.height) + "px,0)" }} />
-                        : <span className="absolute left-1/2 top-1/2 -translate-x-1/2">{src ? "原图不可用" : "正在读取原图…"}</span>}
-                    <span className="absolute top-2 left-2 rounded px-2 py-1" style={{ background: theme.toolbar.panel }}>{i ? "B" : "A"} · #{(i ? b : a) + 1}</span>
+                        : <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border px-3.5 py-1.5 text-xs" style={{ background: theme.node.panel, borderColor: theme.toolbar.border, color: theme.node.muted }}>{src ? "原图不可用" : "正在读取原图…"}</span>}
+                    <div className={`pointer-events-none absolute top-3 flex items-center gap-1.5 ${slide && i ? "right-3" : "left-3"}`}>
+                        <span className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-sm backdrop-blur-md"
+                            style={{
+                                background: picked ? "var(--primary)" : theme.toolbar.panel,
+                                borderColor: picked ? "var(--primary)" : theme.toolbar.border,
+                                color: picked ? "var(--primary-foreground)" : theme.node.text,
+                            }}>
+                            {picked && <Check className="size-3" />}
+                            <span>{i ? "B" : "A"} · #{itemIndex + 1}</span>
+                            {!blind && order[itemIndex]?.title && <span className="hidden max-w-36 truncate font-normal opacity-70 lg:inline">{order[itemIndex].title}</span>}
+                        </span>
+                        {picked && <span className="rounded-full bg-primary/90 px-2 py-0.5 text-[11px] font-medium text-primary-foreground">已选最佳</span>}
+                    </div>
                 </div>;
             })}
-            {mode === "滑杆" && !flash && <div className="absolute inset-y-0 w-6 -translate-x-1/2 cursor-ew-resize" role="slider" tabIndex={0} aria-label="分割线" aria-valuenow={split}
+
+            {mode === "滑杆" && !flash && <div className="absolute inset-y-0 w-7 -translate-x-1/2 cursor-ew-resize" role="slider" tabIndex={0} aria-label="分割线" aria-valuenow={split}
                 style={{ left: split + "%" }} onPointerDown={e => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); }}
                 onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) setSplit(Math.max(0, Math.min(100, (e.clientX - stage.current!.getBoundingClientRect().left) / box.w * 100))); }}>
-                <div className="mx-auto h-full w-px" style={{ background: theme.node.activeStroke }} />
-                <ArrowLeftRight className="absolute top-1/2 rounded-full p-1" style={{ background: theme.toolbar.panel }} />
+                <div className="mx-auto h-full w-0.5 bg-white/95 shadow-[0_0_0_1px_rgba(0,0,0,0.28)]" />
+                <span className="absolute top-1/2 left-1/2 grid size-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border bg-white text-neutral-900 shadow-lg" style={{ borderColor: "rgba(0,0,0,0.12)" }}>
+                    <ArrowLeftRight className="size-4" />
+                </span>
             </div>}
-            {lens && sources.map((src, i) => src?.url && <div key={i} className="pointer-events-none absolute bottom-3 size-32 overflow-hidden rounded-full border" style={{
-                left: i ? "52%" : undefined, right: i ? undefined : "52%", background: theme.node.panel, borderColor: theme.node.stroke }}>
-                <img alt="" src={src.url} className="absolute left-1/2 top-1/2 max-w-none" style={{ width: src.width * 2 / box.dpr, height: src.height * 2 / box.dpr, transform: "translate(" + -100 * lens.x + "%," + -100 * lens.y + "%)" }}/>
-                <span className="absolute left-1/2 bottom-1">{i ? "B" : "A"}</span>
+
+            {mode === "闪切" && !flash && (
+                <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full border px-3 py-1 text-xs shadow-sm backdrop-blur-md"
+                    style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.muted }}>
+                    按住 <kbd className="mx-0.5 rounded border px-1.5 py-0.5 font-mono text-[10px]" style={{ borderColor: theme.toolbar.border, color: theme.node.text }}>Space</kbd> 或下方「按住闪切」切换至 B
+                </div>
+            )}
+
+            {lens && sources.map((src, i) => src?.url && <div key={i} className="pointer-events-none absolute bottom-16 size-36 overflow-hidden rounded-full border-2 shadow-xl" style={{
+                left: i ? "calc(50% + 8px)" : undefined, right: i ? undefined : "calc(50% + 8px)", background: theme.node.panel, borderColor: theme.node.activeStroke }}>
+                <img alt="" src={src.url} className="absolute left-1/2 top-1/2 max-w-none" style={{ width: src.width * 2 / box.dpr, height: src.height * 2 / box.dpr, transform: "translate(" + -100 * lens.x + "%," + -100 * lens.y + "%)" }} />
+                <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white">{i ? "B" : "A"}</span>
             </div>)}
+
+            {/* 悬浮工具胶囊：视图缩放与对比辅助 */}
+            <div className="pointer-events-auto absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-0.5 rounded-full border p-1 shadow-lg backdrop-blur-md"
+                style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}
+                onPointerDown={e => e.stopPropagation()}>
+                <button type="button" aria-label="缩小" title="缩小" className={iconBtn} style={{ color: theme.toolbar.item }} onClick={() => zoom(0, .8)}><ZoomOut size={15} /></button>
+                <button type="button" title="切换到 100% 原始像素" className={`${button} rounded-full px-2 tabular-nums`}
+                    style={active(views[0].actual && views[0].zoom === 1)}
+                    onClick={() => setViews(views.map(v => ({ ...v, actual: true, zoom: 1 })))}>
+                    {views[0].actual && views[0].zoom === 1 ? "100%" : `${zoomPercent}%`}
+                </button>
+                <button type="button" aria-label="放大" title="放大" className={iconBtn} style={{ color: theme.toolbar.item }} onClick={() => zoom(0, 1.25)}><ZoomIn size={15} /></button>
+                <button type="button" title="适应窗口" className={`${button} rounded-full`} style={{ color: theme.toolbar.item }} onClick={() => setViews([center, center])}>
+                    <Maximize2 className="size-3.5" /><span className="hidden sm:inline">适应</span>
+                </button>
+                <span className="mx-1 h-4 w-px" style={{ background: theme.toolbar.border }} aria-hidden />
+                <button type="button" aria-pressed={linked} title="双图同步缩放和平移" className={`${button} rounded-full`} style={active(linked)}
+                    onClick={() => { if (!linked) setViews([views[0], views[0]]); setLinked(!linked); }}>
+                    <Link2 className="size-3.5" /><span className="hidden sm:inline">同步</span>
+                </button>
+                <button type="button" aria-pressed={!!lens} title="局部 2× 放大镜（右键可固定位置）" className={`${button} rounded-full`} style={active(!!lens)}
+                    onClick={() => { setLocked(false); setLens(lens ? undefined : views[0]); }}>
+                    <Search className="size-3.5" /><span className="hidden sm:inline">放大镜</span>
+                </button>
+                {lens && <button type="button" aria-pressed={locked} className={`${button} rounded-full`} style={active(locked)} onClick={() => setLocked(!locked)}>
+                    <Pin className="size-3.5" /><span className="hidden sm:inline">固定</span>
+                </button>}
+                <button type="button" className={`${button} touch-none select-none rounded-full`} style={active(flash)}
+                    onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); setFlash(true); }}
+                    onLostPointerCapture={() => setFlash(false)}>
+                    <Zap className="size-3.5" />按住闪切
+                </button>
+            </div>
         </div>
-        <div className="flex flex-wrap items-center justify-center gap-1 p-2">
-            <button className={button} onClick={() => setViews([center, center])}>适应窗口</button>
-            <button aria-label="缩小" className={button} onClick={() => zoom(0, .8)}><ZoomOut size={16}/></button>
-            <button className={button} style={active(views[0].actual && views[0].zoom === 1)} onClick={() => setViews(views.map(v => ({ ...v, actual: true, zoom: 1 })))}>100%</button>
-            <button aria-label="放大" className={button} onClick={() => zoom(0, 1.25)}><ZoomIn size={16}/></button>
-            <button className={button} style={active(linked)} onClick={() => { if (!linked) setViews([views[0], views[0]]); setLinked(!linked); }}>同步视图</button>
-            <button className={button} style={active(!!lens)} onClick={() => { setLocked(false); setLens(lens ? undefined : views[0]); }}>局部放大</button>
-            {lens && <button className={button} style={active(locked)} onClick={() => setLocked(!locked)}>固定</button>}
-            <button className={button + " touch-none select-none"} onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); setFlash(true); }} onLostPointerCapture={() => setFlash(false)}>按住闪切</button>
-        </div>
-        {confirmation != null && <div role="alertdialog" aria-label="应用选择" className="absolute inset-0 z-20 grid place-items-center" style={{ background: theme.canvas.selectionFill }}>
-            <div className="rounded-xl p-5 shadow-lg" style={{ background: theme.node.panel }}>
-                <p className="mb-3">{order[confirmation].read ? "向桌面推荐" : items[0].nodeId === items[1].nodeId ? "设为主图" : "定位并选中"} #{confirmation + 1} · {order[confirmation].title}？</p>
-                <button className={button} disabled={busy} onClick={() => setConfirmation(undefined)}>取消</button>
-                <button className={button} disabled={busy} onClick={() => void choose(confirmation)}>确认</button>
+
+        {/* 确认弹窗 */}
+        {confirmation != null && <div role="alertdialog" aria-label="应用选择" className="absolute inset-0 z-40 grid place-items-center bg-black/40 p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-sm rounded-2xl border p-5 shadow-2xl" style={{ background: theme.node.panel, borderColor: theme.toolbar.border }}>
+                <p className="mb-4 text-sm leading-6">
+                    {targetActionLabel} <strong>#{confirmation + 1} · {order[confirmation].title}</strong>？
+                </p>
+                <div className="flex justify-end gap-2">
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmation(undefined)}>取消</Button>
+                    <Button size="sm" disabled={busy} onClick={() => void choose(confirmation)}>确认</Button>
+                </div>
             </div>
         </div>}
-        <footer className="flex items-center gap-2 px-3 pb-3">
-            <button className={button + " shrink-0"} disabled={busy || !sources[0]?.url} onClick={() => void choose(a)}>选 A</button>
-            <div className="flex flex-1 gap-2 overflow-x-auto">
-                {order.map((item, i) => <button key={i} className={button + " flex shrink-0 items-center gap-1"} style={active(i === a || i === b)}
-                    onClick={() => { if (i !== a) setB(i); }}>
-                    <Thumbnail key={item.nodeId + item.id} item={item}/>{i === a ? "A " : i === b ? "B " : ""}#{i + 1}
-                </button>)}
+
+        {/* 底部选择胶片栏 */}
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t px-3 py-2.5 sm:px-4" style={{ background: theme.node.panel, borderColor: theme.toolbar.border }}>
+            <Button size="sm" variant={blind && winner === a ? "default" : "outline"} className="h-10 shrink-0 rounded-xl px-4 text-xs font-semibold"
+                disabled={busy || !sources[0]?.url} onClick={() => void choose(a)}>
+                {blind && winner === a && <Check className="size-3.5" />}
+                选 A <span className="opacity-65">#{a + 1}</span>
+            </Button>
+            <div className="thin-scrollbar flex min-w-0 flex-1 items-center justify-center gap-2 overflow-x-auto py-0.5">
+                {order.map((item, i) => {
+                    const isA = i === a;
+                    const isB = i === b;
+                    const picked = isA || isB;
+                    return <button key={i} type="button"
+                        title={isA ? "当前基准图 A" : isB ? "当前候选图 B" : "点击设为候选图 B"}
+                        className={`relative flex shrink-0 cursor-pointer items-center gap-2 rounded-xl border p-1 pr-2.5 text-xs transition ${picked ? "shadow-xs" : "opacity-65 hover:opacity-100"}`}
+                        style={{
+                            background: picked ? theme.toolbar.activeBg : "transparent",
+                            borderColor: picked ? theme.node.activeStroke : theme.toolbar.border,
+                        }}
+                        onClick={() => { if (i !== a) setB(i); }}>
+                        <Thumbnail key={item.nodeId + item.id} item={item} />
+                        <span className="flex flex-col items-start leading-tight">
+                            <span className="font-semibold">{isA ? "A" : isB ? "B" : `#${i + 1}`}</span>
+                            {(isA || isB) && <span className="text-[10px] opacity-65">#{i + 1}</span>}
+                        </span>
+                    </button>;
+                })}
             </div>
-            <button className={button + " shrink-0"} disabled={busy || !sources[1]?.url} onClick={() => void choose(b)}>选 B</button>
+            <Button size="sm" variant={blind && winner === b ? "default" : "outline"} className="h-10 shrink-0 rounded-xl px-4 text-xs font-semibold"
+                disabled={busy || !sources[1]?.url} onClick={() => void choose(b)}>
+                {blind && winner === b && <Check className="size-3.5" />}
+                选 B <span className="opacity-65">#{b + 1}</span>
+            </Button>
         </footer>
     </dialog>, document.body);
 }
