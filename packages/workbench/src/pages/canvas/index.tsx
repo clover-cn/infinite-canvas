@@ -308,15 +308,18 @@ export default function CanvasPage() {
                 {templates.length > 0 && (
                     <TemplateSection id="personal-templates" title="我的模板" hint={showBatchBar ? "点击卡片选择模板" : "选择模板新建画布"} icon={Bookmark}>
                         {showBatchBar && (
-                            <div className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-card/90 px-3.5 py-2 text-xs">
-                                <div className="flex items-center gap-3">
-                                    <button type="button" className="font-medium underline-offset-2 hover:underline" disabled={!selectableTemplates.length}
+                            <div className="col-span-full flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-destructive/25 bg-destructive/[0.06] px-4 py-2.5 text-xs shadow-xs dark:bg-destructive/12">
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                    <Button type="button" size="xs" variant="outline" className="bg-background/90" disabled={!selectableTemplates.length}
                                         onClick={() => toggleSelectAll(selectableTemplates, allTemplatesSelected)}>
                                         {allTemplatesSelected ? "取消全选模板" : "全选模板"}
-                                    </button>
-                                    <span aria-live="polite" className="tabular-nums text-muted-foreground">已选 {selectedTemplates.length} / {selectableTemplates.length} 个模板</span>
+                                    </Button>
+                                    <span aria-live="polite" className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium tabular-nums",
+                                        selectedTemplates.length ? "bg-destructive/12 text-destructive" : "bg-background/70 text-muted-foreground")}>
+                                        已选 {selectedTemplates.length} / {selectableTemplates.length} 个模板
+                                    </span>
                                 </div>
-                                <Button type="button" size="xs" variant="outline" className="text-destructive hover:text-destructive"
+                                <Button type="button" size="xs" variant="destructive"
                                     disabled={!selectedTemplates.length} onClick={() => setDeleteIds(selectedTemplates.map(template => template.id), "template")}>
                                     <Trash2 className="size-3.5" />删除选中模板
                                 </Button>
@@ -327,13 +330,13 @@ export default function CanvasPage() {
                             const checked = selected.has(template.id);
                             const status = deleting[template.id] === "pending" ? "正在删除…" : deleting[template.id] === "error" ? "删除失败，请重试" : saves[template.id] === "error" ? "模板未保存" : "";
                             return <div key={template.id} className="group/personal relative min-w-0">
-                                <button type="button" className={cn(templateCard, "h-full", checked && "border-foreground/50 ring-2 ring-foreground/20")}
+                                <button type="button" className={cn(templateCard, "h-full", checked && "border-destructive/65 ring-2 ring-destructive/20")}
                                     disabled={!hydrated || !!applyingTemplateId || deleting[template.id] === "pending" || (!showBatchBar && !!deleting[template.id])}
                                     aria-busy={busy} aria-pressed={showBatchBar ? checked : undefined}
                                     onClick={() => showBatchBar ? toggleSelected(template.id, !checked) : void createFromTemplate(template)}>
                                     <span className="flex w-full items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                                         <span className="inline-flex items-center gap-1.5">
-                                            {showBatchBar ? <span className={cn("grid size-6 place-items-center rounded-full border", checked ? "border-foreground bg-foreground text-background" : "border-border bg-background")}>
+                                            {showBatchBar ? <span className={cn("grid size-6 place-items-center rounded-full border transition", checked ? "border-destructive bg-destructive text-white shadow-sm" : "border-border bg-background")}>
                                                 {checked && <Check className="size-3.5" />}
                                             </span> : <span className="grid size-6 place-items-center rounded-lg bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
                                                 <Bookmark className="size-3.5" />
@@ -407,22 +410,33 @@ export default function CanvasPage() {
 
                 {/* 批量操作条：仅在选择模式或已勾选画布时展示 */}
                 {showBatchBar && visibleProjects.length > 0 ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-card/90 px-3.5 py-2 text-xs shadow-xs">
-                        <div className="flex items-center gap-3">
-                            <button
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-destructive/25 bg-destructive/[0.06] px-4 py-2.5 text-xs shadow-xs dark:bg-destructive/12">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <Button
                                 type="button"
+                                size="xs"
+                                variant="outline"
+                                className="bg-background/90"
                                 onClick={() => toggleSelectAll(visibleProjects, allVisibleSelected)}
-                                className="font-medium text-foreground underline-offset-2 hover:underline"
                             >
                                 {allVisibleSelected ? "取消全选" : "全选当前列表"}
-                            </button>
-                            <span className="tabular-nums text-muted-foreground">{`已选 ${selectedProjects.length} / ${visibleProjects.length} 个画布`}</span>
+                            </Button>
+                            <span
+                                aria-live="polite"
+                                className={cn(
+                                    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium tabular-nums",
+                                    selectedProjects.length ? "bg-destructive/12 text-destructive" : "bg-background/70 text-muted-foreground",
+                                )}
+                            >
+                                {`已选 ${selectedProjects.length} / ${visibleProjects.length} 个画布`}
+                            </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                             <Button
                                 type="button"
                                 size="xs"
                                 variant="outline"
+                                className="bg-background/90"
                                 disabled={!selectedProjects.length}
                                 onClick={() => void exportProjects(selectedProjects, `星序画布-${selectedProjects.length}`)}
                             >
@@ -431,8 +445,7 @@ export default function CanvasPage() {
                             <Button
                                 type="button"
                                 size="xs"
-                                variant="outline"
-                                className="text-destructive hover:text-destructive"
+                                variant="destructive"
                                 disabled={!selectedProjects.length}
                                 onClick={() => setDeleteIds(selectedProjects.map((project) => project.id))}
                             >

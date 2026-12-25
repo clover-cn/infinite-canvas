@@ -1,9 +1,30 @@
+.canvas-library button[data-variant]:not([data-size^="icon"]) { border-radius: 8px; }
+.canvas-library button[data-size="xs"] {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    font-size: 12px;
+}
 .canvas-library [data-variant="default"] {
     border: 1px solid transparent;
     background: var(--generation-primary);
     color: var(--generation-primary-text);
 }
 .canvas-library [data-variant="default"]:enabled:hover { background: var(--workbench-button-hover); }
+.canvas-library button[data-variant="destructive"] {
+    border: 1px solid transparent;
+    background: var(--destructive);
+    color: #fff;
+}
+.canvas-library button[data-variant="destructive"]:enabled:hover {
+    background: color-mix(in srgb, var(--destructive) 88%, black);
+}
+.canvas-library button[data-variant="destructive"]:disabled {
+    opacity: 0.45;
+    color: #fff;
+    background: var(--destructive);
+    border-color: transparent;
+}
 .canvas-library button[data-variant="ghost"] { background: transparent; box-shadow: none; }
 .canvas-library button[data-variant="ghost"]:enabled:hover { background: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 8%)); }
 .canvas-library [data-slot="input"] {

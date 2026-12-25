@@ -131,7 +131,7 @@ export function CanvasProjectCard({
             className={cn(
                 "group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-card text-card-foreground transition-all duration-200",
                 selected
-                    ? "border-foreground/50 ring-2 ring-foreground/20 shadow-sm"
+                    ? "border-destructive/65 ring-2 ring-destructive/20 shadow-sm"
                     : "border-border/75 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:-translate-y-0.5 hover:border-foreground/20 hover:shadow-[0_10px_28px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_12px_30px_rgba(0,0,0,0.32)]",
             )}
         >
@@ -163,10 +163,10 @@ export function CanvasProjectCard({
                     className={cn(
                         "absolute left-2.5 top-2.5 z-10 grid size-6 place-items-center rounded-full border backdrop-blur-md transition",
                         selected
-                            ? "border-foreground bg-foreground text-background opacity-100 shadow-sm"
+                            ? "border-destructive bg-destructive text-white opacity-100 shadow-sm"
                             : selectMode
-                                ? "border-border bg-background/85 text-transparent opacity-100 hover:border-foreground/50"
-                                : "border-border/80 bg-background/80 text-transparent opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-90 hover:border-foreground/50",
+                                ? "border-border bg-background/85 text-transparent opacity-100 hover:border-destructive/60"
+                                : "border-border/80 bg-background/80 text-transparent opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-90 hover:border-destructive/60",
                     )}
                 >
                     <Check className="size-3.5" />
