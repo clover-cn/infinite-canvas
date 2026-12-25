@@ -1,20 +1,24 @@
 import { useState } from "react";
-import { ArrowLeft, Check, MessageCirclePlus, Mic, PenLine, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, MessageCirclePlus, Mic, MoveDownLeft, PenLine, RotateCcw, Sparkles } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { studio } from "../setup";
 import { bubble, dialogueChanged, dialogueLabels, nextMode, reading, removeFromCast, type Book, type Bubble, type Panel } from "../lib/book";
 import { Artwork, Sketch } from "./artwork";
+import { defaultTail } from "../lib/tail";
 import { Choice, Import, Remove, Sound } from "./controls";
 
 export function PanelEditor({ book, panel, close }: { book: Book; panel: Panel; close: () => void }) {
     const [draw, setDraw] = useState(false);
+    const [active, select] = useState(-1);
     const edit = (patch: Partial<Panel>) => studio.change(panel.id, patch);
     const change = (i: number, patch: Partial<Bubble>) => edit({ bubbles: panel.bubbles.map((b, j) => i === j ? { ...b, ...patch } : b) });
     const mode = nextMode(book, panel);
     const current = panel.image ? panel.imageMode ?? "editable" : mode;
     const editable = current === "editable";
+    const selected = panel.bubbles[active];
+    const tail = selected?.tail ?? defaultTail;
     const speakers = book.roles.filter(r => panel.cast.includes(r.id)).map(r => ({ value: r.id, label: r.name }));
     if (draw) return <div className="cb-stack">
         <div className="cb-row"><Button variant="ghost" size="sm" onClick={() => setDraw(false)}><ArrowLeft />放弃本次笔迹</Button></div>
@@ -24,8 +28,18 @@ export function PanelEditor({ book, panel, close }: { book: Book; panel: Panel; 
         <div className="cb-stack">
             <div className="cb-stage-box">
                 <div className="cb-preview"><Artwork panel={panel} book={book}
-                    move={editable ? bubbles => edit({ bubbles }) : undefined} /></div>
+                    editor={editable ? { active, select, move: bubbles => edit({ bubbles }) } : undefined} /></div>
             </div>
+            {editable && selected?.shape === "对白" && selected.text.trim() && <div className="cb-row" role="group" aria-label="箭头方向">
+                <span className="cb-section-title">箭头</span>
+                {([["上", ArrowUp], ["右", ArrowRight], ["下", ArrowDown], ["左", ArrowLeft]] as const).map(([side, Icon]) =>
+                    <Button key={side} size="icon-sm" variant={tail.side === side ? "secondary" : "ghost"}
+                        aria-label={"箭头向" + side} title={"箭头向" + side} aria-pressed={tail.side === side}
+                        onClick={() => change(active, { tail: { ...tail, side, slant: 0 } })}><Icon /></Button>)}
+                <Button size="sm" variant="ghost" className="cb-end" onClick={() => change(active, { tail: undefined })}>
+                    <RotateCcw />重置箭头
+                </Button>
+            </div>}
             <div className="cb-action-bar">
                 <div className="cb-row">
                     <Button size="sm" variant="outline" onClick={() => setDraw(true)}><PenLine />{panel.sketch ? "修改草稿" : "手绘分镜"}</Button>
@@ -39,7 +53,7 @@ export function PanelEditor({ book, panel, close }: { book: Book; panel: Panel; 
                     }} />}
                 </div>
             </div>
-            <p className="cb-hint">{editable ? "可拖动气泡、调整字号或修改文字，无需重绘。"
+            <p className="cb-hint">{editable ? "拖动气泡可移动整句。选中对白后，拖空心点移动箭头根部，拖实心点调整指向和长度。"
                 : current === "none" ? "当前画面不叠加气泡。对白仍保留在分镜中。"
                 : panel.image ? "对白由 AI 画入图片，请核对文字和说话人。改字需重绘。"
                 : "草稿仅供核对台词，绘制时由 AI 安排气泡位置。"}</p>
@@ -82,7 +96,7 @@ export function PanelEditor({ book, panel, close }: { book: Book; panel: Panel; 
                     </Button>
                 </div>
                 {!panel.bubbles.some(b => b.text.trim()) && <p className="cb-hint">暂无对白。可手动补充，留空将绘制无字插画。</p>}
-                {panel.bubbles.map((b, i) => <div key={i} className="cb-stack cb-bubble">
+                {panel.bubbles.map((b, i) => <div key={i} className="cb-stack cb-bubble" data-active={editable && i === active}>
                     {b.shape === "对白" && <div className="cb-row cb-speaker">
                         <Choice label={"说话人 " + (i + 1)} value={b.speaker || "unknown"}
                             options={[{ value: "unknown", label: "未指定说话人" }, ...speakers]}
@@ -90,14 +104,18 @@ export function PanelEditor({ book, panel, close }: { book: Book; panel: Panel; 
                         <Input aria-label={"情绪 " + (i + 1)} placeholder="情绪（可选）" value={b.emotion || ""}
                             onChange={e => change(i, { emotion: e.target.value })} />
                     </div>}
-                    <Textarea value={b.text} rows={2} aria-label={"文字 " + (i + 1)} placeholder="输入文字" onChange={e => change(i, { text: e.target.value })} />
+                    <Textarea value={b.text} rows={2} aria-label={"文字 " + (i + 1)} placeholder="输入文字" onFocus={() => select(i)} onChange={e => change(i, { text: e.target.value })} />
                     <div className="cb-row">
                         <Choice label="文字类型" value={b.shape} options={["对白", "旁白"]} onChange={shape => change(i, { shape: shape as Bubble["shape"] })} />
                         {editable && <div className="cb-range-wrap">
                             <input className="cb-range" aria-label="字号" type="range" min="1" value={b.size} onChange={e => change(i, { size: +e.target.value })} />
                             <span className="cb-range-val">{b.size}</span>
                         </div>}
+                        {editable && b.shape === "对白" && <Button variant={active === i ? "secondary" : "ghost"} size="icon-sm"
+                            title="调整箭头" aria-label={"调整第 " + (i + 1) + " 个箭头"} aria-pressed={active === i}
+                            disabled={!b.text.trim()} onClick={() => select(active === i ? -1 : i)}><MoveDownLeft /></Button>}
                         <Remove title="删除文字" action={() => {
+                            select(-1);
                             return edit({ bubbles: panel.bubbles.filter((_, j) => i !== j) });
                         }} />
                     </div>

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
 import type { PluginContext, GenerateImageInput, GenerateTextInput, GenerateAudioInput } from "@infinite-canvas/plugin-sdk";
 import { bubble, dialogueChanged, newBook, outline, pages, panel, pictureRequest, reading, readScript, replaceRole, scriptPrompt, visibleBubbles } from "../src/lib/book";
-import { sheet } from "../src/lib/render";
+import { paint, sheet } from "../src/lib/render";
+import { defaultTail, moveTail, tailGeometry } from "../src/lib/tail";
 import { createStudio } from "../src/lib/studio";
 import { pdf } from "../src/lib/export";
 
@@ -298,6 +299,48 @@ test("拆分后关闭对白优先于单格设置，不重复编剧，不删除�
     assert.deepEqual(again.current().panels.map(p => p.imageMode), ["native", "editable"]);
 });
 
+test("对白箭头可跨四边指向目标，根部沿直边移动，改宽后保持相对位置", () => {
+    const box = { x: 100, y: 100, w: 300, h: 100 };
+    for (const [side, tip] of [
+        ["上", { x: 175, y: 42 }], ["右", { x: 470, y: 137 }],
+        ["下", { x: 271, y: 260 }], ["左", { x: 23, y: 165 }],
+    ] as const) {
+        const tail = moveTail(box, defaultTail, "tip", tip);
+        assert.equal(tail.side, side);
+        assert.deepEqual(tailGeometry(box, tail, 512, 512).tip, tip);
+    }
+    const tail = moveTail(box, defaultTail, "base", { x: 151, y: 200 });
+    const original = tailGeometry(box, tail, 512, 512);
+    assert.deepEqual(original.base, { x: 151, y: 200 });
+    assert.equal(original.tip.x - original.base.x, defaultTail.slant);
+    const wider = tailGeometry({ ...box, w: 600 }, tail, 1024, 512);
+    assert.ok(wider.base.x > original.base.x && wider.base.x < 400);
+    const outside = moveTail(box, tail, "tip", { x: -120, y: 150 });
+    assert.equal(tailGeometry(box, outside, 512, 512).tip.x, 4);
+});
+
+test("箭头随分镜保存，重开可重置，旁白不画箭头，不触发模型请求", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    const id = studio.current().panels[0].id;
+    const tail = { ...defaultTail, side: "上" as const, offset: 0.7, depth: 62 };
+    await studio.edit({ dialogueMode: "editable" });
+    await studio.change(id, { bubbles: [{ ...bubble("别走！"), y: 0.5, tail }] });
+    const again = f.fresh();
+    await again.load();
+    const b = again.current().panels[0].bubbles[0];
+    assert.deepEqual(b.tail, tail);
+    const canvas = { width: 512, height: 512, getContext() {
+        return new Proxy({ canvas: this, measureText: () => ({ width: 160 }) },
+            { get: (ctx, key) => Reflect.get(ctx, key) ?? (() => {}) });
+    } } as unknown as HTMLCanvasElement;
+    const [speech, aside, reset] = paint(canvas, undefined, [b, { ...b, shape: "旁白" }, { ...b, tail: undefined }]);
+    assert.equal(speech?.tail?.side, "上");
+    assert.equal(aside?.tail, undefined);
+    assert.equal(reset?.tail?.side, "下");
+    assert.equal(f.images.length + f.text.length, 0);
+});
+
 test("混合模式重绘失败保留原图与显示方式，整页和视频帧只给可编辑插画叠字", async () => {
     const f = fixture(), studio = f.fresh();
     await studio.load();
@@ -314,17 +357,22 @@ test("混合模式重绘失败保留原图与显示方式，整页和视频帧�
     assert.equal(visibleBubbles(book, panels[0]).length, 0);
     assert.equal(visibleBubbles(book, panels[1]).length, 1);
     const printed: string[] = [];
+    const outlinePoints: number[][] = [];
+    panels[1].bubbles[0].tail = { ...defaultTail, side: "上", depth: 50, slant: 0 };
     const document = globalThis.document;
     Object.assign(globalThis, { document: { createElement() {
         return { getContext() {
             return new Proxy({
                 canvas: this, measureText: () => ({ width: 20 }), fillText: (text: string) => printed.push(text),
+                lineTo: (x: number, y: number) => outlinePoints.push([x, y]),
             }, { get: (ctx, key) => Reflect.get(ctx, key) ?? (() => {}) });
         } };
     } } });
     try {
         await sheet(book, panels, studio.file, f.owner.signal);
         assert.deepEqual(printed, ["快看！"]);
+        assert.equal(outlinePoints.length, 3);
+        assert.equal(outlinePoints[0][1] - outlinePoints[1][1], 50);
         await sheet(book, [panels[0]], studio.file, f.owner.signal, true);
         assert.deepEqual(printed, ["快看！"]);
     } finally {

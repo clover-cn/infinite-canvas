@@ -1,9 +1,10 @@
 import { layouts, sizes, visibleBubbles, type Book, type Bubble, type Panel } from "./book";
 import { decode } from "./studio";
+import { tailGeometry, type Box, type Side } from "./tail";
 
 type Pen = CanvasRenderingContext2D;
 export type FileReaderFn = (key: string) => Promise<Blob>;
-export type Rect = { x: number; y: number; w: number; h: number };
+export type Rect = Box & { tail?: ReturnType<typeof tailGeometry> };
 
 export function png(canvas: HTMLCanvasElement) {
     return new Promise<Blob>((resolve, reject) => canvas.toBlob(file => file ? resolve(file) :
@@ -45,23 +46,35 @@ function lettering(ctx: Pen, b: Bubble): Rect {
     const w = Math.max(...rows.map(row => ctx.measureText(row).width), 48) + pad * 2;
     const x = Math.max(10, Math.min(width - w - 10, b.x * width - w / 2));
     const y = Math.max(10, Math.min(height - h - tail - 10, b.y * height - h / 2));
+    const arrow = speech ? tailGeometry({ x, y, w, h }, b.tail, width, height) : undefined;
     ctx.save();
     ctx.fillStyle = speech ? "#ffffff" : "#fff1c4";
     ctx.lineWidth = 5;
     ctx.strokeStyle = "#241d1b";
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, speech ? 36 : 4);
+    if (arrow) {
+        // 箭头和圆角框使用同一路径，倾斜后根部也没有接缝。
+        const r = arrow.radius;
+        const insert = (side: Side) => {
+            if (arrow.side !== side) return;
+            ctx.lineTo(arrow.from.x, arrow.from.y);
+            ctx.lineTo(arrow.tip.x, arrow.tip.y);
+            ctx.lineTo(arrow.to.x, arrow.to.y);
+        };
+        ctx.lineJoin = "round";
+        ctx.moveTo(x + r, y);
+        insert("上");
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        insert("右");
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        insert("下");
+        ctx.arcTo(x, y + h, x, y, r);
+        insert("左");
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+    } else ctx.roundRect(x, y, w, h, 4);
     ctx.fill();
     ctx.stroke();
-    if (speech) {
-        ctx.beginPath();
-        ctx.moveTo(x + w / 2 - 12, y + h);
-        ctx.lineTo(x + w / 2 - 23, y + h + tail);
-        ctx.lineTo(x + w / 2 + 13, y + h);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillRect(x + w / 2 - 11, y + h - 3, 23, 6);
-    }
     ctx.fillStyle = "#241d1b";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -69,7 +82,7 @@ function lettering(ctx: Pen, b: Bubble): Rect {
     ctx.scale(1, scale);
     rows.forEach((row, i) => ctx.fillText(row, 0, (i + 0.5) * font * 1.3));
     ctx.restore();
-    return { x, y, w, h };
+    return { x, y, w, h, tail: arrow };
 }
 
 export function paint(canvas: HTMLCanvasElement, image: HTMLImageElement | undefined, bubbles: Bubble[]) {

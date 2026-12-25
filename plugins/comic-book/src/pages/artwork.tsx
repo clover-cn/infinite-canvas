@@ -4,6 +4,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { sizes, visibleBubbles, type Book, type Bubble, type Panel } from "../lib/book";
 import { paint, png, type Rect } from "../lib/render";
+import { defaultTail, moveTail } from "../lib/tail";
 import { decode } from "../lib/studio";
 import { studio } from "../setup";
 
@@ -25,16 +26,24 @@ function position(e: PointerEvent<HTMLCanvasElement>) {
     return { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height };
 }
 
-type ArtworkProps = { panel: Panel; book: Book; move?: (bubbles: Bubble[]) => void };
+type Handle = "tip" | "base";
+type ArtworkProps = {
+    panel: Panel; book: Book;
+    editor?: { active: number; select: (index: number) => void; move: (bubbles: Bubble[]) => void };
+};
 
-export function Artwork({ panel, book, move }: ArtworkProps) {
+export function Artwork({ panel, book, editor }: ArtworkProps) {
     const { size } = book;
     const bubbles = visibleBubbles(book, panel);
     const ref = useRef<HTMLCanvasElement>(null);
     const [image, set] = useState<HTMLImageElement>();
     const [error, fail] = useState(false);
     const rects = useRef<(Rect | null)[]>([]);
-    const drag = useRef<{ id: number; index: number; dx: number; dy: number; bubbles: Bubble[] } | null>(null);
+    const active = editor?.active ?? -1;
+    const [handles, show] = useState<Rect["tail"]>();
+    const drag = useRef<{
+        id: number; index: number; dx: number; dy: number; bubbles: Bubble[]; box: Rect; handle?: Handle;
+    } | null>(null);
     const [w, h] = sizes[size];
     const key = panel.image || panel.sketch;
     useEffect(() => {
@@ -44,32 +53,78 @@ export function Artwork({ panel, book, move }: ArtworkProps) {
         if (key) studio.file(key).then(decode).then(img => { if (live) set(img); }).catch(() => { if (live) fail(true); });
         return () => { live = false; };
     }, [key]);
-    useEffect(() => { rects.current = paint(ref.current!, image, bubbles); }, [image, bubbles, size]);
-    function start(e: PointerEvent<HTMLCanvasElement>) {
-        if (!move || drag.current) return;
-        const { x, y } = position(e);
-        const index = rects.current.findLastIndex(r => !!r && x*w >= r.x && x*w <= r.x+r.w && y*h >= r.y && y*h <= r.y+r.h);
-        if (index < 0) return;
-        const b = panel.bubbles[index];
-        e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { id: e.pointerId, index, dx: b.x - x, dy: b.y - y, bubbles: panel.bubbles };
+    useEffect(() => {
+        rects.current = paint(ref.current!, image, bubbles);
+        show(rects.current[active]?.tail);
+    }, [image, bubbles, size, active]);
+    function start(e: PointerEvent<HTMLElement>) {
+        if (!editor || drag.current || e.button !== 0) return;
+        const canvas = ref.current!;
+        const bounds = canvas.getBoundingClientRect();
+        const scale = bounds.width / w;
+        const x = (e.clientX - bounds.left) / scale, y = (e.clientY - bounds.top) / scale;
+        const distance = (p: { x: number; y: number }) => Math.hypot(p.x - x, p.y - y) * scale;
+        const reach = e.pointerType === "touch" ? 16 : 9;
+        let handle: Handle | undefined;
+        let index = active;
+        if (handles && Math.min(distance(handles.tip), distance(handles.base)) <= reach) {
+            handle = distance(handles.tip) < distance(handles.base) ? "tip" : "base";
+        } else {
+            index = rects.current.findLastIndex(r => !!r && x >= r.x && x <= r.x+r.w && y >= r.y && y <= r.y+r.h);
+            if (index < 0) {
+                index = rects.current.findLastIndex(r => !!r?.tail && distance(r.tail.tip) <= reach);
+                if (index >= 0) handle = "tip";
+            }
+            editor.select(index);
+        }
+        const box = rects.current[index];
+        if (!box) return;
+        const origin = handle && box.tail ? box.tail[handle] : { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+        canvas.setPointerCapture(e.pointerId);
+        drag.current = { id: e.pointerId, index, handle, box, dx: origin.x - x, dy: origin.y - y, bubbles };
     }
     function slide(e: PointerEvent<HTMLCanvasElement>) {
         const d = drag.current;
         if (d?.id !== e.pointerId) return;
         const { x, y } = position(e);
-        const clamp = (n: number) => Math.max(0, Math.min(1, n));
-        d.bubbles = panel.bubbles.map((b, i) => i === d.index ? { ...b, x: clamp(x + d.dx), y: clamp(y + d.dy) } : b);
+        const point = { x: Math.max(0, Math.min(w, x*w + d.dx)), y: Math.max(0, Math.min(h, y*h + d.dy)) };
+        const b = bubbles[d.index];
+        const patch = d.handle
+            ? { tail: moveTail(d.box, b.tail ?? defaultTail, d.handle, point) }
+            : { x: point.x / w, y: point.y / h };
+        d.bubbles = [...bubbles];
+        d.bubbles[d.index] = { ...b, ...patch };
         rects.current = paint(e.currentTarget, image, d.bubbles);
+        show(rects.current[d.index]?.tail);
     }
     function end(e: PointerEvent<HTMLCanvasElement>) {
         if (drag.current?.id !== e.pointerId) return;
-        move?.(drag.current.bubbles);
+        if (e.type === "pointercancel") {
+            rects.current = paint(e.currentTarget, image, bubbles);
+            show(rects.current[active]?.tail);
+        } else if (drag.current.bubbles !== bubbles) editor?.move(drag.current.bubbles);
         drag.current = null;
     }
     return <>
-        <canvas ref={ref} width={w} height={h} className={move ? "cb-move" : ""} aria-label="分镜预览"
-            onPointerDown={start} onPointerMove={slide} onLostPointerCapture={end} />
+        <canvas ref={ref} width={w} height={h} className={editor ? "cb-move" : ""} aria-label="分镜预览"
+            onPointerDown={start} onPointerMove={slide} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} />
+        {editor && handles && (["base", "tip"] as const).map(handle => {
+            const label = handle === "base" ? "移动箭头根部" : "调整箭头指向和长度";
+            const point = handles[handle];
+            return <button type="button" key={handle} className="cb-tail-handle" data-handle={handle}
+                title={label} aria-label={label + "，方向键微调"}
+                style={{ left: point.x / w * 100 + "%", top: point.y / h * 100 + "%" }}
+                onPointerDown={start} onKeyDown={e => {
+                    const box = rects.current[active];
+                    if (!box || !["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"].includes(e.key)) return;
+                    e.preventDefault();
+                    const step = e.shiftKey ? 10 : 2;
+                    const x = point.x + (e.key === "ArrowRight" ? step : e.key === "ArrowLeft" ? -step : 0);
+                    const y = point.y + (e.key === "ArrowDown" ? step : e.key === "ArrowUp" ? -step : 0);
+                    editor.move(bubbles.map((b, i) => i === active
+                        ? { ...b, tail: moveTail(box, b.tail ?? defaultTail, handle, { x, y }) } : b));
+                }} />;
+        })}
         {error && <p role="alert">插画读取失败</p>}
     </>;
 }

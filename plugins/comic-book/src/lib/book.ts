@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Tail } from "./tail";
 
 export const pageId = "comic-book:studio";
 export const layouts = {
@@ -7,7 +8,7 @@ export const layouts = {
 export const sizes = { "1:1": [1024, 1024], "4:3": [1024, 768], "3:4": [768, 1024] } as const;
 export const dialogueLabels = { native: "AI 原生绘制", editable: "可编辑气泡", none: "无字插画" };
 export type DialogueMode = keyof typeof dialogueLabels;
-export type Bubble = { text: string; speaker: string; emotion: string; x: number; y: number; size: number; shape: "对白" | "旁白" };
+export type Bubble = { text: string; speaker: string; emotion: string; x: number; y: number; size: number; shape: "对白" | "旁白"; tail?: Tail };
 export type Role = { id: string; name: string; look: string; portrait: string };
 export const pacing = {
     自动: "根据故事复杂度和情节密度安排镜头。",
