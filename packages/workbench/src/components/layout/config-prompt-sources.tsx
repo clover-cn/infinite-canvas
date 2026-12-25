@@ -104,65 +104,77 @@ export function ConfigPromptSources({ signal }: { signal: AbortSignal }) {
 
     return (
         <div className="prompt-source-list settings-network generation-workspace-controls">
-            <div className="mb-2 flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2">
-                    <label htmlFor="prompt-source-interval" className="whitespace-nowrap text-sm">定时拉取</label>
-                    <Select value={String(schedule.intervalMinutes)} onValueChange={(value) => saveChange(() => updateSchedule("intervalMinutes", Number(value)), "拉取周期未保存，请重试。")}>
-                        <SelectTrigger id="prompt-source-interval" aria-label="拉取周期" className="settings-network-field w-36"><SelectValue /></SelectTrigger>
-                        <SelectPrimitive.Content position="popper" align="start" sideOffset={4} className="workbench-dialog z-[1100] w-(--radix-select-trigger-width) rounded-lg bg-(--workbench-elevated-panel) p-1 shadow-lg" onEscapeKeyDown={(event) => event.stopPropagation()}>
-                            <SelectPrimitive.Viewport>
-                                {PROMPT_SOURCE_INTERVALS.map((value) => <SelectItem key={value} value={String(value)} className="min-h-8 px-3 data-[state=checked]:bg-accent data-[state=checked]:font-semibold">{intervalLabels[value]}</SelectItem>)}
-                            </SelectPrimitive.Viewport>
-                        </SelectPrimitive.Content>
-                    </Select>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/25 p-4">
+                <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="flex items-center gap-2">
+                            <label htmlFor="prompt-source-interval" className="whitespace-nowrap text-xs font-medium text-muted-foreground">定时拉取</label>
+                            <Select value={String(schedule.intervalMinutes)} onValueChange={(value) => saveChange(() => updateSchedule("intervalMinutes", Number(value)), "拉取周期未保存，请重试。")}>
+                                <SelectTrigger id="prompt-source-interval" aria-label="拉取周期" className="settings-network-field w-32"><SelectValue /></SelectTrigger>
+                                <SelectPrimitive.Content position="popper" align="start" sideOffset={4} className="workbench-dialog z-[1100] w-(--radix-select-trigger-width) rounded-lg bg-(--workbench-elevated-panel) p-1 shadow-lg" onEscapeKeyDown={(event) => event.stopPropagation()}>
+                                    <SelectPrimitive.Viewport>
+                                        {PROMPT_SOURCE_INTERVALS.map((value) => <SelectItem key={value} value={String(value)} className="min-h-8 px-3 data-[state=checked]:bg-accent data-[state=checked]:font-semibold">{intervalLabels[value]}</SelectItem>)}
+                                    </SelectPrimitive.Viewport>
+                                </SelectPrimitive.Content>
+                            </Select>
+                        </div>
+                        <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg" aria-busy={refreshingAll} aria-disabled={refreshingAll} onClick={() => { if (!refreshingAll) void handleRefreshAll(); }}>
+                            {refreshingAll ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden className="size-3.5" />}
+                            全部立即拉取
+                        </Button>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                        开启周期后，页面打开期间自动拉取所有启用来源
+                        <span className="mx-1.5 opacity-50">·</span>
+                        <span className="tabular-nums">{schedule.lastFetchedAt ? `上次拉取 ${formatTime(schedule.lastFetchedAt)}` : "尚未定时拉取"}</span>
+                    </p>
                 </div>
-                <Button type="button" variant="ghost" aria-busy={refreshingAll} aria-disabled={refreshingAll} onClick={() => { if (!refreshingAll) void handleRefreshAll(); }}>
-                    {refreshingAll ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : <RefreshCw aria-hidden className="size-4" />}
-                    全部立即拉取
-                </Button>
-                <span className="whitespace-nowrap text-xs text-muted-foreground">{schedule.lastFetchedAt ? `上次拉取 ${formatTime(schedule.lastFetchedAt)}` : "尚未定时拉取"}</span>
-                <Button type="button" ref={addButton} className="ml-auto" onClick={(event) => setEditor({ source: addSource(), trigger: event.currentTarget, open: true })}>
+                <Button type="button" ref={addButton} size="sm" className="h-9 shrink-0 rounded-lg px-3.5" onClick={(event) => setEditor({ source: addSource(), trigger: event.currentTarget, open: true })}>
                     <Plus aria-hidden className="size-4" />
                     新增来源
                 </Button>
             </div>
-            <div className="mb-4 text-xs text-muted-foreground">开启周期后，页面打开期间会按周期自动拉取所有启用的来源。</div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
                 {sources.map((source) => {
                     const status = statusQuery.data?.[source.id];
                     const busy = refreshingSources.includes(source);
+                    const stateKey = status?.lastError ? "error" : status?.lastSuccessAt ? "success" : undefined;
+                    const stateLabel = status?.lastError ? "失败" : status?.lastSuccessAt ? "正常" : "未同步";
                     return (
-                        <div key={source.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-4 py-3">
+                        <div key={source.id} className="flex flex-wrap items-center gap-3.5 rounded-xl border border-border bg-card/70 px-4 py-3.5 transition-colors hover:border-foreground/20">
                             {source.id !== CLOUD_PROMPT_SOURCE_ID && <SettingsNetworkSwitch size="sm" aria-label={`启用${source.name}`} checked={source.enabled} onCheckedChange={(checked) => {
                                 if (saveChange(() => toggleSource(source.id, checked), "来源开关未保存，请重试。")) void invalidatePrompts();
                             }} />}
-                            <div className="min-w-0 flex-[1_1_220px]">
-                                <div className="flex min-w-0 items-center gap-2">
+                            <div className="min-w-0 flex-[1_1_240px] space-y-1">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
                                     <span className="truncate text-sm font-semibold">{source.name}</span>
-                                    {source.builtIn && <span className="generation-wait-tag shrink-0">内置</span>}
+                                    {source.builtIn && <span className="generation-wait-tag shrink-0 rounded-full px-2">内置</span>}
+                                    <span className="generation-wait-tag inline-flex shrink-0 items-center gap-1 rounded-full px-2" data-status={stateKey} title={status?.lastError || undefined}>
+                                        <span className="size-1.5 rounded-full bg-current" aria-hidden />
+                                        {stateLabel}
+                                    </span>
                                 </div>
-                                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                                     <a className="max-w-full truncate hover:text-foreground hover:underline" href={source.homepage || source.url} target="_blank" rel="noreferrer">
                                         {source.homepage || source.url}
                                     </a>
+                                    <span className="opacity-45" aria-hidden>·</span>
                                     <span className="tabular-nums">{`${status?.count ?? 0} 条`}</span>
-                                    <span className="generation-wait-tag" data-status={status?.lastError ? "error" : status?.lastSuccessAt ? "success" : undefined} title={status?.lastError || undefined}>
-                                        {status?.lastError ? "失败" : status?.lastSuccessAt ? "正常" : "未同步"}
-                                    </span>
-                                    <span>{status?.lastSuccessAt ? `上次成功 ${formatTime(status.lastSuccessAt)}` : "尚未拉取"}</span>
+                                    <span className="opacity-45" aria-hidden>·</span>
+                                    <span className="tabular-nums">{status?.lastSuccessAt ? `上次成功 ${formatTime(status.lastSuccessAt)}` : "尚未拉取"}</span>
                                 </div>
                             </div>
-                            <div className="ml-auto flex max-w-full flex-wrap justify-end gap-2">
-                                <Button type="button" variant="outline" size="xs" onClick={(event) => setViewing({ source, trigger: event.currentTarget, open: true })}>
+                            <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                                <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg px-2.5 text-xs" onClick={(event) => setViewing({ source, trigger: event.currentTarget, open: true })}>
                                     <Eye aria-hidden className="size-3.5" />查看内容
                                 </Button>
-                                <Button type="button" variant="outline" size="xs" aria-busy={busy} aria-disabled={busy} onClick={() => void handleRefreshOne(source)}>
+                                <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg px-2.5 text-xs" aria-busy={busy} aria-disabled={busy} onClick={() => void handleRefreshOne(source)}>
                                     {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden className="size-3.5" />}
                                     立即拉取
                                 </Button>
-                                {!source.builtIn && <Button type="button" variant="outline" size="xs" onClick={(event) => setEditor({ source, trigger: event.currentTarget, open: true })}><Pencil aria-hidden className="size-3.5" />编辑来源</Button>}
-                                {!source.builtIn && <Button type="button" variant="outline" size="xs" className="prompt-source-delete" onClick={(event) => setDeleting({ source, trigger: event.currentTarget })}><Trash2 aria-hidden className="size-3.5" />删除</Button>}
+                                {!source.builtIn && <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg px-2.5 text-xs" onClick={(event) => setEditor({ source, trigger: event.currentTarget, open: true })}><Pencil aria-hidden className="size-3.5" />编辑</Button>}
+                                {!source.builtIn && <Button type="button" variant="outline" size="sm" className="prompt-source-delete h-8 rounded-lg px-2.5 text-xs" onClick={(event) => setDeleting({ source, trigger: event.currentTarget })}><Trash2 aria-hidden className="size-3.5" />删除</Button>}
                             </div>
                         </div>
                     );
