@@ -18,6 +18,7 @@ import { useConfigStore } from "@workbench/stores/use-config-store";
 const PLUGIN_GUIDE_DONE_KEY = "infinite-canvas:plugin-guide-done";
 
 export type PluginDiscoverStep = "idle" | "discover" | "enable";
+export type PluginSettingsTab = "mine" | "install";
 
 export type PluginGuideTarget =
     | { kind: "page"; pluginId: string; pluginName: string; pageId: string; pageTitle: string; to: string }
@@ -101,8 +102,11 @@ type PluginGuideStore = {
     discoverStep: PluginDiscoverStep;
     /** 每次新安装插件后的通用打开定位目标，不受首次引导是否完成限制。 */
     launchTarget: PluginGuideTarget | null;
+    /** 从「管理」或「+」入口打开插件页时指定的初始子页签。 */
+    requestedTab: PluginSettingsTab | null;
     syncInitialPlugins: (plugins: readonly InstalledPlugin[]) => void;
-    openPluginsEntry: () => void;
+    openPluginsEntry: (tab?: PluginSettingsTab) => void;
+    consumeRequestedTab: () => PluginSettingsTab | null;
     enterPluginsPage: () => void;
     leavePluginsModal: () => void;
     notifyPluginInstalled: (record: InstalledPlugin, isNewInstall: boolean) => void;
@@ -115,6 +119,7 @@ export const usePluginGuideStore = create<PluginGuideStore>((set, get) => ({
     initialized: false,
     discoverStep: "idle",
     launchTarget: null,
+    requestedTab: null,
     syncInitialPlugins: (plugins) => {
         if (get().initialized) return;
         if (readGuideDone()) {
@@ -129,9 +134,17 @@ export const usePluginGuideStore = create<PluginGuideStore>((set, get) => ({
         }
         set({ initialized: true, discoverStep: "discover" });
     },
-    openPluginsEntry: () => {
-        if (get().discoverStep === "discover") set({ discoverStep: "enable" });
+    openPluginsEntry: (tab) => {
+        set((state) => ({
+            discoverStep: state.discoverStep === "discover" ? "enable" : state.discoverStep,
+            requestedTab: tab ?? null,
+        }));
         useConfigStore.getState().openConfigDialog(false, "builtin:plugins");
+    },
+    consumeRequestedTab: () => {
+        const tab = get().requestedTab;
+        if (tab) set({ requestedTab: null });
+        return tab;
     },
     enterPluginsPage: () => {
         if (get().discoverStep === "discover") set({ discoverStep: "enable" });

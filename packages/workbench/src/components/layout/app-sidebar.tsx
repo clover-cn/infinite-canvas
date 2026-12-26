@@ -153,26 +153,36 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         }
     };
 
-    const renderNavItem = (item: PluginLayoutProps["items"][number]) => {
-        const isLaunchTarget = !isConfigOpen && launchTarget?.kind === "page" && launchTarget.pageId === item.id;
+    const showDiscover = !isConfigOpen && !launchTarget && discoverStep === "discover";
+    const renderNavLink = (item: PluginLayoutProps["items"][number], compact = false) => {
         const link = <Link key={item.id} to={item.to} aria-current={item.active ? "page" : undefined} aria-label={folded ? item.title : undefined} title={folded ? item.title : undefined}
+            className={cn("relative flex min-w-0 items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&>span]:transition-opacity [&>span]:duration-150 [&_svg]:size-4",
+                compact ? "h-9 gap-2.5 rounded-md px-2.5" : folded ? "h-10 justify-center px-0" : "h-10 gap-2.5 px-3",
+                !compact && (collapsed ? "[&>span]:w-0 [&>span]:opacity-0" : "[&>span]:opacity-100 [&>span]:delay-100"),
+                item.active && "bg-foreground/[0.07] font-medium text-foreground")}>
+            {item.label}
+        </Link>;
+        return link;
+    };
+    const renderPluginItem = (item: PluginLayoutProps["items"][number], asFoldedIcon: boolean) => {
+        const isLaunchTarget = !isConfigOpen && launchTarget?.kind === "page" && launchTarget.pageId === item.id;
+        const link = <Link key={item.id} to={item.to} aria-current={item.active ? "page" : undefined} aria-label={asFoldedIcon ? item.title : undefined} title={asFoldedIcon ? item.title : undefined}
             onClick={isLaunchTarget ? clearLaunchTarget : undefined}
-            className={cn("relative flex h-10 min-w-0 items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&>span]:transition-opacity [&>span]:duration-150 [&_svg]:size-4",
-                folded ? "justify-center px-0" : "gap-2.5 px-3",
-                collapsed ? "[&>span]:w-0 [&>span]:opacity-0" : "[&>span]:opacity-100 [&>span]:delay-100",
+            className={cn("relative flex min-w-0 items-center overflow-hidden text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&_svg]:size-4",
+                asFoldedIcon ? "h-10 justify-center rounded-lg px-0 [&>span]:w-0 [&>span]:opacity-0" : "h-9 gap-2.5 rounded-md px-2.5",
                 item.active && "bg-foreground/[0.07] font-medium text-foreground",
                 isLaunchTarget && "bg-primary/10 font-medium text-foreground ring-1 ring-primary/35")}>
             {item.label}
-            {isLaunchTarget && !collapsed ? <GuidePulseDot className="ml-auto" /> : null}
+            {isLaunchTarget && !asFoldedIcon ? <GuidePulseDot className="ml-auto" /> : null}
         </Link>;
         if (!isLaunchTarget) return link;
         return <GuideBubblePopover
             key={item.id}
-            open
+            open={asFoldedIcon ? folded : !collapsed}
             side="right"
             badge="新插件已就绪"
             title={`点这里打开「${launchTarget.pageTitle}」`}
-            description="新安装的页面插件会自动出现在这里，下次也可以直接点开。"
+            description="新安装的页面插件会集中显示在「插件」分组里，下次可直接点开。"
             actionLabel="立即打开"
             dismissLabel="知道了"
             onAction={() => {
@@ -182,7 +192,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
             onDismiss={clearLaunchTarget}
         >{link}</GuideBubblePopover>;
     };
-    // 「插件」入口紧挨内置导航项之后，已启用的页面插件统一排在「插件」后面。
+    // 将内置导航与页面型插件分离，避免「插件管理」与具体插件平级混排。
     const firstPluginIndex = items.findIndex((item) => item.to.startsWith("/extensions/"));
     const builtinNavItems = firstPluginIndex === -1 ? items : items.slice(0, firstPluginIndex);
     const pluginNavItems = firstPluginIndex === -1 ? [] : items.slice(firstPluginIndex);
@@ -203,36 +213,70 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
             {folded ? null : <button type="button" onClick={onToggle} aria-label="收起侧栏" title="收起侧栏" className={cn("grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground cursor-pointer transition hover:text-foreground", collapsed && "pointer-events-none opacity-0")}><PanelLeftClose className="size-4" /></button>}
         </div>
         <nav aria-label="主导航" className="shrink-0 space-y-1 px-2">
-            {builtinNavItems.map(renderNavItem)}
-            <GuideBubblePopover
-                open={!isConfigOpen && !launchTarget && discoverStep === "discover"}
-                side="right"
-                badge="发现插件"
-                title="按需开启插件，解锁更多玩法"
-                description="绘本、表情包工厂、全景图等扩展都在插件页中，点击即可浏览并开启。"
-                actionLabel="去看看插件"
-                onAction={openPluginsEntry}
-                onDismiss={dismissDiscover}
-            >
-                <button
-                    type="button"
-                    aria-label={folded ? "插件" : undefined}
-                    title={folded ? "插件" : undefined}
-                    onClick={openPluginsEntry}
-                    className={cn("relative flex h-10 w-full min-w-0 cursor-pointer items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&>span]:transition-opacity [&>span]:duration-150 [&_svg]:size-4",
-                        folded ? "justify-center px-0" : "gap-2.5 px-3",
-                        collapsed ? "[&>span]:w-0 [&>span]:opacity-0" : "[&>span]:opacity-100 [&>span]:delay-100",
-                        discoverStep === "discover" && !isConfigOpen && !launchTarget && "bg-primary/10 text-foreground ring-1 ring-primary/35")}
+            {builtinNavItems.map((item) => renderNavLink(item))}
+            {folded ? <>
+                <div role="separator" className="mx-auto my-2 h-px w-6 bg-border" />
+                {pluginNavItems.map((item) => renderPluginItem(item, true))}
+                <GuideBubblePopover
+                    open={showDiscover}
+                    side="right"
+                    badge="发现插件"
+                    title="按需开启插件，解锁更多玩法"
+                    description="绘本、表情包工厂、全景图等扩展都在插件页中，点击即可浏览并开启。"
+                    actionLabel="去看看插件"
+                    onAction={() => openPluginsEntry("install")}
+                    onDismiss={dismissDiscover}
                 >
-                    <Puzzle className="size-4 shrink-0" />
-                    <span>插件</span>
-                    {discoverStep === "discover" && !isConfigOpen && !launchTarget && !collapsed ? <GuidePulseDot className="ml-auto" /> : null}
-                </button>
-            </GuideBubblePopover>
-            {pluginNavItems.map(renderNavItem)}
+                    <button
+                        type="button"
+                        aria-label="插件管理"
+                        title="插件管理"
+                        onClick={() => openPluginsEntry()}
+                        className={cn("relative flex h-10 w-full cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&_svg]:size-4",
+                            showDiscover && "bg-primary/10 text-foreground ring-1 ring-primary/35")}
+                    >
+                        <Puzzle className="size-4 shrink-0" />
+                        {showDiscover ? <GuidePulseDot className="absolute right-2 top-2" /> : null}
+                    </button>
+                </GuideBubblePopover>
+            </> : null}
         </nav>
-        <div className={cn("thin-scrollbar mt-1 min-h-0 w-[220px] flex-1 overflow-y-auto px-2 pb-3 transition-opacity", collapsed ? "invisible pointer-events-none opacity-0" : "visible opacity-100 duration-150 delay-100")}
+        <div className={cn("thin-scrollbar mt-2 min-h-0 w-[220px] flex-1 overflow-y-auto px-2 pb-3 transition-opacity", collapsed ? "invisible pointer-events-none opacity-0" : "visible opacity-100 duration-150 delay-100")}
             inert={collapsed} aria-hidden={collapsed || undefined}>
+            <section aria-label="插件" className="border-t border-border/60 pt-2">
+                <div className="flex h-8 items-center justify-between px-2">
+                    <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground">插件</h2>
+                    <div className="flex items-center gap-1">
+                        <button type="button" onClick={() => openPluginsEntry()} className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground">管理</button>
+                        <button type="button" onClick={() => openPluginsEntry("install")} aria-label="安装插件" title="安装插件" className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"><Plus className="size-3.5" /></button>
+                    </div>
+                </div>
+                <div className="space-y-0.5">
+                    {pluginNavItems.length ? pluginNavItems.map((item) => renderPluginItem(item, false)) : (
+                        <GuideBubblePopover
+                            open={!collapsed && showDiscover}
+                            side="right"
+                            badge="发现插件"
+                            title="按需开启插件，解锁更多玩法"
+                            description="绘本、表情包工厂、全景图等扩展都在插件页中，点击即可浏览并开启。"
+                            actionLabel="去看看插件"
+                            onAction={() => openPluginsEntry("install")}
+                            onDismiss={dismissDiscover}
+                        >
+                            <button
+                                type="button"
+                                onClick={() => openPluginsEntry("install")}
+                                className={cn("flex h-9 w-full cursor-pointer items-center gap-2 rounded-md border border-dashed border-border/80 px-2.5 text-xs text-muted-foreground transition hover:border-foreground/25 hover:bg-foreground/[0.045] hover:text-foreground",
+                                    showDiscover && "border-primary/40 bg-primary/10 font-medium text-foreground")}
+                            >
+                                <Puzzle className="size-3.5 shrink-0" />
+                                <span className="truncate">探索并安装插件</span>
+                                {showDiscover ? <GuidePulseDot className="ml-auto" /> : null}
+                            </button>
+                        </GuideBubblePopover>
+                    )}
+                </div>
+            </section>
             <Section title="创作对话" allTo="/create/history" createTo="/create" createLabel="进入创作">
                 {syncingConversations || (readingConversations && !sessions.length) ? <SyncHistoryPlaceholder empty={!sessions.length} reading={!syncingConversations} /> : null}
                 {sessions.length ? sessions.slice(0, RECENT_LIMIT).map((session) => <div key={session.id} className="group relative">

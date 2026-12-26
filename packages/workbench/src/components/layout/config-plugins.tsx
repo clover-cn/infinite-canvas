@@ -27,8 +27,9 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     const plugins = usePluginStore((state) => state.plugins);
     const states = usePluginStore((state) => state.states);
     const [spec, setSpec] = useState("");
-    // 首次还没有安装任何插件时直接落到「插件安装」，减少空白页二次点击。
-    const [page, setPage] = useState(() => (usePluginStore.getState().plugins.length === 0 ? "install" : "mine"));
+    // 优先响应入口指定页签；未指定且首次无已安装插件时，默认落到「插件安装」。
+    const [page, setPage] = useState(() => usePluginGuideStore.getState().consumeRequestedTab() ?? (usePluginStore.getState().plugins.length === 0 ? "install" : "mine"));
+    const requestedTab = usePluginGuideStore((state) => state.requestedTab);
     const uploadInput = useRef<HTMLInputElement>(null);
     const [busy, setBusy] = useState<Record<string, number>>({});
     const actionSequence = useRef(0);
@@ -37,6 +38,14 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [activeTab, setActiveTab] = useState("details");
     const selected = plugins.find((record) => record.package.infiniteCanvas.id === selectedId);
+    useEffect(() => {
+        if (!requestedTab) return;
+        const next = usePluginGuideStore.getState().consumeRequestedTab();
+        if (next) {
+            setSelectedId(null);
+            setPage(next);
+        }
+    }, [requestedTab]);
     useEffect(() => {
         usePluginGuideStore.getState().enterPluginsPage();
         let active = true;

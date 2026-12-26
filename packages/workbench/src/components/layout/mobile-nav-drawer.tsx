@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { History, Menu, Puzzle, X } from "lucide-react";
+import { History, Menu, Plus, Puzzle, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
@@ -59,23 +59,37 @@ export function MobileNavDrawer({ items }: { items: PluginLayoutProps["items"] }
             <nav aria-label="主导航" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-6">
                 {builtinNavItems.map(renderNavItem)}
                 <SheetClose asChild>
-                    <button
-                        type="button"
-                        onClick={openPluginsEntry}
-                        className={cn("flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-left text-base text-inherit transition hover:bg-muted [&_svg]:size-5",
-                            discoverStep === "discover" && !launchTarget && "bg-primary/10 font-medium ring-1 ring-primary/35")}
-                    >
-                        <Puzzle className="size-5" />
-                        <span>插件</span>
-                        {discoverStep === "discover" && !launchTarget ? <GuidePulseDot className="ml-auto" /> : null}
-                    </button>
-                </SheetClose>
-                {pluginNavItems.map(renderNavItem)}
-                <SheetClose asChild>
                     <Link to="/create/history" className="flex items-center gap-3 rounded-lg px-3 py-3 text-base hover:bg-muted">
                         <History className="size-5" />创作历史
                     </Link>
                 </SheetClose>
+                <section aria-label="插件" className="mt-4 border-t border-border/60 pt-3">
+                    <div className="mb-1.5 flex items-center justify-between px-3">
+                        <h2 className="text-xs font-medium tracking-wide text-muted-foreground">插件</h2>
+                        <div className="flex items-center gap-1">
+                            <SheetClose asChild>
+                                <button type="button" onClick={() => openPluginsEntry()} className="cursor-pointer rounded px-2 py-1 text-xs text-muted-foreground transition hover:bg-muted hover:text-foreground">管理</button>
+                            </SheetClose>
+                            <SheetClose asChild>
+                                <button type="button" onClick={() => openPluginsEntry("install")} aria-label="安装插件" className="grid size-7 cursor-pointer place-items-center rounded text-muted-foreground transition hover:bg-muted hover:text-foreground"><Plus className="size-4" /></button>
+                            </SheetClose>
+                        </div>
+                    </div>
+                    {pluginNavItems.length ? pluginNavItems.map(renderNavItem) : (
+                        <SheetClose asChild>
+                            <button
+                                type="button"
+                                onClick={() => openPluginsEntry("install")}
+                                className={cn("flex w-full cursor-pointer items-center gap-2.5 rounded-lg border border-dashed border-border/80 px-3 py-2.5 text-left text-sm text-muted-foreground transition hover:bg-muted hover:text-foreground",
+                                    discoverStep === "discover" && !launchTarget && "border-primary/40 bg-primary/10 font-medium text-foreground")}
+                            >
+                                <Puzzle className="size-4 shrink-0" />
+                                <span>探索并安装插件</span>
+                                {discoverStep === "discover" && !launchTarget ? <GuidePulseDot className="ml-auto" /> : null}
+                            </button>
+                        </SheetClose>
+                    )}
+                </section>
             </nav>
         </SheetContent>
     </Sheet>;

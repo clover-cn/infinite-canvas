@@ -234,7 +234,7 @@ export function PluginGuideFloatingBar({ visible }: { visible: boolean }) {
                                     {showDiscover ? "暂不需要" : "知道了"}
                                 </Button>
                                 {showDiscover ? (
-                                    <Button type="button" size="xs" className="group/guide-cta" onClick={openPluginsEntry}>
+                                    <Button type="button" size="xs" className="group/guide-cta" onClick={() => openPluginsEntry("install")}>
                                         去看看插件
                                         <ArrowRight className="size-3 transition-transform group-hover/guide-cta:translate-x-0.5" aria-hidden />
                                     </Button>

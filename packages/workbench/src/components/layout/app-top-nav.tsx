@@ -69,28 +69,33 @@ export function AppTopNav({ items, brand, actions }: Pick<PluginLayoutProps, "it
             {items.length > 0 && <MobileNavDrawer items={items} />}
             <nav aria-label="主导航" className="hide-scrollbar hidden h-full min-w-0 flex-1 items-stretch gap-6 overflow-x-auto md:flex">
                 {builtinNavItems.map(renderNavItem)}
-                <GuideBubblePopover
-                    open={showDiscover}
-                    side="bottom"
-                    badge="发现插件"
-                    title="按需开启插件，解锁更多玩法"
-                    description="绘本、表情包工厂、全景图等扩展都在插件页中，点击即可浏览并开启。"
-                    actionLabel="去看看插件"
-                    onAction={openPluginsEntry}
-                    onDismiss={dismissDiscover}
-                >
-                    <button
-                        type="button"
-                        onClick={openPluginsEntry}
-                        className={cn("inline-flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border-b border-transparent text-sm text-muted-foreground transition-colors hover:text-foreground [&_svg]:size-4",
-                            showDiscover && "border-primary font-medium text-foreground")}
-                    >
-                        <Puzzle className="size-4" />
-                        <span>插件</span>
-                        {showDiscover ? <GuidePulseDot /> : null}
-                    </button>
-                </GuideBubblePopover>
+                <div role="separator" className="my-4 w-px shrink-0 bg-border" />
                 {pluginNavItems.map(renderNavItem)}
+                <div className="flex shrink-0 items-center">
+                    <GuideBubblePopover
+                        open={showDiscover}
+                        side="bottom"
+                        badge="发现插件"
+                        title="按需开启插件，解锁更多玩法"
+                        description="绘本、表情包工厂、全景图等扩展都在插件页中，点击即可浏览并开启。"
+                        actionLabel="去看看插件"
+                        onAction={() => openPluginsEntry("install")}
+                        onDismiss={dismissDiscover}
+                    >
+                        <button
+                            type="button"
+                            aria-label="管理插件"
+                            title="管理插件"
+                            onClick={() => openPluginsEntry(pluginNavItems.length ? undefined : "install")}
+                            className={cn("relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-dashed border-border/80 px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/25 hover:bg-foreground/[0.045] hover:text-foreground",
+                                showDiscover && "border-primary/40 bg-primary/10 font-medium text-foreground")}
+                        >
+                            <Puzzle className="size-3.5" />
+                            <span>{pluginNavItems.length ? "管理插件" : "探索插件"}</span>
+                            {showDiscover ? <GuidePulseDot /> : null}
+                        </button>
+                    </GuideBubblePopover>
+                </div>
             </nav>
             <div className="hide-scrollbar ml-auto flex min-w-0 items-center overflow-x-auto">{actions}</div>
         </div>
