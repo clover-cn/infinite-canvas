@@ -1,3 +1,5 @@
+import { legalText } from "@infinite-canvas/shared/legal";
+
 const nativeOrigin = "https://canvas-preview.invalid";
 let device: "web" | "phone" | "tablet" = "web";
 export type NativeDeviceDetails = {
@@ -178,7 +180,7 @@ export function requestHarmonyHuaweiLogin(options?: HarmonyHuaweiLoginOptions): 
         };
         window.addEventListener("canvas-huawei-login", onEvent);
         try {
-            bridge.login!(id, options ? JSON.stringify(options) : "");
+            bridge.login!(id, JSON.stringify({ ...options, terms: legalText("terms"), privacy: legalText("privacy") }));
         } catch {
             window.removeEventListener("canvas-huawei-login", onEvent);
             reject(new Error("无法拉起华为账号登录面板，请稍后重试。"));

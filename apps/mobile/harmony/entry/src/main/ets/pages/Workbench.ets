@@ -70,6 +70,8 @@ class HuaweiAuthBridge {
 }
 
 interface HuaweiLoginOptions {
+  terms?: string;
+  privacy?: string;
   inviteRequired?: boolean;
   inviteCode?: string;
   hint?: string;
@@ -122,6 +124,9 @@ struct Workbench {
   @State private huaweiLoginRequestId: string = '';
   @State private huaweiInviteRequired: boolean = false;
   @State private huaweiInviteCode: string = '';
+  @State private agreementPage: string = '';
+  private termsText: string = '';
+  private privacyText: string = '';
   @State private huaweiLoginHint: string = '';
   private mainWindow: window.Window | undefined = undefined;
   private appearance: NativeAppearance = new NativeAppearance((value: string) => this.updateAppearance(value));
@@ -281,6 +286,9 @@ struct Workbench {
         options = {};
       }
     }
+    this.termsText = options.terms ?? '';
+    this.privacyText = options.privacy ?? '';
+    this.agreementPage = '';
     this.huaweiInviteRequired = Boolean(options.inviteRequired);
     this.huaweiInviteCode = typeof options.inviteCode === 'string' ? options.inviteCode : '';
     this.huaweiLoginHint = typeof options.hint === 'string' ? options.hint : '';
@@ -442,6 +450,10 @@ struct Workbench {
   }
 
   onBackPress(): boolean {
+    if (this.huaweiLoginRequestId && this.agreementPage) {
+      this.agreementPage = '';
+      return true;
+    }
     if (this.huaweiLoginRequestId) {
       this.finishHuaweiLoginSheet({ id: this.huaweiLoginRequestId, ok: false, cancelled: true });
       return true;
@@ -543,6 +555,10 @@ struct Workbench {
           showInviteInput: this.huaweiInviteRequired,
           initialInviteCode: this.huaweiInviteCode,
           hintMessage: this.huaweiLoginHint,
+          agreementPage: $agreementPage,
+          termsText: this.termsText,
+          privacyText: this.privacyText,
+          openBrowser: (url: string) => { void this.openDocs(url); },
           onSuccess: (code: string, inviteCode: string) => {
             this.finishHuaweiLoginSheet({ id: this.huaweiLoginRequestId, ok: true, code, inviteCode });
           },

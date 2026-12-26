@@ -28,6 +28,7 @@ import {
     verifyCloudBindEmailCode,
 } from "@workbench/services/storage/lan-sync";
 import { CloudConnectButton } from "./cloud-connect-button";
+import { LegalReader } from "./legal-reader";
 import { cloudSyncStageLabel } from "./cloud-sync-stage-label";
 import "./cloud-account-dialog.css";
 import styles from "./cloud-account-dialog.module.css";
@@ -163,6 +164,7 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
     const [availability, setAvailability] = useState<CloudAvailability>();
     const [availabilityFailed, setAvailabilityFailed] = useState(false);
     const [authMode, setAuthMode] = useState<AuthMode>("login");
+    const [accepted, setAccepted] = useState(false);
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [code, setCode] = useState("");
@@ -198,6 +200,7 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
         check.current?.abort();
         if (!open) {
             huaweiFlowToken.current += 1;
+            setAccepted(false);
             setHuaweiSheetOpen(false);
             setUseEmailForm(false);
             setBindOpen(false);
@@ -307,6 +310,7 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
     };
 
     const handleSendCode = (purpose: "register" | "reset") => {
+        if (!accepted) return setMessage("请先阅读并同意用户服务协议和隐私政策。");
         if (!email.trim()) {
             setMessage("请输入邮箱地址。");
             return;
@@ -551,6 +555,7 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                             className="space-y-3"
                             onSubmit={(event) => {
                                 event.preventDefault();
+                                if (!accepted) return setMessage("请先阅读并同意用户服务协议和隐私政策。");
                                 if (authMode === "login") {
                                     void run(async () => {
                                         await loginCloudAccount(email, password);
@@ -659,6 +664,11 @@ export function CloudAccountDialog({ className, style, open, onOpenChange, onOpe
                                 </p>
                             )}
 
+                            <div className="flex items-start gap-2 text-xs leading-6 text-muted-foreground">
+                                <input type="checkbox" aria-label="同意用户服务协议和隐私政策" className="mt-1 size-4 shrink-0 accent-primary"
+                                    checked={accepted} disabled={busy} onChange={event => { setAccepted(event.target.checked); setMessage(""); }} />
+                                <span>我已阅读并同意<LegalReader id="terms" />和<LegalReader id="privacy" /></span>
+                            </div>
                             <Button type="submit" className="w-full" disabled={busy || (authMode !== "login" && !emailLoginEnabled)}>
                                 {busy
                                     ? "处理中…"

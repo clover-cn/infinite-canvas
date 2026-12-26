@@ -4,6 +4,7 @@ import { webview } from '@kit.ArkWeb';
 
 const HUAWEI_AUTH_TERMS_LIGHT_URL = 'https://privacy.consumer.huawei.com/legal/id/authentication-terms.htm?code=CN&language=zh-CN';
 const HUAWEI_AUTH_TERMS_DARK_URL = 'https://privacy.consumer.huawei.com/legal/id/authentication-terms.htm?code=CN&language=zh-CN&bgmode=black';
+const HUAWEI_TERMS_CDN = 'https://privacy-drcn.dbankcdn.cn/agreement/';
 const HUAWEI_PRIVACY_ORIGIN = 'https://privacy.consumer.huawei.com/';
 
 /**
@@ -23,7 +24,15 @@ export struct HuaweiLoginSheet {
   @State private agreementAccepted: boolean = false;
   @State private inviteCode: string = '';
   @State private inlineMessage: string = '';
-  @State private showTermsWeb: boolean = false;
+  @Link agreementPage: string;
+  @Prop termsText: string = '';
+  @Prop privacyText: string = '';
+  openBrowser: (url: string) => void = () => {};
+  @State private termsState: string = 'loading';
+
+  private termsUrl(): string {
+    return this.darkMode ? HUAWEI_AUTH_TERMS_DARK_URL : HUAWEI_AUTH_TERMS_LIGHT_URL;
+  }
 
   private termsController: webview.WebviewController = new webview.WebviewController();
   private buttonController: loginComponentManager.LoginWithHuaweiIDButtonController =
@@ -53,7 +62,7 @@ export struct HuaweiLoginSheet {
     if (error) {
       const errCode = error.code;
       if (errCode === 1005300001) {
-        const tip = '请先阅读并勾选《华为账号用户认证协议》。';
+        const tip = '请先阅读并同意用户服务协议、隐私政策和华为账号用户认证协议。';
         this.inlineMessage = tip;
         this.showToast(tip);
         return;
@@ -127,18 +136,18 @@ export struct HuaweiLoginSheet {
         .height('100%')
         .backgroundColor('#73000000')
         .onClick(() => {
-          if (this.showTermsWeb) {
-            this.showTermsWeb = false;
+          if (this.agreementPage !== '') {
+            this.agreementPage = '';
           } else {
             this.onCancel();
           }
         })
 
-      if (this.showTermsWeb) {
-        // 协议查看页：按当前浅深色模式加载官方《华为账号用户认证协议》。
+      if (this.agreementPage !== '') {
+        // 自有协议随包提供，华为协议由独立网页加载。
         Column() {
           Row() {
-            Text('华为账号用户认证协议')
+            Text(this.agreementPage)
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.sheetPrimaryText())
@@ -152,23 +161,62 @@ export struct HuaweiLoginSheet {
               .backgroundColor(Color.Transparent)
               .padding({ left: 12, right: 8, top: 6, bottom: 6 })
               .onClick(() => {
-                this.showTermsWeb = false;
+                this.agreementPage = '';
               })
           }
           .width('100%')
           .padding({ left: 16, right: 12, top: 12, bottom: 12 })
           .border({ width: { bottom: 1 }, color: this.sheetBorderColor() })
 
-          Web({
-            src: this.darkMode ? HUAWEI_AUTH_TERMS_DARK_URL : HUAWEI_AUTH_TERMS_LIGHT_URL,
-            controller: this.termsController
-          })
-            .javaScriptAccess(true)
-            .domStorageAccess(false)
-            .fileAccess(false)
-            .onLoadIntercept((event) => !event.data.getRequestUrl().startsWith(HUAWEI_PRIVACY_ORIGIN))
-            .layoutWeight(1)
-            .width('100%')
+          if (this.agreementPage === '华为账号用户认证协议') {
+            Row({ space: 8 }) {
+              if (this.termsState === 'loading') {
+                LoadingProgress().width(16).height(16)
+              }
+              Text(this.termsState === 'failed' ? '加载失败，请检查网络' :
+                this.termsState === 'loading' ? '正在加载协议' : '华为官方页面')
+                .fontSize(12).fontColor(this.sheetSecondaryText()).layoutWeight(1)
+              Button('重试').fontSize(13).fontColor(this.sheetLinkColor()).backgroundColor(Color.Transparent)
+                .onClick(() => {
+                  this.termsState = 'loading';
+                  this.termsController.loadUrl(this.termsUrl());
+                })
+              Button('浏览器打开').fontSize(13).fontColor(this.sheetLinkColor()).backgroundColor(Color.Transparent)
+                .onClick(() => this.openBrowser(this.termsUrl()))
+            }.width('100%').padding({ left: 16, right: 4 })
+            Web({ src: this.termsUrl(), controller: this.termsController })
+              .javaScriptAccess(true)
+              .domStorageAccess(true)
+              .fileAccess(false)
+              .onLoadIntercept((event) => {
+                const url = event.data.getRequestUrl();
+                // 华为协议正文由官方内容分发域名中的内嵌页面提供。
+                const allowed = url.startsWith(HUAWEI_PRIVACY_ORIGIN) ||
+                  (!event.data.isMainFrame() && url.startsWith(HUAWEI_TERMS_CDN));
+                if (!allowed) this.termsState = 'failed';
+                return !allowed;
+              })
+              .onErrorReceive((event) => {
+                if (event.request.isMainFrame() || event.request.getRequestUrl().startsWith(HUAWEI_TERMS_CDN)) {
+                  this.termsState = 'failed';
+                }
+              })
+              .onHttpErrorReceive((event) => {
+                if (event.request.isMainFrame() || event.request.getRequestUrl().startsWith(HUAWEI_TERMS_CDN)) {
+                  this.termsState = 'failed';
+                }
+              })
+              .onPageEnd(() => {
+                if (this.termsState === 'loading') this.termsState = 'ready';
+              })
+              .layoutWeight(1)
+              .width('100%')
+          } else {
+            Scroll() {
+              Text(this.agreementPage === '隐私政策' ? this.privacyText : this.termsText)
+                .fontSize(15).lineHeight(25).fontColor(this.sheetPrimaryText()).width('100%').padding(18)
+            }.layoutWeight(1).width('100%')
+          }
         }
         .width('92%')
         .height('82%')
@@ -286,7 +334,7 @@ export struct HuaweiLoginSheet {
                 this.buttonController.setAgreementStatus(
                   checked ? loginComponentManager.AgreementStatus.ACCEPTED : loginComponentManager.AgreementStatus.NOT_ACCEPTED
                 );
-                if (checked && this.inlineMessage === '请先阅读并勾选《华为账号用户认证协议》。') {
+                if (checked && this.inlineMessage === '请先阅读并同意用户服务协议、隐私政策和华为账号用户认证协议。') {
                   this.inlineMessage = '';
                 }
               })
@@ -294,11 +342,18 @@ export struct HuaweiLoginSheet {
               Span('已阅读并同意 ')
                 .fontSize(12)
                 .fontColor(this.sheetSecondaryText())
+              Span('《用户服务协议》')
+                .fontSize(12).fontColor(this.sheetLinkColor())
+                .onClick(() => { this.agreementPage = '用户服务协议'; })
+              Span('《隐私政策》')
+                .fontSize(12).fontColor(this.sheetLinkColor())
+                .onClick(() => { this.agreementPage = '隐私政策'; })
               Span('《华为账号用户认证协议》')
                 .fontSize(12)
                 .fontColor(this.sheetLinkColor())
                 .onClick(() => {
-                  this.showTermsWeb = true;
+                  this.termsState = 'loading';
+                  this.agreementPage = '华为账号用户认证协议';
                 })
             }
             .layoutWeight(1)
