@@ -1,3 +1,5 @@
+import type { StorageFile } from "./storage-files.js";
+
 export type StorageCategory = {
     /**
      * 分类的稳定标识，与实际目录或表名无关。
@@ -25,6 +27,8 @@ export type StorageCategoryUsage = StorageCategory & {
 };
 
 export type StorageUsage = {
+    files: StorageFile[];
+    automatic: boolean;
     /**
      * 统计范围，用于区分浏览器额度和工作区所在磁盘。
      */

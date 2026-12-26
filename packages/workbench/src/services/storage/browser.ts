@@ -6,7 +6,8 @@ import { applyAssetEdits, assetLibraryEditsSchema, assetLibraryKey } from "@infi
 import { canCompareWorkSync, nextRecordUpdatedAt, sameWorkOwner, serializeStandaloneWork, storedWorkSyncRecord, StorageError, workSyncChangeSchema } from "@infinite-canvas/shared/storage-data";
 import { appDatabase, browserStorageTransaction, pluginDataDatabase, pluginFilesDatabase, readIDBRequest } from "@workbench/utils/indexed-db";
 import { createBrowserChats } from "./browser-chats";
-import { browserStores, pluginOwnerStore, pluginVideoTaskStore, prepareBrowserStorage } from "./browser-stores";
+import { browserStores, pluginOwnerStore, pluginVideoTaskStore, prepareBrowserStorage, retentionStore } from "./browser-stores";
+import { cancelRetention, trackReferences } from "./browser-retention";
 import { readPluginVideoReceipt, savePluginVideoReceipt } from "./browser-plugin-video-tasks";
 import { installBrowserArchive } from "./browser-archive";
 import { createMobileMediaCollection } from "./mobile-media";
@@ -29,16 +30,16 @@ export function createBrowserStorage(): StorageAdapter {
         return instances.get(id)!;
     }
     const app = (name: string) => open(appDatabase, browserStores[name]);
-    const pluginData = (owner: string) => open(pluginDataDatabase, pluginOwnerStore(owner));
+    const pluginData = (owner: string) => trackReferences(open(pluginDataDatabase, pluginOwnerStore(owner)));
     const pluginFiles = (owner: string) => open(pluginFilesDatabase, pluginOwnerStore(owner));
-    const projects = app("projects"), works = app("works"), state = app("state"), preferences = app("preferences");
+    const projects = app("projects"), works = app("works"), state = trackReferences(app("state")), preferences = app("preferences");
     const chats = app("chats");
     const images = isNativeWorkbench() ? createMobileMediaCollection("images", app("images")) : app("images");
     const media = isNativeWorkbench() ? createMobileMediaCollection("media", app("media")) : app("media");
 
     async function writeWork(key: string, value: unknown, operation: "create" | "save" | { expected: Parameters<typeof canCompareWorkSync>[1]; updatedAt: string }) {
         const work = serializeStandaloneWork(key, value);
-        return browserStorageTransaction([browserStores.works], "readwrite", async (tx) => {
+        return browserStorageTransaction([browserStores.works, retentionStore], "readwrite", async (tx) => {
             const store = tx.objectStore(browserStores.works);
             const existing: StoredWork | undefined = await readIDBRequest(store.get(key));
             if (existing && operation === "create") return sameWorkOwner(existing, work) && existing.title === work.title;
@@ -46,18 +47,20 @@ export function createBrowserStorage(): StorageAdapter {
                 const current = existing ? storedWorkSyncRecord(key, businessWork(existing), existing.updatedAt) : null;
                 if (!canCompareWorkSync(current, operation.expected, { id: key, work, updatedAt: operation.updatedAt })) return false;
             } else if (existing && !sameWorkOwner(existing, work)) throw new StorageError("STORAGE_INVALID");
+            await cancelRetention(work, tx);
             store.put({ ...work, updatedAt: typeof operation === "object" ? operation.updatedAt : nextRecordUpdatedAt(existing?.updatedAt) }, key);
             return true;
         });
     }
 
     function updateAssetLibrary(update: (current: unknown) => unknown) {
-        return browserStorageTransaction([browserStores.state], "readwrite", async (tx) => {
+        return browserStorageTransaction([browserStores.state, retentionStore], "readwrite", async (tx) => {
             const store = tx.objectStore(browserStores.state);
             const raw: string | undefined = await readIDBRequest(store.get(assetLibraryKey));
             const current = raw == null ? null : JSON.parse(raw);
             const next = update(current);
             if (next === current) return;
+            await cancelRetention(next, tx);
             if (next === null) store.delete(assetLibraryKey);
             else store.put(JSON.stringify(next), assetLibraryKey);
         });
@@ -93,11 +96,12 @@ export function createBrowserStorage(): StorageAdapter {
             async setItem(key, value) {
                 const parsed = canvasDocumentSchema.safeParse(value);
                 if (!parsed.success || parsed.data.id !== key) throw new StorageError("STORAGE_INVALID");
+                await cancelRetention(value);
                 await projects.setItem(key, structuredClone(value));
                 return value;
             },
             updateDocument(key, update) {
-                return browserStorageTransaction([browserStores.projects, pluginVideoTaskStore], "readwrite", async (tx) => {
+                return browserStorageTransaction([browserStores.projects, pluginVideoTaskStore, retentionStore], "readwrite", async (tx) => {
                     const store = tx.objectStore(browserStores.projects);
                     const current: CanvasDocument | null = (await readIDBRequest(store.get(key))) ?? null;
                     const next = update(current);
@@ -107,7 +111,8 @@ export function createBrowserStorage(): StorageAdapter {
                         tx.objectStore(pluginVideoTaskStore).delete(IDBKeyRange.bound(["canvas", key], ["canvas", key, []]));
                     } else {
                         if (next.id !== key || !canvasDocumentSchema.safeParse(next).success) throw new StorageError("STORAGE_INVALID");
-                        store.put(next, key);
+                    await cancelRetention(next, tx);
+                    store.put(next, key);
                     }
                     return next;
                 });
@@ -151,8 +156,8 @@ export function createBrowserStorage(): StorageAdapter {
         styles: app("styles"),
         imageStyles: app("imageStyles"),
         images, previews: app("previews"), media,
-        imageRecords: app("imageRecords"), videoRecords: app("videoRecords"), audioRecords: app("audioRecords"),
-        agentRecords: app("agentRecords") as StorageCollection,
+        imageRecords: trackReferences(app("imageRecords")), videoRecords: trackReferences(app("videoRecords")), audioRecords: trackReferences(app("audioRecords")),
+        agentRecords: trackReferences(app("agentRecords")),
         chats: createBrowserChats(chats),
         installArchive: installBrowserArchive({ projects, works, chats, preferences, images, media, pluginFiles }),
         pluginFiles,

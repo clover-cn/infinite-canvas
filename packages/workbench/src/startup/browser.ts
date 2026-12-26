@@ -10,7 +10,7 @@ import { initializeWorkspaceConfig } from "../services/workspace-config/runtime"
 import { createBrowserWorkspaceConfig } from "../services/workspace-config/browser";
 import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
-import { createBrowserStorageInspection } from "../services/storage-inspection/browser";
+import { createBrowserStorageInspection, startBrowserRetention } from "../services/storage-inspection/browser";
 import { isNativeWorkbench, loadWorkbenchDevice } from "../services/workbench-device";
 import { initializeVideoEditor } from "../services/video-editor/runtime";
 import { resumeLanSync, withLanSync } from "../services/storage/lan-sync";
@@ -37,6 +37,7 @@ export async function startBrowser() {
         initializeNetwork(createBrowserNetwork());
         initializeVideoEditor(createWebVideoEditor());
     }
+    await startBrowserRetention().catch((error) => console.warn("跳过本次未使用文件自动回收", error));
     // 模型脚本库在导入时读取存储，必须等存储初始化后再加载。
     const { createBrowserModels } = await import("../services/api/models/browser");
     initializeChannels(channels);

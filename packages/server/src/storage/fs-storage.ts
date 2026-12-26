@@ -13,7 +13,9 @@ import {
     type ChatSyncRecord, type ProjectDeletion, type StorageChange, type StorageRecord, type WorkSyncRecord,
 } from "@infinite-canvas/shared/storage-data";
 import { storageCategoryInfo, type StorageCategoryUsage, type StorageEntry, type StorageUsage } from "@infinite-canvas/shared/storage-inspection";
-import { collectStorageReferences, collectStringValues, referenceCollections, type StorageReference } from "@infinite-canvas/shared/resource-references";
+import { collectStorageReferences, referenceCollections, type StorageReference } from "@infinite-canvas/shared/resource-references";
+import { cleanSelected, FileInventory, planRetention, readRetention, RetentionIndex, type Retention } from "@infinite-canvas/shared/storage-files";
+import type { ModelTask } from "@infinite-canvas/shared/model-http";
 import { logger } from "../utils/logger.js";
 import { archiveResourceSchema, type ArchiveInstall, type ArchiveResource } from "@infinite-canvas/shared/work-archive";
 import { applyAssetEdits, assetLibraryEditsSchema, type AssetLibraryEdits } from "@infinite-canvas/shared/sync-records";
@@ -32,8 +34,6 @@ const directories: Record<string, string> = {
 };
 export const publicStorageCollections = ["projects", "works", "library", "styles", "imageStyles", "scripts", "state", "preferences", "appPreferences", "imageRecords", "videoRecords", "audioRecords", "agentRecords", "chats", "images", "previews", "media"] as const;
 export const lanStorageCollection = (collection: LanSyncCollection) => collection === "channels" ? "privateChannels" : collection;
-const binaryDirectories = ["assets/images", "assets/previews", "assets/media"];
-const recordDirectories = [...Object.values(directories).filter((directory) => !directory.startsWith("assets/") && !directory.startsWith("private/")), directories.task];
 const pluginData = "plugins/data", pluginFiles = "plugins/files";
 const extensions: Record<string, string> = {
     "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif", "image/svg+xml": "svg",
@@ -77,6 +77,7 @@ async function readRows(directory: string) {
 
 export class FsStorage {
     private generating = new Set<string>();
+    private timers = new RetentionIndex();
 
     /** 每次生成分配独立的新键，任务回执落盘或请求结束后统一解除保护。 */
     protectGeneratedAssets() {
@@ -178,7 +179,13 @@ export class FsStorage {
         return references;
     }
 
-    async inspectUsage(): Promise<StorageUsage> {
+    inspectUsage(): Promise<StorageUsage> {
+        return this.commit(() => this.readUsage());
+    }
+
+    private async readUsage(): Promise<StorageUsage> {
+        const { entries, counts } = await this.inventory();
+        const automatic = !!await this.retention();
         const [files, disk] = await Promise.all([readFileSizes(this.directory), statfs(this.directory)]);
         const categories: StorageCategoryUsage[] = [];
         const takeFiles = (prefix: string) => {
@@ -193,8 +200,7 @@ export class FsStorage {
             return { bytes, records };
         };
         for (const id of publicStorageCollections) {
-            const records = (await this.list(id)).filter((record) => record.value !== null);
-            categories.push({ id, ...storageCategoryInfo[id], bytes: takeFiles(directories[id]).bytes, records: records.length });
+            categories.push({ id, ...storageCategoryInfo[id], bytes: takeFiles(directories[id]).bytes, records: counts.get(id) ?? 0 });
         }
         const pluginDataUsage = [takeFiles(pluginData), takeFiles(pluginFiles)];
         categories.push({ id: "pluginData", ...storageCategoryInfo.pluginData, bytes: pluginDataUsage[0].bytes + pluginDataUsage[1].bytes, records: pluginDataUsage[0].records + pluginDataUsage[1].records });
@@ -203,35 +209,119 @@ export class FsStorage {
         }
         categories.push({ id: "other", ...storageCategoryInfo.other, bytes: [...files.values()].reduce((sum, size) => sum + size, 0), records: files.size });
         return {
-            scope: "workspace", categories, contentBytes: categories.reduce((sum, category) => sum + category.bytes, 0),
+            scope: "workspace", files: entries, automatic, categories, contentBytes: categories.reduce((sum, category) => sum + category.bytes, 0),
             usedBytes: (disk.blocks - disk.bfree) * disk.bsize, totalBytes: disk.blocks * disk.bsize, availableBytes: disk.bavail * disk.bsize,
         };
     }
 
-    /** 删除没有被任何记录引用的原件及缩略图，返回删除的文件数与字节数。 */
-    cleanup() {
-        return this.commit(async () => {
-            const subdirectories = async (parent: string) => (await readNames(path.join(this.directory, parent))).map((name) => path.join(parent, name));
-            const [dataDirectories, fileDirectories] = await Promise.all([subdirectories(pluginData), subdirectories(pluginFiles)]);
-            const used = new Set<string>();
-            for (const directory of [...recordDirectories, ...dataDirectories]) {
-                for (const { row } of await readRows(path.join(this.directory, directory))) collectStringValues(row.value, used);
-            }
-            let files = 0, bytes = 0;
-            for (const directory of [...binaryDirectories, ...fileDirectories]) {
-                for (const { base, row } of await readRows(path.join(this.directory, directory))) {
-                    if (used.has(row.key) || this.generating.has(row.key)) continue;
-                    const file = binaryFile(base, (row.value as { mime: string }).mime);
-                    const size = await assetSize(file);
-                    if (size === null) continue;
-                    bytes += size;
-                    files += 1;
-                    await rm(`${base}.json`);
-                    await rm(file);
+    private async inventory() {
+        const index = new FileInventory();
+        const paths = new Map<string, { base: string; file: string }>();
+        const counts = new Map<string, number>();
+        const deleted = new Set<string>();
+        const scan = async (collection: string, directory: string, label: string) => {
+            const rows = await readRows(path.join(this.directory, directory));
+            counts.set(collection, rows.filter(({ row }) => row.value !== null).length);
+            for (const { base, row } of rows) {
+                if (row.value === null) {
+                    if (row.deletedAt) deleted.add(collection + ":" + row.key);
+                    continue;
                 }
+                if (!isBinary(collection)) {
+                    index.reference(row.value, label);
+                    continue;
+                }
+                const mime = (row.value as { mime: string }).mime;
+                if (!row.key || !mime || path.basename(base) !== safeName(row.key)) throw new StorageError("STORAGE_INVALID");
+                const file = binaryFile(base, mime);
+                const info = await stat(file).catch((error: NodeJS.ErrnoException) => {
+                    if (error.code !== "ENOENT") throw error;
+                });
+                if (!info) continue;
+                const id = index.add(collection, { key: row.key, name: row.key, bytes: info.size, mimeType: mime }, info.mtimeMs);
+                paths.set(id, { base, file });
+                if (this.assetWrites.has(base + ".json")) index.reference(row.key, "写入中");
             }
-            return { files, bytes };
+        };
+        for (const id of publicStorageCollections) await scan(id, directories[id], storageCategoryInfo[id].label);
+        for (const row of await this.list("privateConfig")) {
+            if (row.key.startsWith("capture")) index.reference(row.value, "设备采集");
+        }
+        for (const root of [pluginData, pluginFiles]) {
+            const folders = await readdir(path.join(this.directory, root), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+                if (error.code !== "ENOENT") throw error;
+                return [];
+            });
+            for (const folder of folders) {
+                if (!folder.isDirectory()) continue;
+                const prefix = root === pluginData ? "plugin:" : "plugin-files:";
+                await scan(prefix + folder.name, path.join(root, folder.name), "插件数据");
+            }
+        }
+        for (const { value } of await this.list("task")) {
+            const snapshot = (value as { snapshot?: ModelTask } | null)?.snapshot;
+            const target = snapshot?.target;
+            // 已删除画布或创作记录的完成回执不再独自占用原件。其他记录的引用仍然生效。
+            if (snapshot?.status === "completed" && target && target.page !== "plugin" && !index.has(snapshot.taskId)) {
+                const owner = target.page === "canvas" ? "projects:" + target.projectId : target.page + "Records:" + target.recordId;
+                if (deleted.has(owner)) continue;
+            }
+            index.reference(value, "生成任务");
+        }
+        for (const key of this.generating) index.reference(key, "生成中");
+        return { entries: index.resolve(), paths, counts };
+    }
+
+    private get retentionPath() { return path.join(this.directory, "private", "retention.json"); }
+
+    private async retention() {
+        return readRetention(await readDiskJson(this.retentionPath));
+    }
+
+    private async saveRetention(policy: Retention | null) {
+        await writeDiskJson(this.retentionPath, policy ?? false);
+        this.timers.reset(policy);
+    }
+
+    setAutomatic(enabled: boolean) {
+        return this.commit(async () => {
+            if (!enabled) return this.saveRetention(null);
+            const { entries } = await this.inventory();
+            const { policy } = planRetention(entries, { since: {} }, Date.now());
+            await this.saveRetention(policy);
         });
+    }
+
+    /** 启动时在共享与模型任务恢复前执行，此时工作区仍由本进程独占。 */
+    async reclaimOnStartup() {
+        const previous = await this.retention();
+        if (!previous) return;
+        this.timers.reset(previous);
+        const inventory = await this.inventory();
+        const { policy, expired } = planRetention(inventory.entries, previous, Date.now());
+        await this.saveRetention(policy);
+        const result = await this.removeFiles(inventory, expired, policy);
+        if (result.failed) logger.warn("部分未使用文件将留待下次启动重试", { failed: result.failed });
+    }
+
+    cleanup(ids: Set<string>, busy = () => false) {
+        return this.commit(async () => {
+            const inventory = await this.inventory();
+            if (busy()) throw new StorageError("STORAGE_CONFLICT");
+            return this.removeFiles(inventory, ids, await this.retention());
+        });
+    }
+
+    private async removeFiles({ entries, paths }: Awaited<ReturnType<FsStorage["inventory"]>>, ids: Set<string>, policy: Retention | null) {
+        const result = await cleanSelected(entries, ids, async ({ id, key }) => {
+            const { file, base } = paths.get(id)!;
+            if (this.generating.has(key) || this.assetWrites.has(base + ".json")) throw new StorageError("STORAGE_CONFLICT");
+            await rm(file);
+            await rm(base + ".json");
+            if (policy) delete policy.since[id];
+        });
+        if (policy && result.files) await this.saveRetention(policy);
+        return result;
     }
 
     private commit<T>(operation: () => Promise<T>) {
@@ -246,6 +336,14 @@ export class FsStorage {
     }
 
     private async replace(collection: string, record: StorageRecord, clientId: string) {
+        const reused = this.timers.reused(record.value);
+        if (reused.size) {
+            const policy = await this.retention();
+            if (policy) {
+                for (const id of reused) delete policy.since[id];
+                await this.saveRetention(policy);
+            }
+        }
         record.revision = randomUUID();
         await writeDiskJson(this.recordPath(collection, record.key), record);
         this.notify(collection, record.key, clientId, record);

@@ -25,6 +25,15 @@ export function createHttpStorageInspection(): StorageInspectionAdapter {
             return response.status === 200 ? response.blob() : null;
         },
         async openFolder() { await requestStorage("/api/storage-inspection/open-folder", { method: "POST" }); },
-        async cleanup() { return (await requestStorage("/api/storage-inspection/cleanup", { method: "POST" })).json(); },
+        async cleanup(ids) {
+            return (await requestStorage("/api/storage-inspection/cleanup", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }),
+            })).json();
+        },
+        async setAutomatic(enabled) {
+            await requestStorage("/api/storage-inspection/automatic", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+            });
+        },
     };
 }

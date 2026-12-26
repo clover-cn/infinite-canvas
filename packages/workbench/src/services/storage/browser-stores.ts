@@ -2,6 +2,7 @@ import { appDatabase } from "@workbench/utils/indexed-db";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 
 export const pluginVideoTaskStore = "plugin_video_tasks";
+export const retentionStore = "file_retention";
 
 export const browserStores: Record<string, string> = {
     state: "app_state", projects: "projects_v1", works: "works", preferences: "device_preferences",
@@ -18,7 +19,7 @@ export function pluginOwnerStore(owner: string) {
     return owner === localforageBlobProbe ? `plugin:${owner}` : owner;
 }
 
-const fixedStores = [...Object.values(browserStores), "workspace_config", "channels", pluginVideoTaskStore, localforageBlobProbe];
+const fixedStores = [...Object.values(browserStores), "workspace_config", "channels", pluginVideoTaskStore, retentionStore, localforageBlobProbe];
 
 /** 在 localforage 开始业务读取前完成结构升级，避免创建另一张表时关闭正在使用的连接。 */
 export async function prepareBrowserStorage() {

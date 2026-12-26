@@ -22,7 +22,7 @@ import { createCanvasMcpServer } from "./mcp.js";
 import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
 import type { WorkspaceRuns } from "./workspace-runs.js";
 
-type HostOptions = { storage: FsStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager; runs?: WorkspaceRuns; sharing?: () => boolean; syncing?: () => boolean; admin?: (app: express.Express) => void };
+type HostOptions = { storage: FsStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager; runs?: WorkspaceRuns; sharing?: () => boolean; syncing?: () => boolean; cleanupBusy?: () => boolean; admin?: (app: express.Express) => void };
 type LanStateSource = { peers?: (send: PeerPort) => { receive: (message: PeerFeedback) => void; close: () => void }; snapshot: () => unknown; subscribe: (listener: (state: unknown) => void) => () => void };
 
 export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: HostOptions) {
@@ -47,7 +47,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         if (/^\/api\/lan\/(?:admin|client|cloud)(?:\/|$)/.test(req.path) && !["GET", "HEAD"].includes(req.method) && !origin) return void res.sendStatus(403);
         next();
     });
-    if (options) mountStorage(app, options.storage, options.syncing ?? options.sharing);
+    if (options) mountStorage(app, options.storage, options.syncing ?? options.sharing, options.cleanupBusy);
     if (options) mountNetwork(app);
     app.get("/api/lan/session", (_req, res) => res.json({ remote: false, enabled: Boolean(options?.sharing?.()) }));
     app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));

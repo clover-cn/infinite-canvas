@@ -25,6 +25,7 @@ export type LocalWeb = { directory: string } | { create: (http: Server) => Promi
 export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"]; cloudServiceUrl?: string; cloudReleaseChannel?: string; platform?: "cli" | "desktop" }) {
     if ("directory" in options.web) await access(path.join(options.web.directory, "index.html"));
     const storage = await FsStorage.open(options.dataDirectory);
+    await storage.reclaimOnStartup().catch((error) => logger.warn("跳过本次未使用文件自动回收", { error }));
     const cloudServiceUrl = options.cloudServiceUrl || process.env.CLOUD_SERVICE_URL || process.env.VITE_CLOUD_SERVICE_URL;
     const cloudReleaseChannel = options.cloudReleaseChannel || process.env.CLOUD_RELEASE_CHANNEL || process.env.VITE_CLOUD_RELEASE_CHANNEL || "stable";
     const platform = options.platform ?? "cli";
@@ -90,7 +91,8 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         await tasks.ready;
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
-        const host = { storage, web: middleware, plugins, tasks, runs, sharing: () => sharing, syncing: () => sharing || lanClient.active() || cloudClient.active() };
+        const cleanupBusy = () => sharing || capturing || lanClient.isSyncing() || cloudClient.isSyncing();
+        const host = { storage, web: middleware, plugins, tasks, runs, cleanupBusy, sharing: () => sharing, syncing: () => sharing || lanClient.active() || cloudClient.active() };
         const status = () => {
             const interfaces = lanInterfaces();
             return { addresses: interfaces.map(({ address }) => address), interfaces, address: sharing ? lan?.access.origin : undefined, devices: sharing ? lan?.access.list() ?? [] : [], client: lanClient.status(), cloud: cloudClient.status() };

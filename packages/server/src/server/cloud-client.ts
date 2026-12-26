@@ -401,6 +401,8 @@ export class CloudSyncClient {
         return Boolean(this.activeWorkspaceId && this.controller && !this.controller.signal.aborted);
     }
 
+    isSyncing() { return this.syncing || this.phase === "connecting" || this.phase === "syncing" || !!this.assetDownload?.active; }
+
     status(): CloudClientStatus {
         return {
             phase: this.phase,

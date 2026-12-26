@@ -2,7 +2,8 @@ import type { StorageAdapter } from "@infinite-canvas/shared/storage";
 import { canCompareChatSync, chatSyncRecordSchema, ordinaryChatWrite, sameChatSyncRecord, storedChatSyncRecord, StorageError, type ChatSyncRecord } from "@infinite-canvas/shared/storage-data";
 import type { ArchiveThread } from "@infinite-canvas/shared/chat";
 import { browserStorageTransaction, readIDBRequest } from "@workbench/utils/indexed-db";
-import { browserStores } from "./browser-stores";
+import { browserStores, retentionStore } from "./browser-stores";
+import { cancelRetention } from "./browser-retention";
 
 type StoredChat = ArchiveThread | (ChatSyncRecord & { thread: null });
 
@@ -19,7 +20,7 @@ export function createBrowserChats(rows: LocalForage): StorageAdapter["chats"] {
     async function write(id: string, next: ChatSyncRecord | null, expected?: ChatSyncRecord | null) {
         if (next && (next.id !== id || !chatSyncRecordSchema.safeParse(next).success)) throw new StorageError("STORAGE_INVALID");
         // 另一个标签页写入的删除标记不能在读取后、保存前被旧会话覆盖。
-        const stores = [browserStores.chats];
+        const stores = [browserStores.chats, retentionStore];
         if (expected !== undefined && next?.thread) stores.push(browserStores.projects);
         return browserStorageTransaction<ChatSyncRecord | null | false>(stores, "readwrite", async (tx) => {
             const store = tx.objectStore(browserStores.chats);
@@ -31,7 +32,10 @@ export function createBrowserChats(rows: LocalForage): StorageAdapter["chats"] {
                 if (next.thread && (await readIDBRequest(tx.objectStore(browserStores.projects).get(next.projectId)))?.id !== next.projectId) return false;
                 if (canCompareChatSync(current, expected, next)) accepted = next;
             }
-            if (accepted && (!current || !sameChatSyncRecord(current, accepted))) store.put(accepted.thread ?? accepted, id);
+            if (accepted && (!current || !sameChatSyncRecord(current, accepted))) {
+                await cancelRetention(accepted.thread, tx);
+                store.put(accepted.thread ?? accepted, id);
+            }
             return accepted;
         });
     }

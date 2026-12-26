@@ -45,7 +45,9 @@ function assetCollection(collection: string) {
     return collection;
 }
 
-export function mountStorage(app: Express, storage: FsStorage, shared = () => false) {
+const windows = new WeakMap<FsStorage, number>();
+
+export function mountStorage(app: Express, storage: FsStorage, shared = () => false, cleanupBusy = () => false) {
     app.post("/api/archive/install", async (req, res) => {
         const clientId = req.headers["x-canvas-client-id"];
         if (typeof clientId !== "string") throw new StorageError("STORAGE_INVALID");
@@ -76,8 +78,16 @@ export function mountStorage(app: Express, storage: FsStorage, shared = () => fa
         if (!preview) return void res.status(204).end();
         await sendAsset(req, res, preview);
     });
-    app.post("/api/storage-inspection/cleanup", async (_req, res) => {
-        res.json(await storage.cleanup());
+    app.post("/api/storage-inspection/cleanup", express.json({ limit: "30mb" }), async (req, res) => {
+        const input = z.object({ ids: z.array(z.string()).nonempty() }).strict().safeParse(req.body);
+        if (!input.success) throw new StorageError("STORAGE_INVALID");
+        res.json(await storage.cleanup(new Set(input.data.ids), () => (windows.get(storage) ?? 0) > 1 || cleanupBusy()));
+    });
+    app.post("/api/storage-inspection/automatic", express.json(), async (req, res) => {
+        const input = z.object({ enabled: z.boolean() }).strict().safeParse(req.body);
+        if (!input.success) throw new StorageError("STORAGE_INVALID");
+        await storage.setAutomatic(input.data.enabled);
+        res.status(204).end();
     });
     app.post("/api/storage-inspection/open-folder", (_req, res, next) => {
         const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
@@ -174,6 +184,8 @@ export function mountStorage(app: Express, storage: FsStorage, shared = () => fa
 }
 
 export function watchStorage(socket: WebSocket, storage: FsStorage, allow?: (collection: string) => boolean, runs?: unknown, lan?: unknown) {
+    windows.set(storage, (windows.get(storage) ?? 0) + 1);
+    socket.once("close", () => windows.set(storage, (windows.get(storage) ?? 1) - 1));
     const unsubscribe = storage.subscribe((event) => {
         if (!allow && event.collection === "privateChannels" && event.key === "channels") {
             socket.send(JSON.stringify({ type: "change", data: { collection: "channels", key: event.key, clientId: event.clientId } }));

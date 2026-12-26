@@ -212,6 +212,7 @@ export class LanSyncClient {
     }
 
     active() { return Boolean(this.current); }
+    isSyncing() { return this.syncing || this.phase === "connecting"; }
 
     status(): LanClientStatus {
         return {

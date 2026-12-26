@@ -1,6 +1,7 @@
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { nextRecordUpdatedAt, serializeCanvasDocument, StorageError } from "@infinite-canvas/shared/storage-data";
 import type { ArchivePreferences } from "@infinite-canvas/shared/work-archive";
+import { cancelRetention } from "./browser-retention";
 
 export async function saveArchivePreferences(preferences: LocalForage, id: string, value: ArchivePreferences) {
     if (await preferences.getItem(id) === null) await preferences.setItem(id, value);
@@ -14,6 +15,7 @@ export function installBrowserArchive(stores: { projects: LocalForage; works: Lo
         const id = document ? document.id : target.kind === "work" ? target.work.workId : "";
         if (deleted) throw new StorageError("STORAGE_INVALID");
         if (await (document ? stores.projects : stores.works).getItem(id) !== null) return;
+        await cancelRetention(target);
         for (const { resource, blob } of files) {
             const store = resource.collection === "plugin-files" ? stores.pluginFiles(resource.owner) : stores[resource.collection];
             await store.setItem(resource.key, blob);

@@ -1,4 +1,5 @@
 import type { StorageEntry, StorageUsage } from "@infinite-canvas/shared/storage-inspection";
+import type { CleanupResult } from "@infinite-canvas/shared/storage-files";
 import type { StorageReference } from "@infinite-canvas/shared/resource-references";
 import type { ArchiveResource } from "@infinite-canvas/shared/work-archive";
 
@@ -24,7 +25,8 @@ export interface StorageInspectionAdapter {
     /**
      * 删除没有被任何记录引用的图片、音视频和插件文件，返回清理的文件数与释放的字节数。
      */
-    cleanup(): Promise<{ files: number; bytes: number }>;
+    cleanup(ids: string[]): Promise<CleanupResult>;
+    setAutomatic(enabled: boolean): Promise<void>;
     /**
      * 在系统文件管理器中打开本地存储目录，仅本地模式提供。
      */
@@ -32,6 +34,18 @@ export interface StorageInspectionAdapter {
 }
 
 export let storageInspection: StorageInspectionAdapter;
+
+const drafts = new Set<readonly { storageKey?: string }[]>();
+
+/** 未发送的附件还没有持久记录，在编辑器关闭前保留其原件与缩略图。 */
+export function holdDraftFiles(files: readonly { storageKey?: string }[]) {
+    drafts.add(files);
+    return () => { drafts.delete(files); };
+}
+
+export function draftFileKeys() {
+    return new Set([...drafts].flatMap(files => files.map(file => file.storageKey)));
+}
 
 export function initializeStorageInspection(adapter: StorageInspectionAdapter) {
     if (storageInspection) throw new Error("STORAGE_INSPECTION_ALREADY_INITIALIZED");
