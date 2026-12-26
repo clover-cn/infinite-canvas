@@ -26,6 +26,7 @@ import { hasCloudService } from "@workbench/services/cloud-service";
 import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { resolveApplicationActions } from "@workbench/lib/plugins/application-actions";
+import { OPEN_CLOUD_ACCOUNT_EVENT } from "@workbench/stores/use-config-store";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { useTrialStore } from "@workbench/stores/use-trial-store";
@@ -340,6 +341,13 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     useEffect(() => {
         if (!showReferral && referralOpen) setReferralOpen(false);
     }, [showReferral, referralOpen]);
+
+    useEffect(() => {
+        if (region !== "status" || !showCloudSync) return;
+        const openAccount = () => setCloudAccountOpen(true);
+        window.addEventListener(OPEN_CLOUD_ACCOUNT_EVENT, openAccount);
+        return () => window.removeEventListener(OPEN_CLOUD_ACCOUNT_EVENT, openAccount);
+    }, [region, showCloudSync]);
 
     const currentCampaignKey = String(referralCampaign);
     const referralUnread = showReferral && seenReferralCampaign !== currentCampaignKey;

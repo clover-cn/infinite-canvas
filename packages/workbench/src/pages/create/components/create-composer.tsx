@@ -221,7 +221,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                         imageCount={Math.max(1, Math.min(10, Number(config.count) || 1))}
                         onChange={(model) => updateConfig(modelKey, model)}
                         className="min-w-12 flex-1 gap-0.5 px-1 sm:max-w-[220px] sm:min-w-[9rem] sm:flex-none sm:gap-2 sm:px-2.5"
-                        onMissingConfig={() => openConfigDialog(false)}
+                        onMissingConfig={() => openConfigDialog(true)}
                     />
                     {type === "agent" ? <CreateAgentSettings /> : <Popover open={settings.open} onOpenChange={settings.setOpen}>
                         <PopoverTrigger asChild>

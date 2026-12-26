@@ -1,12 +1,15 @@
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowRight, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { ModelIcon } from "@workbench/components/model-icon";
 import { modelCapabilityLabels } from "@workbench/constant/labels";
-import { createModelChannel, createModelGroup, normalizeChannelModels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { hasCloudService } from "@workbench/services/cloud-service";
+import { getLanSyncStatus, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { storage } from "@workbench/services/storage/runtime";
+import { createModelChannel, createModelGroup, hasConfiguredCustomChannel, normalizeChannelModels, requestCloudAccountLogin, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
 import { refreshTrial, useTrialStore } from "@workbench/stores/use-trial-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { ChannelEditorPanel } from "./channel-editor-panel";
@@ -21,12 +24,17 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
     const config = useConfigStore((state) => state.config);
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const requestedSelection = useConfigStore((state) => state.configSelection);
+    const shouldPromptContinue = useConfigStore((state) => state.shouldPromptContinue);
+    const lanSyncStatus = useSyncExternalStore(subscribeLanSyncStatus, getLanSyncStatus);
     const trialAccount = useTrialStore((state) => state.account);
     const officialChannels = useTrialStore((state) => state.channels);
     const hasOfficial = officialChannels.length > 0;
     const officialSelected = hasOfficial && requestedSelection.channelId === OFFICIAL_CHANNEL_ID;
     const channels = config.channels;
     const selectedChannel = officialSelected ? undefined : (channels.find((channel) => channel.id === requestedSelection.channelId) ?? channels[0]);
+    const cloudAvailable = storage.kind === "server" ? Boolean(lanSyncStatus.cloudServiceUrl) : hasCloudService();
+    const loggedIn = Boolean(lanSyncStatus.cloudAccount && lanSyncStatus.phase !== "unauthorized");
+    const showTrialLoginBanner = cloudAvailable && !loggedIn && !hasConfiguredCustomChannel(config);
 
     useEffect(() => {
         // 打开渠道页时同步一次官方渠道状态，后台关闭「开放官方生成」后自动隐藏入口。
@@ -69,6 +77,27 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
     };
 
     return <div className={`${styles.channels} flex min-h-0 flex-1 flex-col`}>
+        {showTrialLoginBanner ? (
+            <div className="shrink-0 border-b border-(--channel-line) px-4 py-3">
+                <button
+                    type="button"
+                    onClick={() => requestCloudAccountLogin(shouldPromptContinue)}
+                    className="group flex w-full cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/[0.06] px-4 py-3 text-left transition hover:border-primary/40 hover:bg-primary/[0.09]"
+                >
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <Sparkles aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+                        <div className="min-w-0">
+                            <p className="m-0 text-sm font-semibold leading-5 text-foreground">不想手动配置渠道？登录即送生图体验点与 Token</p>
+                            <p className="m-0 mt-0.5 text-xs leading-5 text-(--channel-secondary)">登录或注册账号免费领取画图体验点与文本/音频共享 token，免填 API Key 直接开始创作。</p>
+                        </div>
+                    </div>
+                    <span className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition group-hover:brightness-110">
+                        立即登录
+                        <ArrowRight aria-hidden className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                </button>
+            </div>
+        ) : null}
         <div data-channel-navigation className="settings-network generation-workspace-controls shrink-0 border-b border-(--channel-line) p-3 lg:hidden">
             <div className="mb-2 flex items-center justify-between text-xs"><span>渠道</span><Button type="button" variant="ghost" size="xs" aria-label="新增渠道" className="w-6 px-0!" onClick={addChannel}><Plus aria-hidden className="size-3.5" /></Button></div>
             <div className="flex items-center gap-2">

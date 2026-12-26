@@ -13,6 +13,7 @@ import type { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import { CanvasMcpBridge } from "@workbench/components/agent/canvas-mcp-bridge";
 import { AgentPanel } from "@workbench/components/agent/agent-panel";
 import { AppConfigModal } from "@workbench/components/layout/app-config-modal";
+import { ModelSetupPromptDialog } from "@workbench/components/layout/model-setup-prompt-dialog";
 import { AppSidebar } from "@workbench/components/layout/app-sidebar";
 import { AppTopBar } from "@workbench/components/layout/app-top-bar";
 import { AppTopNav } from "@workbench/components/layout/app-top-nav";
@@ -196,6 +197,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                 pageRoot,
             )}
             <StorageNotice>{(noticeOpen) => <>
+                <ModelSetupPromptDialog noticeOpen={noticeOpen} />
                 <AppConfigModal noticeOpen={noticeOpen} />
                 <PluginGuideFloatingBar visible={!canvas && !noticeOpen && (isCompactNav || launchTarget?.kind === "canvas")} />
             </>}</StorageNotice>

@@ -13,6 +13,8 @@ import { createSettingsWriter } from "@workbench/utils/settings-writer";
 import { channels } from "@workbench/services/channels/runtime";
 import { reportStorageError } from "@workbench/services/storage/status";
 import { storage } from "@workbench/services/storage/runtime";
+import { hasCloudService } from "@workbench/services/cloud-service";
+import { getLanSyncStatus } from "@workbench/services/storage/lan-sync";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
 import { defaultGenerationOptions, normalizeGenerationOptions, type GenerationOptions } from "@workbench/lib/generation-options";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -103,6 +105,8 @@ export const defaultConfig: AiConfig = {
 type ConfigStore = {
     config: AiConfig;
     isConfigOpen: boolean;
+    isModelSetupPromptOpen: boolean;
+    awaitingTrialLogin: boolean;
     configSelection: { tab: string; channelId?: string; groupId?: string };
     configModel: string | null;
     autoFetchGroupId: string | null;
@@ -111,8 +115,41 @@ type ConfigStore = {
     isAiConfigReady: (config: AiConfig, model: string) => boolean;
     openConfigDialog: (shouldPromptContinue?: boolean, tab?: string, model?: string) => void;
     setConfigDialogOpen: (isOpen: boolean) => void;
+    setModelSetupPromptOpen: (isOpen: boolean) => void;
+    openChannelsConfigFromSetup: () => void;
     clearPromptContinue: () => void;
 };
+
+export const OPEN_CLOUD_ACCOUNT_EVENT = "workbench:open-cloud-account";
+
+/** 判断当前运行环境是否启用云服务且尚未登录账号，可用于引导领取官方体验额度。 */
+export function isCloudTrialLoginAvailable() {
+    const status = getLanSyncStatus();
+    const cloudAvailable = storage.kind === "server" ? Boolean(status.cloudServiceUrl) : hasCloudService();
+    if (!cloudAvailable) return false;
+    const loggedIn = Boolean(status.cloudAccount && status.phase !== "unauthorized");
+    return !loggedIn;
+}
+
+/** 判断用户是否已经手动填写过任意自定义渠道配置或添加过模型。 */
+export function hasConfiguredCustomChannel(config: AiConfig) {
+    return config.channels.some((channel) => (
+        Boolean(channel.baseUrl.trim())
+        || channel.groups.some((group) => Boolean(group.apiKey || group.hasApiKey || group.models.length > 0))
+    ));
+}
+
+/** 关闭配置/引导弹窗并拉起统一的云账号登录弹窗（鸿蒙端将自动调起华为账号面板）。 */
+export function requestCloudAccountLogin(promptContinue = false) {
+    useConfigStore.setState((state) => ({
+        isConfigOpen: false,
+        isModelSetupPromptOpen: false,
+        awaitingTrialLogin: promptContinue || state.shouldPromptContinue,
+    }));
+    if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(OPEN_CLOUD_ACCOUNT_EVENT));
+    }
+}
 
 export function boolConfig(value: string, fallback: boolean) {
     return value ? value === "true" : fallback;
@@ -209,7 +246,7 @@ export function getModelConfigIssue(config: AiConfig, value: string, scripts: Ca
     const scriptId = requestedScriptId ?? (model && (model.scriptId ?? defaultCallScriptId(model.name, model.capability)));
     const script = scripts.find((item) => item.id === scriptId);
     let reason: string;
-    if (!value) reason = "modelRequired";
+    if (!value) reason = selectableModelsByCapability(config).length === 0 ? "noAvailableModels" : "modelRequired";
     else if (decoded && !group) reason = "groupUnavailable";
     else if (!channel || !group || !model) reason = "modelUnavailable";
     else if (!channel.baseUrl) reason = "baseUrlRequired";
@@ -219,21 +256,44 @@ export function getModelConfigIssue(config: AiConfig, value: string, scripts: Ca
     else if (script.capability !== model.capability) reason = "scriptCapabilityMismatch";
     else if (!script.source) reason = "scriptEmpty";
     else return null;
-    return { message: ({ "modelRequired": "尚未选择模型，请关闭设置，在生成面板选择模型后重新发送。", "groupUnavailable": `模型「${name}」原来使用的渠道已不存在，请在生成面板重新选择。`, "modelUnavailable": `当前渠道无法确定模型「${name}」，请添加该模型，或在生成面板重新选择对应渠道的模型。`, "baseUrlRequired": `渠道「${channel?.name}」未填写服务地址，请编辑该渠道并填写服务地址。`, "apiKeyRequired": `渠道「${channel?.name}」未填写密钥，请编辑该渠道并填写 API Key。`, "scriptRequired": `模型「${name}」尚未选择调用方式，请在渠道设置中选择。`, "scriptUnavailable": `模型「${name}」所选调用方式已被删除或不可用，请在渠道设置中重新选择。`, "scriptCapabilityMismatch": `模型「${name}」所选调用方式与模型用途不匹配，请在渠道设置中重新选择。`, "scriptEmpty": `模型「${name}」所选调用方式没有内容，请重新选择或补全调用脚本。` } as Record<string, string>)[reason], channelId: channel?.id, groupId: group?.id };
+    const noModelMessage = isCloudTrialLoginAvailable()
+        ? "当前还没有可用模型，可登录账号领取免费生图体验点与 token，或在下方配置自定义渠道与模型。"
+        : "当前还没有可用模型，请在下方填写服务地址、API Key 并添加模型。";
+    return { message: ({ "noAvailableModels": noModelMessage, "modelRequired": "尚未选择模型，请关闭设置，在生成面板选择模型后重新发送。", "groupUnavailable": `模型「${name}」原来使用的渠道已不存在，请在生成面板重新选择。`, "modelUnavailable": `当前渠道无法确定模型「${name}」，请添加该模型，或在生成面板重新选择对应渠道的模型。`, "baseUrlRequired": `渠道「${channel?.name}」未填写服务地址，请编辑该渠道并填写服务地址。`, "apiKeyRequired": `渠道「${channel?.name}」未填写密钥，请编辑该渠道并填写 API Key。`, "scriptRequired": `模型「${name}」尚未选择调用方式，请在渠道设置中选择。`, "scriptUnavailable": `模型「${name}」所选调用方式已被删除或不可用，请在渠道设置中重新选择。`, "scriptCapabilityMismatch": `模型「${name}」所选调用方式与模型用途不匹配，请在渠道设置中重新选择。`, "scriptEmpty": `模型「${name}」所选调用方式没有内容，请重新选择或补全调用脚本。` } as Record<string, string>)[reason], channelId: channel?.id, groupId: group?.id };
 }
 
 export const useConfigStore = create<ConfigStore>()(persist(
-    (set) => ({
+    (set, get) => ({
         config: defaultConfig,
         isConfigOpen: false,
+        isModelSetupPromptOpen: false,
+        awaitingTrialLogin: false,
         configSelection: { tab: "builtin:channels" },
         configModel: null,
         autoFetchGroupId: null,
         shouldPromptContinue: false,
         updateConfig: (key, value) => set((state) => ({ config: { ...state.config, [key]: value } })),
         isAiConfigReady: (config, model) => !getModelConfigIssue(config, model),
-        openConfigDialog: (shouldPromptContinue = false, tab = "builtin:channels", configModel: string | null = null) => set({ isConfigOpen: true, shouldPromptContinue, configSelection: { tab }, configModel }),
+        openConfigDialog: (shouldPromptContinue = false, tab = "builtin:channels", configModel: string | null = null) => {
+            // 新用户未登录且尚无任何可用模型时，先弹出轻量二选一引导，避免直接陷入专业渠道表单。
+            if (shouldPromptContinue && tab === "builtin:channels" && isCloudTrialLoginAvailable() && selectableModelsByCapability(get().config).length === 0) {
+                set({ isModelSetupPromptOpen: true, isConfigOpen: false, shouldPromptContinue: true, configModel });
+                return;
+            }
+            set({ isConfigOpen: true, isModelSetupPromptOpen: false, shouldPromptContinue, configSelection: { tab }, configModel });
+        },
         setConfigDialogOpen: (isConfigOpen) => set({ isConfigOpen, configModel: null }),
+        setModelSetupPromptOpen: (isModelSetupPromptOpen) => set((state) => ({
+            isModelSetupPromptOpen,
+            ...(isModelSetupPromptOpen ? {} : { configModel: null, shouldPromptContinue: false }),
+        })),
+        openChannelsConfigFromSetup: () => set((state) => ({
+            isModelSetupPromptOpen: false,
+            isConfigOpen: true,
+            configSelection: { tab: "builtin:channels" },
+            configModel: state.configModel,
+            shouldPromptContinue: state.shouldPromptContinue,
+        })),
         clearPromptContinue: () => set({ shouldPromptContinue: false }),
     }),
     {
