@@ -330,18 +330,26 @@ export function PluginOpenGuideBanner({
                     animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
                     exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.985 }}
                     transition={reduced ? REDUCED_TRANSITION : GUIDE_SPRING}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/[0.06] px-4 py-3"
+                    className="flex flex-col gap-2.5 rounded-xl border border-primary/25 bg-primary/[0.06] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4 sm:py-3"
                 >
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <div className="flex min-w-0 items-start gap-2 sm:flex-1 sm:gap-2.5">
                         <GuideSparkleIcon className="mt-0.5 size-4 text-primary" />
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                             <p className="m-0 text-sm font-semibold leading-5">{launchCopy.title}</p>
-                            <p className="m-0 mt-0.5 text-xs leading-5 text-muted-foreground">{launchCopy.modalDescription}</p>
+                            <p className="m-0 mt-0.5 hidden text-xs leading-5 text-muted-foreground sm:block">{launchCopy.modalDescription}</p>
                         </div>
+                        <button
+                            type="button"
+                            onClick={clearLaunchTarget}
+                            aria-label="关闭引导"
+                            className="-mr-1 -mt-0.5 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground sm:hidden"
+                        >
+                            <X className="size-3.5" aria-hidden />
+                        </button>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                        <Button type="button" variant="ghost" size="sm" onClick={clearLaunchTarget}>关闭</Button>
-                        <Button type="button" size="sm" className="group/guide-cta" onClick={() => handleLaunchAction(launchTarget)}>
+                    <div className="flex shrink-0 items-center justify-end gap-1.5">
+                        <Button type="button" variant="ghost" size="sm" className="hidden sm:inline-flex" onClick={clearLaunchTarget}>关闭</Button>
+                        <Button type="button" size="sm" className="group/guide-cta h-8 w-full text-xs sm:h-9 sm:w-auto sm:text-sm" onClick={() => handleLaunchAction(launchTarget)}>
                             {launchCopy.actionLabel}
                             <ArrowRight className="size-3.5 transition-transform group-hover/guide-cta:translate-x-0.5" aria-hidden />
                         </Button>
@@ -354,27 +362,35 @@ export function PluginOpenGuideBanner({
                     animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
                     exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.985 }}
                     transition={reduced ? REDUCED_TRANSITION : GUIDE_SPRING}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/[0.06] px-4 py-3"
+                    className="flex flex-col gap-2.5 rounded-xl border border-primary/25 bg-primary/[0.06] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4 sm:py-3"
                 >
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <div className="flex min-w-0 items-start gap-2 sm:flex-1 sm:gap-2.5">
                         <GuideSparkleIcon className="mt-0.5 size-4 text-primary" />
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                             <p className="m-0 text-sm font-semibold leading-5">安装或开启你的第一个插件</p>
-                            <p className="m-0 mt-0.5 text-xs leading-5 text-muted-foreground">
+                            <p className="m-0 mt-0.5 hidden text-xs leading-5 text-muted-foreground sm:block">
                                 {empty
                                     ? "从下方「插件安装」任选一个插件点击「安装」，装好后会引导你直接打开它。"
                                     : "打开下方任意插件的「启用插件」开关，或切到「插件安装」发现更多扩展。"}
                             </p>
                         </div>
+                        <button
+                            type="button"
+                            onClick={dismissDiscover}
+                            aria-label="退出引导"
+                            className="-mr-1 -mt-0.5 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-accent-foreground sm:hidden"
+                        >
+                            <X className="size-3.5" aria-hidden />
+                        </button>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 items-center justify-end gap-1.5">
                         {empty && currentTab !== "install" ? (
-                            <Button type="button" size="sm" className="group/guide-cta" onClick={onSwitchToInstall}>
+                            <Button type="button" size="sm" className="group/guide-cta h-8 w-full text-xs sm:h-9 sm:w-auto sm:text-sm" onClick={onSwitchToInstall}>
                                 去插件安装
                                 <ArrowRight className="size-3.5 transition-transform group-hover/guide-cta:translate-x-0.5" aria-hidden />
                             </Button>
                         ) : null}
-                        <Button type="button" variant="ghost" size="sm" onClick={dismissDiscover}>退出引导</Button>
+                        <Button type="button" variant="ghost" size="sm" className="hidden sm:inline-flex" onClick={dismissDiscover}>退出引导</Button>
                     </div>
                 </motion.div>
             ) : null}

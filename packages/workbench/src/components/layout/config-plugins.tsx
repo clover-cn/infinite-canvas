@@ -30,6 +30,8 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     // 优先响应入口指定页签；未指定且首次无已安装插件时，默认落到「插件安装」。
     const [page, setPage] = useState(() => usePluginGuideStore.getState().consumeRequestedTab() ?? (usePluginStore.getState().plugins.length === 0 ? "install" : "mine"));
     const requestedTab = usePluginGuideStore((state) => state.requestedTab);
+    const launchTarget = usePluginGuideStore((state) => state.launchTarget);
+    const scrollRef = useRef<HTMLDivElement>(null);
     const uploadInput = useRef<HTMLInputElement>(null);
     const [busy, setBusy] = useState<Record<string, number>>({});
     const actionSequence = useRef(0);
@@ -46,6 +48,11 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
             setPage(next);
         }
     }, [requestedTab]);
+    useEffect(() => {
+        // 安装或启动新插件出现顶部引导时，自动平滑滚回顶部，避免窄屏停留在列表下方看不到提示。
+        if (!launchTarget) return;
+        scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    }, [launchTarget]);
     useEffect(() => {
         usePluginGuideStore.getState().enterPluginsPage();
         let active = true;
@@ -108,7 +115,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     if (selected) {
         const { infiniteCanvas: manifest } = selected.package;
         const tabs = pluginTabs(manifest.id);
-        return <div className="hide-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
+        return <div ref={scrollRef} className="hide-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <Button variant="ghost" size="sm" onClick={() => { setSelectedId(null); setError(null); }}><ArrowLeft className="size-4" />返回插件列表</Button>
                 {controls(selected, true)}
@@ -130,7 +137,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
             </Tabs>
         </div>;
     }
-    return <div className="hide-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
+    return <div ref={scrollRef} className="hide-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
         <PluginOpenGuideBanner
             currentTab={page}
             onSwitchToInstall={() => setPage("install")}

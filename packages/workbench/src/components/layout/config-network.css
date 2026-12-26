@@ -6,7 +6,8 @@
 .settings-network :is([data-variant="ghost"], [data-variant="default"]) { border: 1px solid transparent; }
 .settings-network [data-variant="ghost"]:hover { color: inherit; background: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 8%)); }
 .settings-network [data-variant="default"] { color: var(--generation-primary-text); background: var(--generation-primary); }
-.settings-network [data-variant="default"]:hover { background: var(--workbench-button-hover); }
+.settings-network [data-variant="default"]:enabled:hover { background: var(--workbench-button-hover); }
+.settings-network [data-variant="default"]:disabled { background: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 8%)); color: light-dark(rgb(0 0 0 / 35%), rgb(255 255 255 / 35%)); border-color: var(--workbench-button-disabled-border); }
 .settings-network .settings-command-copy { width: 24px; padding: 0; }
 .agent-connection pre, .agent-connection code {
     border: 1px solid rgb(100 100 100 / 20%);

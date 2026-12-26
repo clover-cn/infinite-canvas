@@ -78,20 +78,20 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
 
     return <div className={`${styles.channels} flex min-h-0 flex-1 flex-col`}>
         {showTrialLoginBanner ? (
-            <div className="shrink-0 border-b border-(--channel-line) px-4 py-3">
+            <div className="shrink-0 border-b border-(--channel-line) px-3 py-2.5 sm:px-4 sm:py-3">
                 <button
                     type="button"
                     onClick={() => requestCloudAccountLogin(shouldPromptContinue)}
-                    className="group flex w-full cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/[0.06] px-4 py-3 text-left transition hover:border-primary/40 hover:bg-primary/[0.09]"
+                    className="group flex w-full cursor-pointer flex-col items-stretch gap-2.5 rounded-xl border border-primary/25 bg-primary/[0.06] px-3 py-2.5 text-left transition hover:border-primary/40 hover:bg-primary/[0.09] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4 sm:py-3"
                 >
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <div className="flex min-w-0 items-start gap-2 sm:flex-1 sm:gap-2.5">
                         <Sparkles aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                             <p className="m-0 text-sm font-semibold leading-5 text-foreground">不想手动配置渠道？登录即送生图体验点与 Token</p>
-                            <p className="m-0 mt-0.5 text-xs leading-5 text-(--channel-secondary)">登录或注册账号免费领取画图体验点与文本/音频共享 token，免填 API Key 直接开始创作。</p>
+                            <p className="m-0 mt-0.5 hidden text-xs leading-5 text-(--channel-secondary) sm:block">登录或注册账号免费领取画图体验点与文本/音频共享 token，免填 API Key 直接开始创作。</p>
                         </div>
                     </div>
-                    <span className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition group-hover:brightness-110">
+                    <span className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition group-hover:brightness-110">
                         立即登录
                         <ArrowRight aria-hidden className="size-3.5 transition-transform group-hover:translate-x-0.5" />
                     </span>
