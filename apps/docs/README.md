@@ -22,6 +22,8 @@ pnpm --dir apps/docs start
 
 ## 内容与路由
 
+- 应用协议使用 `packages/shared/src/legal.ts` 的正文和版本，由 `src/app/legal/[id]/page.tsx` 静态生成。用户服务协议为 `/legal/terms`，隐私政策为 `/legal/privacy`。其余四页为 `/legal/collection`、`/legal/sharing`、`/legal/ai`、`/legal/cancellation`。发布时使用实际文档站的 HTTPS 域名。
+- 正式发布前核对运营者、部署地区、接收方、留存与注销流程，完成审核后替换草稿说明为更新及生效日期。首次定稿及后续需重新取得同意的修订应更新 `agreementVersion`，同步发布客户端和文档站。
 - `index.md`：文档索引。
 - `content/docs/`：中文 MDX 正文和分类 `meta.json`，文件名不带语言后缀。
 - `src/app/(home)/`：首页。
