@@ -313,6 +313,12 @@
 @layer base {
     * {
         @apply border-border outline-ring/50;
+        /* 全局隐藏系统滚动条，保留滚轮与触控平滑滚动。 */
+        -ms-overflow-style: none;
+        scrollbar-width: none;
+    }
+    *::-webkit-scrollbar {
+        display: none;
     }
     html,
     body {
@@ -481,69 +487,20 @@
         font-weight: 600;
     }
 
-    .thin-scrollbar {
-        scrollbar-color: rgba(120, 113, 108, 0.45) transparent;
-        scrollbar-width: thin;
-    }
-
-    .thin-scrollbar::-webkit-scrollbar {
-        height: 4px;
-        width: 4px;
-    }
-
-    .thin-scrollbar::-webkit-scrollbar-thumb {
-        background: rgba(120, 113, 108, 0.45);
-        border-radius: 999px;
-    }
-
+    /* 历史工具类统一保持隐藏滚动条，避免覆盖全局隐藏规则重新出现系统滚动条。 */
+    .thin-scrollbar,
     .hover-scrollbar {
-        scrollbar-color: transparent transparent;
-        scrollbar-width: thin;
+        -ms-overflow-style: none;
+        scrollbar-width: none;
     }
 
-    .hover-scrollbar:hover {
-        scrollbar-color: rgba(120, 113, 108, 0.5) transparent;
-    }
-
+    .thin-scrollbar::-webkit-scrollbar,
     .hover-scrollbar::-webkit-scrollbar {
-        height: 6px;
-        width: 6px;
-    }
-
-    .hover-scrollbar::-webkit-scrollbar-thumb {
-        background: transparent;
-        border-radius: 999px;
-    }
-
-    .hover-scrollbar:hover::-webkit-scrollbar-track {
-        background: rgba(120, 113, 108, 0.12);
-        border-radius: 999px;
-    }
-
-    .hover-scrollbar:hover::-webkit-scrollbar-thumb {
-        background: rgba(120, 113, 108, 0.5);
+        display: none;
     }
 
     .hover-scrollbar-hint {
         position: relative;
-    }
-
-    .hover-scrollbar-hint::after {
-        background: rgba(120, 113, 108, 0.42);
-        border-radius: 999px;
-        bottom: 4px;
-        content: "";
-        height: 3px;
-        left: 12px;
-        opacity: 0;
-        pointer-events: none;
-        position: absolute;
-        right: 12px;
-        transition: opacity 0.18s ease;
-    }
-
-    .hover-scrollbar-hint:hover::after {
-        opacity: 1;
     }
 
 

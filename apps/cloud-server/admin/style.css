@@ -172,20 +172,9 @@ h1 {
 h2 { font-size: 15px; line-height: 1.38; letter-spacing: -0.01em; font-weight: 620; color: var(--text); }
 h3 { font-size: 13.5px; line-height: 1.4; font-weight: 620; color: var(--text); }
 
-/* 轻量滚动条 */
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-    background: var(--field);
-    border-radius: var(--pill-r);
-    border: 2px solid transparent;
-    background-clip: content-box;
-}
-::-webkit-scrollbar-thumb:hover {
-    background: var(--field-hover);
-    border: 2px solid transparent;
-    background-clip: content-box;
-}
+/* 全局隐藏管理后台系统滚动条，保留滚动能力。 */
+* { -ms-overflow-style: none; scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
 
 .skip-link {
     position: fixed;

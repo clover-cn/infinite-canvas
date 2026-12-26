@@ -98,7 +98,7 @@ function AppConfigPanel() {
 
     return <Tabs.Root orientation="vertical" className="flex h-[min(740px,calc(100dvh_-_128px))] min-h-0" value={activeId} onValueChange={(tab) => useConfigStore.setState({ configSelection: { tab } })}>
         <div className="flex w-16 min-h-0 shrink-0 flex-col border-r border-(--channel-line) px-2 py-4 sm:w-42 sm:px-3 sm:py-5 lg:w-44">
-            <Tabs.List aria-label="设置页签" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+            <Tabs.List aria-label="设置页签" className="hide-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
                 {appTabs.map((tab) => <Tabs.Trigger key={tab.id} value={tab.id} title={tab.title} className={styles.settingsTab}>
                     {tab.icon}<span className="sr-only sm:not-sr-only">{tab.title}</span>
                 </Tabs.Trigger>)}
@@ -117,7 +117,7 @@ function AppConfigPanel() {
             {current.page ? <>
                 {configNotice ? <div className="shrink-0 px-4 pt-4">{configNotice}</div> : null}
                 {content}
-            </> : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
+            </> : <div className="hide-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
                 <h2 className="m-0 mb-6 text-base font-semibold">{current.title}</h2>
                 {configNotice}
                 {content}

@@ -20,6 +20,25 @@
     box-sizing: border-box;
 }
 
+/* 隐藏漫画工作台各滚动区域的系统滚动条，保留滚动能力。 */
+.cb-studio,
+.cb-sidebar-body,
+.cb-role-list,
+.cb-outline,
+.cb-desk,
+.cb-dialog[data-slot="dialog-content"] {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+.cb-studio::-webkit-scrollbar,
+.cb-sidebar-body::-webkit-scrollbar,
+.cb-role-list::-webkit-scrollbar,
+.cb-outline::-webkit-scrollbar,
+.cb-desk::-webkit-scrollbar,
+.cb-dialog[data-slot="dialog-content"]::-webkit-scrollbar {
+    display: none;
+}
+
 /* 顶部品牌与作品切换栏 */
 .cb-header {
     display: flex;
@@ -183,7 +202,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding-right: 2px;
-    scrollbar-width: thin;
 }
 .cb-sidebar textarea[rows] { min-height: 112px; }
 .cb-section { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent); }
@@ -293,7 +311,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding-right: 2px;
-    scrollbar-width: thin;
 }
 .cb-role-empty { text-align: center; padding: 14px 8px; }
 .cb-role {
@@ -461,7 +478,6 @@
     margin: 0;
     overflow-y: auto;
     max-height: 32dvh;
-    scrollbar-width: thin;
     border-block: 1px solid var(--border);
 }
 .cb-review .cb-outline { max-height: 44dvh; }
@@ -491,7 +507,6 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
     padding: clamp(12px, 1.8cqw, 24px);
     border-radius: 18px;
     border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);

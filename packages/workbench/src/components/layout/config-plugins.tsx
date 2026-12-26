@@ -108,7 +108,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     if (selected) {
         const { infiniteCanvas: manifest } = selected.package;
         const tabs = pluginTabs(manifest.id);
-        return <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
+        return <div className="hide-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <Button variant="ghost" size="sm" onClick={() => { setSelectedId(null); setError(null); }}><ArrowLeft className="size-4" />返回插件列表</Button>
                 {controls(selected, true)}
@@ -130,7 +130,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
             </Tabs>
         </div>;
     }
-    return <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
+    return <div className="hide-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
         <PluginOpenGuideBanner
             currentTab={page}
             onSwitchToInstall={() => setPage("install")}

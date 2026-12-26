@@ -170,7 +170,7 @@ export function PromptSourceContentModal({ source, open, signal, trigger, onClos
                                 </div>
                             )}
 
-                            <div ref={listRef} className="thin-scrollbar relative min-h-0 flex-1 overflow-y-auto px-3 py-2" aria-busy={loading}>
+                            <div ref={listRef} className="hide-scrollbar relative min-h-0 flex-1 overflow-y-auto px-3 py-2" aria-busy={loading}>
                                 {pageItems.length > 0 ? (
                                     <div className="divide-y divide-border/60">
                                         {pageItems.map((item) => {
