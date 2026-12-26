@@ -89,7 +89,7 @@ export function refreshPlugins() {
     const run = queue.then(async () => {
         const installed = await plugins.list();
         const records = [...installed, ...[...development.values()].filter((item) => !installed.some((record) => idOf(record) === idOf(item)))].map((record) => recovery && !resumed.has(idOf(record)) ? { ...record, startupSkipped: true } : record);
-        usePluginStore.setState({ plugins: records });
+        usePluginStore.setState({ plugins: records, loaded: true });
         reconcile(records);
     });
     queue = run.catch(() => {});

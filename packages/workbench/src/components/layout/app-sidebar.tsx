@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useOpenCanvas } from "@workbench/hooks/use-open-canvas";
 import { motion } from "motion/react";
-import { Ellipsis, LayoutGrid, LoaderCircle, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
+import { Ellipsis, LayoutGrid, LoaderCircle, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Puzzle } from "lucide-react";
 import type { PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -18,6 +18,9 @@ import { WorkStatusIndicator } from "./work-status-indicator";
 import { canUseCanvas } from "@workbench/services/workbench-device";
 import { useCreateAgentEnabled } from "@workbench/hooks/use-mobile-web";
 import { getLanSyncStatus, isWorkspaceSyncInProgress, subscribeLanSyncStatus } from "@workbench/services/storage/lan-sync";
+import { GuideBubblePopover, GuidePulseDot } from "@workbench/components/plugins/plugin-guide";
+import { useConfigStore } from "@workbench/stores/use-config-store";
+import { usePluginGuideStore } from "@workbench/stores/use-plugin-guide-store";
 
 const RECENT_LIMIT = 5;
 const SIDEBAR_MOTION_MS = 260;
@@ -47,6 +50,12 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const projectsHydrated = useCanvasStore((state) => state.hydrated);
     const projectsError = useCanvasStore((state) => state.loadError);
     const workStatuses = useWorkStatusStore((state) => state.statuses);
+    const discoverStep = usePluginGuideStore((state) => state.discoverStep);
+    const launchTarget = usePluginGuideStore((state) => state.launchTarget);
+    const openPluginsEntry = usePluginGuideStore((state) => state.openPluginsEntry);
+    const dismissDiscover = usePluginGuideStore((state) => state.dismissDiscover);
+    const clearLaunchTarget = usePluginGuideStore((state) => state.clearLaunchTarget);
+    const isConfigOpen = useConfigStore((state) => state.isConfigOpen);
     const activeSession = new URLSearchParams(search).get("session");
     const navigate = useNavigate();
     const renameSession = useCreateSessionStore((state) => state.renameSession);
@@ -144,6 +153,40 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         }
     };
 
+    const renderNavItem = (item: PluginLayoutProps["items"][number]) => {
+        const isLaunchTarget = !isConfigOpen && launchTarget?.kind === "page" && launchTarget.pageId === item.id;
+        const link = <Link key={item.id} to={item.to} aria-current={item.active ? "page" : undefined} aria-label={folded ? item.title : undefined} title={folded ? item.title : undefined}
+            onClick={isLaunchTarget ? clearLaunchTarget : undefined}
+            className={cn("relative flex h-10 min-w-0 items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&>span]:transition-opacity [&>span]:duration-150 [&_svg]:size-4",
+                folded ? "justify-center px-0" : "gap-2.5 px-3",
+                collapsed ? "[&>span]:w-0 [&>span]:opacity-0" : "[&>span]:opacity-100 [&>span]:delay-100",
+                item.active && "bg-foreground/[0.07] font-medium text-foreground",
+                isLaunchTarget && "bg-primary/10 font-medium text-foreground ring-1 ring-primary/35")}>
+            {item.label}
+            {isLaunchTarget && !collapsed ? <GuidePulseDot className="ml-auto" /> : null}
+        </Link>;
+        if (!isLaunchTarget) return link;
+        return <GuideBubblePopover
+            key={item.id}
+            open
+            side="right"
+            badge="新插件已就绪"
+            title={`点这里打开「${launchTarget.pageTitle}」`}
+            description="新安装的页面插件会自动出现在这里，下次也可以直接点开。"
+            actionLabel="立即打开"
+            dismissLabel="知道了"
+            onAction={() => {
+                clearLaunchTarget();
+                navigate(item.to);
+            }}
+            onDismiss={clearLaunchTarget}
+        >{link}</GuideBubblePopover>;
+    };
+    // 「插件」入口紧挨内置导航项之后，已启用的页面插件统一排在「插件」后面。
+    const firstPluginIndex = items.findIndex((item) => item.to.startsWith("/extensions/"));
+    const builtinNavItems = firstPluginIndex === -1 ? items : items.slice(0, firstPluginIndex);
+    const pluginNavItems = firstPluginIndex === -1 ? [] : items.slice(firstPluginIndex);
+
     return <>
     <motion.aside
         initial={false}
@@ -160,13 +203,33 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
             {folded ? null : <button type="button" onClick={onToggle} aria-label="收起侧栏" title="收起侧栏" className={cn("grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground cursor-pointer transition hover:text-foreground", collapsed && "pointer-events-none opacity-0")}><PanelLeftClose className="size-4" /></button>}
         </div>
         <nav aria-label="主导航" className="shrink-0 space-y-1 px-2">
-            {items.map((item) => <Link key={item.id} to={item.to} aria-current={item.active ? "page" : undefined} aria-label={folded ? item.title : undefined} title={folded ? item.title : undefined}
-                className={cn("flex h-10 min-w-0 items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&>span]:transition-opacity [&>span]:duration-150 [&_svg]:size-4",
-                    folded ? "justify-center px-0" : "gap-2.5 px-3",
-                    collapsed ? "[&>span]:w-0 [&>span]:opacity-0" : "[&>span]:opacity-100 [&>span]:delay-100",
-                    item.active && "bg-foreground/[0.07] font-medium text-foreground")}>
-                {item.label}
-            </Link>)}
+            {builtinNavItems.map(renderNavItem)}
+            <GuideBubblePopover
+                open={!isConfigOpen && !launchTarget && discoverStep === "discover"}
+                side="right"
+                badge="发现插件"
+                title="按需开启插件，解锁更多玩法"
+                description="绘本、表情包工厂、全景图等扩展都在插件页中，点击即可浏览并开启。"
+                actionLabel="去看看插件"
+                onAction={openPluginsEntry}
+                onDismiss={dismissDiscover}
+            >
+                <button
+                    type="button"
+                    aria-label={folded ? "插件" : undefined}
+                    title={folded ? "插件" : undefined}
+                    onClick={openPluginsEntry}
+                    className={cn("relative flex h-10 w-full min-w-0 cursor-pointer items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&>span]:transition-opacity [&>span]:duration-150 [&_svg]:size-4",
+                        folded ? "justify-center px-0" : "gap-2.5 px-3",
+                        collapsed ? "[&>span]:w-0 [&>span]:opacity-0" : "[&>span]:opacity-100 [&>span]:delay-100",
+                        discoverStep === "discover" && !isConfigOpen && !launchTarget && "bg-primary/10 text-foreground ring-1 ring-primary/35")}
+                >
+                    <Puzzle className="size-4 shrink-0" />
+                    <span>插件</span>
+                    {discoverStep === "discover" && !isConfigOpen && !launchTarget && !collapsed ? <GuidePulseDot className="ml-auto" /> : null}
+                </button>
+            </GuideBubblePopover>
+            {pluginNavItems.map(renderNavItem)}
         </nav>
         <div className={cn("thin-scrollbar mt-1 min-h-0 w-[220px] flex-1 overflow-y-auto px-2 pb-3 transition-opacity", collapsed ? "invisible pointer-events-none opacity-0" : "visible opacity-100 duration-150 delay-100")}
             inert={collapsed} aria-hidden={collapsed || undefined}>

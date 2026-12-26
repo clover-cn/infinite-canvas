@@ -21,6 +21,7 @@ let panelSequence = 0;
 
 export const usePluginStore = create<{
     plugins: InstalledPlugin[];
+    loaded: boolean;
     states: Record<string, { status: PluginRuntimeStatus; error?: PluginErrorCode }>;
     revision: number;
     canvasRevision: number;
@@ -28,7 +29,7 @@ export const usePluginStore = create<{
     openPanel: (entry: RegisteredContribution<PluginPanel>, project: ScopeBinding) => OpenPluginPanel;
     layoutSelection: string | null;
 }>()(persist((set, get) => ({
-    plugins: [], states: {}, revision: 0, canvasRevision: 0, panel: null, layoutSelection: null,
+    plugins: [], loaded: false, states: {}, revision: 0, canvasRevision: 0, panel: null, layoutSelection: null,
     openPanel: (entry, project) => {
         entry.assertActive();
         project.signal.throwIfAborted();

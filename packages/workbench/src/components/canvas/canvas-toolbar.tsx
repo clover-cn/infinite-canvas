@@ -11,14 +11,20 @@ import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { CircleDot, Grid2x2, Info, Moon, Square, Sun } from "lucide-react";
+import { commands, menus, panels } from "@infinite-canvas/plugin-sdk/builtin";
 
 import { canvasThemes, type CanvasBackgroundMode, type CanvasColorTheme } from "@workbench/lib/canvas-theme";
+import { getNodePluginId, listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
+import { pluginRegistry } from "@workbench/lib/plugins/registry";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import type { CanvasViewController } from "@workbench/lib/canvas/canvas-view";
 import { setCanvasPreferences } from "@workbench/lib/canvas/canvas-view-commands";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { usePluginGuideStore } from "@workbench/stores/use-plugin-guide-store";
+import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { AnimatedThemeToggler } from "@workbench/components/ui/animated-theme-toggler";
+import { CanvasPluginGuideHint } from "@workbench/components/plugins/plugin-guide";
 import { useCanvasToolbar, type CanvasToolbarPanel } from "@workbench/components/canvas/use-canvas-toolbar";
 
 const backgroundOptions = [
@@ -30,6 +36,7 @@ const backgroundOptions = [
 export function CanvasToolbar({ session, view }: { session: CanvasSession; view: CanvasViewController }) {
     const rootRef = useRef<HTMLDivElement>(null);
     const project = useCanvasStore((state) => state.projects.find((item) => item.id === session.projectId));
+    usePluginStore((state) => state.revision);
     const colorTheme = useThemeStore((state) => state.theme);
     const theme = canvasThemes[colorTheme];
     const [panel, setPanel] = useState<CanvasToolbarPanel>(null);
@@ -39,8 +46,16 @@ export function CanvasToolbar({ session, view }: { session: CanvasSession; view:
         if (next && view.scope.signal.aborted) return;
         panelRef.current = next;
         if (next) setPanelX(getPanelX(rootRef.current, `builtin:${next}`));
+        if (next === "extensions") {
+            const guide = usePluginGuideStore.getState();
+            if (guide.launchTarget?.kind === "canvas") guide.clearLaunchTarget();
+        }
         setPanel(next);
     }, [view]);
+    const hasExtensionsPanel = listNodeDefinitions().some((definition) => getNodePluginId(definition.type) !== "builtin" && definition.showInCreateMenu !== false)
+        || pluginRegistry.getSnapshot(panels).length > 0
+        || pluginRegistry.getSnapshot(commands).some((entry) => entry.value.locations?.includes("canvas.extensions"))
+        || pluginRegistry.getSnapshot(menus).some((entry) => !["builtin:canvas-create", "builtin:canvas-command-menus"].includes(entry.id) && entry.value.locations.includes("canvas.extensions"));
     useCanvasToolbar(session, view, () => panelRef.current, setToolbarPanel);
     const dockStyle = { background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.item, boxShadow: colorTheme === "dark" ? "0 18px 45px rgba(0,0,0,.32)" : "0 16px 40px rgba(28,25,23,.12)" };
     const failed = (error: unknown) => {
@@ -82,6 +97,11 @@ export function CanvasToolbar({ session, view }: { session: CanvasSession; view:
                         onClose={() => setToolbarPanel(null)}
                     />
                 </div>
+            ) : !panel ? (
+                <CanvasPluginGuideHint
+                    hasExtensionsPanel={hasExtensionsPanel}
+                    onOpenExtensions={() => setToolbarPanel("extensions")}
+                />
             ) : null}
 
             {panel === "appearance" ? (

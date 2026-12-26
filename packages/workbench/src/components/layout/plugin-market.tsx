@@ -7,6 +7,7 @@ import { APP_VERSION } from "@workbench/constant/env";
 import { installPlugin, syncInstalledPlugins } from "@workbench/lib/plugins/manager";
 import { network, requestNetwork } from "@workbench/services/network/runtime";
 import { plugins as adapter } from "@workbench/services/plugins/runtime";
+import { usePluginGuideStore } from "@workbench/stores/use-plugin-guide-store";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 
 /** 移动端原生 WebView 禁止直接加载外部图标，统一通过 NetworkAdapter 读取并在失败时回退默认图标。 */
@@ -70,7 +71,12 @@ export function PluginMarket() {
     const install = async (name: string) => {
         setBusy(name);
         setError(undefined);
-        try { await installPlugin({ name, version: "latest" }); toast.success("插件已安装"); }
+        const isNewInstall = !installed.some((record) => record.package.name === name);
+        try {
+            const record = await installPlugin({ name, version: "latest" });
+            toast.success("插件已安装");
+            usePluginGuideStore.getState().notifyPluginInstalled(record, isNewInstall);
+        }
         catch (reason) { setError({ name, message: getPluginErrorMessage(reason) }); }
         finally { setBusy(undefined); }
     };

@@ -13,9 +13,11 @@ import { plugins as adapter } from "@workbench/services/plugins/runtime";
 import { network } from "@workbench/services/network/runtime";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { pluginAiPrompt } from "@workbench/lib/plugins/ai-prompt";
+import { usePluginGuideStore } from "@workbench/stores/use-plugin-guide-store";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
 import { PluginDetails } from "@workbench/components/plugins/plugin-details";
+import { PluginOpenGuideBanner } from "@workbench/components/plugins/plugin-guide";
 import { PluginMarket } from "@workbench/components/layout/plugin-market";
 import { PluginIcon } from "@workbench/components/plugins/plugin-icon";
 import { PluginBoundary, PluginSettingsView } from "@workbench/components/plugins/plugin-contributions";
@@ -25,7 +27,8 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     const plugins = usePluginStore((state) => state.plugins);
     const states = usePluginStore((state) => state.states);
     const [spec, setSpec] = useState("");
-    const [page, setPage] = useState("mine");
+    // 首次还没有安装任何插件时直接落到「插件安装」，减少空白页二次点击。
+    const [page, setPage] = useState(() => (usePluginStore.getState().plugins.length === 0 ? "install" : "mine"));
     const uploadInput = useRef<HTMLInputElement>(null);
     const [busy, setBusy] = useState<Record<string, number>>({});
     const actionSequence = useRef(0);
@@ -35,6 +38,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     const [activeTab, setActiveTab] = useState("details");
     const selected = plugins.find((record) => record.package.infiniteCanvas.id === selectedId);
     useEffect(() => {
+        usePluginGuideStore.getState().enterPluginsPage();
         let active = true;
         void refreshPlugins().catch((error) => { if (active && !signal.aborted) setError(getPluginErrorMessage(error)); });
         return () => { active = false; };
@@ -51,16 +55,25 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     const install = () => run("install", async () => {
         const response = await fetch(network.url(spec));
         if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-        await installPluginPackage(new Uint8Array(await response.arrayBuffer()));
-        if (!signal.aborted) setSpec("");
+        const existingIds = new Set(usePluginStore.getState().plugins.map((item) => item.package.infiniteCanvas.id));
+        const record = await installPluginPackage(new Uint8Array(await response.arrayBuffer()));
+        if (!signal.aborted) {
+            setSpec("");
+            usePluginGuideStore.getState().notifyPluginInstalled(record, !existingIds.has(record.package.infiniteCanvas.id));
+        }
     }, "插件已安装");
     const uploadPackage = (file: File) => {
         if (file.size > PLUGIN_PACKAGE_MAX_BYTES) { setError(pluginErrorMessages.PLUGIN_PACKAGE_TOO_LARGE); return; }
         void run("install", async () => {
-            await installPluginPackage(new Uint8Array(await file.arrayBuffer()));
+            const existingIds = new Set(usePluginStore.getState().plugins.map((item) => item.package.infiniteCanvas.id));
+            const record = await installPluginPackage(new Uint8Array(await file.arrayBuffer()));
+            if (!signal.aborted) usePluginGuideStore.getState().notifyPluginInstalled(record, !existingIds.has(record.package.infiniteCanvas.id));
         }, "插件已安装");
     };
-    const setEnabled = (record: InstalledPlugin, enabled: boolean) => void run(record.package.infiniteCanvas.id, () => setPluginEnabled(record, enabled), enabled ? "已保存启用设置" : "已保存停用设置");
+    const setEnabled = (record: InstalledPlugin, enabled: boolean) => void run(record.package.infiniteCanvas.id, async () => {
+        await setPluginEnabled(record, enabled);
+        if (enabled && !signal.aborted) usePluginGuideStore.getState().notifyPluginEnabled(record);
+    }, enabled ? "已保存启用设置" : "已保存停用设置");
     const pluginTabs = (id: string) => [...pluginRegistry.getSnapshot(settings), ...pluginRegistry.getSnapshot(syncTransports)].filter((entry) => entry.pluginId === id).map((entry) => ({ entry, title: entry.value.title }));
     const statusMessage = (id: string) => states[id]?.error ? <p role="alert" className="text-xs">{pluginErrorMessages[states[id].error!]}</p> : null;
     const controls = (record: InstalledPlugin, detail = false) => {
@@ -70,7 +83,10 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
             <label htmlFor={`enable-plugin-${id}`} className="flex shrink-0 items-center gap-2 text-sm">启用插件<Switch id={`enable-plugin-${id}`} checked={record.enabled} disabled={Boolean(busy[id]) && !(record.enabled && status === "starting")} onCheckedChange={(enabled) => setEnabled(record, enabled)} /></label>
             <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
                 {detail && status === "starting" ? <span className="text-xs text-muted-foreground">正在启动…</span> : null}
-                {record.startupSkipped && record.enabled ? <Button variant="ghost" size="sm" className="px-2 sm:px-3" disabled={Boolean(busy[id])} onClick={() => void run(id, () => setPluginEnabled(record, true), "插件已启用")}>启动插件</Button> : null}
+                {record.startupSkipped && record.enabled ? <Button variant="ghost" size="sm" className="px-2 sm:px-3" disabled={Boolean(busy[id])} onClick={() => void run(id, async () => {
+                    await setPluginEnabled(record, true);
+                    if (!signal.aborted) usePluginGuideStore.getState().notifyPluginEnabled(record);
+                }, "插件已启用")}>启动插件</Button> : null}
                 {!detail && pluginTabs(id).length ? <Button variant="ghost" size="sm" className="px-2 sm:px-3" onClick={() => { setSelectedId(id); setActiveTab(pluginTabs(id)[0].entry.id); setError(null); }}><Settings2 className="size-4" />设置</Button> : null}
                 {import.meta.env.DEV && record.local ? <Button variant="ghost" size="icon-sm" aria-label="重新加载" title="重新加载" disabled={Boolean(busy[id])} onClick={() => void run(id, () => reloadDevelopmentPlugin(record), "插件已重新加载")}><RefreshCw className="size-4" /></Button> : null}
                 {!detail && !record.local ? <>
@@ -90,6 +106,11 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
             </div>
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
             {statusMessage(manifest.id)}
+            <PluginOpenGuideBanner
+                currentTab={page}
+                onSwitchToInstall={() => { setSelectedId(null); setPage("install"); }}
+                onOpenPluginSettings={(id, entryId) => { setSelectedId(id); setActiveTab(entryId); setError(null); }}
+            />
             <Tabs value={tabs.some(({ entry }) => entry.id === activeTab) ? activeTab : "details"} onValueChange={setActiveTab} className="gap-6">
                 <TabsList variant="line" className="hide-scrollbar w-full justify-start gap-6 overflow-x-auto border-b">
                     <TabsTrigger value="details" className="flex-none">插件详情</TabsTrigger>
@@ -101,6 +122,11 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
         </div>;
     }
     return <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
+        <PluginOpenGuideBanner
+            currentTab={page}
+            onSwitchToInstall={() => setPage("install")}
+            onOpenPluginSettings={(id, entryId) => { setSelectedId(id); setActiveTab(entryId); setError(null); }}
+        />
         <Tabs value={page} onValueChange={setPage} className="gap-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <TabsList variant="line" className="justify-start gap-4 sm:gap-6">

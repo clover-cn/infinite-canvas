@@ -20,12 +20,14 @@ import { StorageNotice } from "@workbench/components/layout/storage-notice";
 import { captureReferralCodeFromUrl } from "@workbench/components/layout/referral-dialog";
 import { UserStatusActions } from "@workbench/components/layout/user-status-actions";
 import { PluginBoundary } from "@workbench/components/plugins/plugin-contributions";
+import { PluginGuideFloatingBar } from "@workbench/components/plugins/plugin-guide";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { NavigationCatalogContext, NavigationContext } from "@workbench/constant/navigation-tools";
 import { bindPluginNotices, getPluginContributions } from "@workbench/lib/plugins/runtime";
 import { createLayoutViewScope, getSelectedLayout } from "@workbench/lib/plugins/layout";
 import { resolveNavigation } from "@workbench/lib/plugins/navigation";
 import { workspaceBinding } from "@workbench/lib/plugins/registry";
+import { usePluginGuideStore } from "@workbench/stores/use-plugin-guide-store";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { useMobileWeb } from "@workbench/hooks/use-mobile-web";
@@ -87,6 +89,9 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     }), [navigate, extension?.params.pageId]);
     usePluginStore((state) => state.revision);
     usePluginStore((state) => state.layoutSelection);
+    const plugins = usePluginStore((state) => state.plugins);
+    const pluginsLoaded = usePluginStore((state) => state.loaded);
+    const launchTarget = usePluginGuideStore((state) => state.launchTarget);
     const viewId = useId();
     const binding = usePluginViewScope(`navigation:${viewId}`);
     const layout = getSelectedLayout();
@@ -108,6 +113,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const navigation = <AppTopNav items={items} brand={brand} actions={actions} />;
     const sidebar = !canvas;
     const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 64rem)").matches);
+    const [isCompactNav, setIsCompactNav] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 47.99rem)").matches);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== "undefined" && localStorage.getItem("workbench-sidebar-collapsed") === "1");
     const toggleSidebar = () => setSidebarCollapsed((value) => {
         const next = !value;
@@ -131,11 +137,27 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         };
     }, []);
     useEffect(() => {
+        if (pluginsLoaded) usePluginGuideStore.getState().syncInitialPlugins(plugins);
+    }, [pluginsLoaded, plugins]);
+    useEffect(() => {
+        if (launchTarget?.kind === "page" && extension?.params.pageId === launchTarget.pageId) {
+            usePluginGuideStore.getState().clearLaunchTarget();
+        }
+    }, [extension?.params.pageId, launchTarget]);
+    useEffect(() => {
         const query = window.matchMedia("(min-width: 64rem)");
-        const update = () => setIsDesktop(query.matches);
+        const compactQuery = window.matchMedia("(max-width: 47.99rem)");
+        const update = () => {
+            setIsDesktop(query.matches);
+            setIsCompactNav(compactQuery.matches);
+        };
         update();
         query.addEventListener("change", update);
-        return () => query.removeEventListener("change", update);
+        compactQuery.addEventListener("change", update);
+        return () => {
+            query.removeEventListener("change", update);
+            compactQuery.removeEventListener("change", update);
+        };
     }, []);
 
     // 布局切换只移动挂载位置，保留当前页面的草稿、筛选与进行中的操作。
@@ -173,7 +195,10 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                 </motion.div>,
                 pageRoot,
             )}
-            <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} />}</StorageNotice>
+            <StorageNotice>{(noticeOpen) => <>
+                <AppConfigModal noticeOpen={noticeOpen} />
+                <PluginGuideFloatingBar visible={!canvas && !noticeOpen && (isCompactNav || launchTarget?.kind === "canvas")} />
+            </>}</StorageNotice>
             {!mobileWeb ? <><CanvasMcpBridge /><AgentPanel /></> : null}
         </div>
     </NavigationCatalogContext.Provider>;

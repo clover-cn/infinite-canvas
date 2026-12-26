@@ -6,6 +6,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import { layouts, themes } from "@infinite-canvas/plugin-sdk/builtin";
 import { applicationBinding, pluginRegistry } from "@workbench/lib/plugins/registry";
+import { usePluginGuideStore } from "@workbench/stores/use-plugin-guide-store";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { exportAppConfig, importAppConfig } from "@workbench/services/config-file";
@@ -138,6 +139,7 @@ export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
         if (next || noticeOpen) return;
         const { config, configModel, configSelection, shouldPromptContinue, clearPromptContinue, setConfigDialogOpen } = useConfigStore.getState();
         setConfigDialogOpen(false);
+        usePluginGuideStore.getState().leavePluginsModal();
         void Promise.all([channelWrites.flush(), workspaceConfigWrites.flush()]).then(() => {
             const current = useConfigStore.getState();
             if (!current.isConfigOpen && current.configSelection === configSelection && shouldPromptContinue && configModel !== null && !getModelConfigIssue(config, configModel)) toast.success("配置已保存，请继续刚才的请求", workbenchMessageOptions.success);
