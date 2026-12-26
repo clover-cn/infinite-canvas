@@ -558,7 +558,6 @@ struct Workbench {
           agreementPage: $agreementPage,
           termsText: this.termsText,
           privacyText: this.privacyText,
-          openBrowser: (url: string) => { void this.openDocs(url); },
           onSuccess: (code: string, inviteCode: string) => {
             this.finishHuaweiLoginSheet({ id: this.huaweiLoginRequestId, ok: true, code, inviteCode });
           },

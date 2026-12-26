@@ -27,7 +27,6 @@ export struct HuaweiLoginSheet {
   @Link agreementPage: string;
   @Prop termsText: string = '';
   @Prop privacyText: string = '';
-  openBrowser: (url: string) => void = () => {};
   @State private termsState: string = 'loading';
 
   private termsUrl(): string {
@@ -169,48 +168,66 @@ export struct HuaweiLoginSheet {
           .border({ width: { bottom: 1 }, color: this.sheetBorderColor() })
 
           if (this.agreementPage === '华为账号用户认证协议') {
-            Row({ space: 8 }) {
-              if (this.termsState === 'loading') {
-                LoadingProgress().width(16).height(16)
-              }
-              Text(this.termsState === 'failed' ? '加载失败，请检查网络' :
-                this.termsState === 'loading' ? '正在加载协议' : '华为官方页面')
-                .fontSize(12).fontColor(this.sheetSecondaryText()).layoutWeight(1)
-              Button('重试').fontSize(13).fontColor(this.sheetLinkColor()).backgroundColor(Color.Transparent)
-                .onClick(() => {
-                  this.termsState = 'loading';
-                  this.termsController.loadUrl(this.termsUrl());
+            Stack({ alignContent: Alignment.Center }) {
+              Web({ src: this.termsUrl(), controller: this.termsController })
+                .javaScriptAccess(true)
+                .domStorageAccess(true)
+                .fileAccess(false)
+                .onLoadIntercept((event) => {
+                  const url = event.data.getRequestUrl();
+                  // 华为协议正文由官方内容分发域名中的内嵌页面提供。
+                  const allowed = url.startsWith(HUAWEI_PRIVACY_ORIGIN) ||
+                    (!event.data.isMainFrame() && url.startsWith(HUAWEI_TERMS_CDN));
+                  if (!allowed && event.data.isMainFrame()) this.termsState = 'failed';
+                  return !allowed;
                 })
-              Button('浏览器打开').fontSize(13).fontColor(this.sheetLinkColor()).backgroundColor(Color.Transparent)
-                .onClick(() => this.openBrowser(this.termsUrl()))
-            }.width('100%').padding({ left: 16, right: 4 })
-            Web({ src: this.termsUrl(), controller: this.termsController })
-              .javaScriptAccess(true)
-              .domStorageAccess(true)
-              .fileAccess(false)
-              .onLoadIntercept((event) => {
-                const url = event.data.getRequestUrl();
-                // 华为协议正文由官方内容分发域名中的内嵌页面提供。
-                const allowed = url.startsWith(HUAWEI_PRIVACY_ORIGIN) ||
-                  (!event.data.isMainFrame() && url.startsWith(HUAWEI_TERMS_CDN));
-                if (!allowed) this.termsState = 'failed';
-                return !allowed;
-              })
-              .onErrorReceive((event) => {
-                if (event.request.isMainFrame() || event.request.getRequestUrl().startsWith(HUAWEI_TERMS_CDN)) {
-                  this.termsState = 'failed';
+                .onErrorReceive((event) => {
+                  if (event.request.isMainFrame() || event.request.getRequestUrl().startsWith(HUAWEI_TERMS_CDN + 'scope/huawei/id/base/router/')) {
+                    this.termsState = 'failed';
+                  }
+                })
+                .onHttpErrorReceive((event) => {
+                  if (event.request.isMainFrame() || event.request.getRequestUrl().startsWith(HUAWEI_TERMS_CDN + 'scope/huawei/id/base/router/')) {
+                    this.termsState = 'failed';
+                  }
+                })
+                .onProgressChange((event) => {
+                  if (event.newProgress === 100 && this.termsState === 'loading') this.termsState = 'ready';
+                })
+                .onPageEnd(() => {
+                  if (this.termsState === 'loading') this.termsState = 'ready';
+                })
+                .width('100%')
+                .height('100%')
+              if (this.termsState !== 'ready') {
+                Column({ space: 12 }) {
+                  if (this.termsState === 'loading') {
+                    LoadingProgress().width(28).height(28)
+                    Text('正在加载协议').fontSize(14).fontColor(this.sheetSecondaryText())
+                  } else {
+                    Text('协议加载失败，请检查网络').fontSize(14).fontColor(this.sheetSecondaryText())
+                    Button('重试')
+                      .fontSize(14)
+                      .fontColor(this.sheetLinkColor())
+                      .backgroundColor(this.sheetSubtleBg())
+                      .onClick(() => {
+                        this.termsState = 'loading';
+                        try {
+                          this.termsController.loadUrl(this.termsUrl());
+                        } catch (_) {
+                          this.termsState = 'failed';
+                        }
+                      })
+                  }
                 }
-              })
-              .onHttpErrorReceive((event) => {
-                if (event.request.isMainFrame() || event.request.getRequestUrl().startsWith(HUAWEI_TERMS_CDN)) {
-                  this.termsState = 'failed';
-                }
-              })
-              .onPageEnd(() => {
-                if (this.termsState === 'loading') this.termsState = 'ready';
-              })
-              .layoutWeight(1)
-              .width('100%')
+                .width('100%')
+                .height('100%')
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor(this.sheetSurfaceColor())
+              }
+            }
+            .layoutWeight(1)
+            .width('100%')
           } else {
             Scroll() {
               Text(this.agreementPage === '隐私政策' ? this.privacyText : this.termsText)
