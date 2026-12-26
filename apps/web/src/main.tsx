@@ -1,7 +1,17 @@
-import { startBrowser } from "@infinite-canvas/workbench/startup/browser";
+import { hasMobileConsent } from "@infinite-canvas/workbench/startup/consent";
 import { showStartupError } from "@infinite-canvas/workbench/startup/screen";
 
-void startBrowser().then(() => import("./bootstrap")).catch((error) => {
+async function start() {
+    if (import.meta.env.MODE === "mobile-preview" && !hasMobileConsent()) {
+        const { requestMobileConsent } = await import("@infinite-canvas/workbench/components/layout/mobile-consent");
+        await requestMobileConsent();
+    }
+    const { startBrowser } = await import("@infinite-canvas/workbench/startup/browser");
+    await startBrowser();
+    await import("./bootstrap");
+}
+
+void start().catch((error) => {
     console.error("[web] startup failed", error);
     if (showStartupError()) return;
     const root = document.getElementById("root")!;

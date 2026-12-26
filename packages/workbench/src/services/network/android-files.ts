@@ -1,4 +1,5 @@
-import { network, type NativeMediaKey } from "./runtime";
+import type { NativeMediaKey } from "./runtime";
+import { isNativeWorkbench } from "../workbench-device";
 
 type DownloadBridge = {
     postMessage(data: string | ArrayBuffer): void;
@@ -39,7 +40,7 @@ export async function transferAndroidBlob(blob: Blob, name: string, signal: Abor
 }
 
 function androidBridge() {
-    return network.kind === "mobile" ? (window as Window & { CanvasNativeDownload?: DownloadBridge }).CanvasNativeDownload : undefined;
+    return isNativeWorkbench() ? (window as Window & { CanvasNativeDownload?: DownloadBridge }).CanvasNativeDownload : undefined;
 }
 
 function enqueueTransfer(bridge: DownloadBridge, signal: AbortSignal, transfer: (id: string, send: (message: string | ArrayBuffer) => Promise<void>) => Promise<void>) {
