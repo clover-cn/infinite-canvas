@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { imageBlobDimensions, saveImageBlob } from "@workbench/services/image-storage";
+import { holdDraftFiles } from "@workbench/services/storage-inspection/runtime";
 import { holdChatDraft, useAgentChatStore, type AgentChatImage } from "@workbench/stores/use-agent-chat-store";
 
 type Draft = { controller: AbortController; images: AgentChatImage[]; adding: boolean };
@@ -7,6 +8,7 @@ type Draft = { controller: AbortController; images: AgentChatImage[]; adding: bo
 export function useAgentImages(projectId: string, threadId?: string, draftThread = threadId) {
     const view = useMemo<{ draft?: Draft }>(() => ({}), [projectId, draftThread]);
     const [images, setImages] = useState<AgentChatImage[]>([]);
+    useLayoutEffect(() => holdDraftFiles(images), [images]);
     const [adding, setAdding] = useState(false);
     const [error, setError] = useState("");
     useLayoutEffect(() => {

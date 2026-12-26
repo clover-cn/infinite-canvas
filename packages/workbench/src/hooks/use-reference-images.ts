@@ -4,9 +4,11 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { nanoid } from "nanoid";
 import { imageBlobDimensions, readImageBlob, saveImageBlob } from "@workbench/services/image-storage";
 import type { ReferenceImage } from "@workbench/types/image";
+import { holdDraftFiles } from "@workbench/services/storage-inspection/runtime";
 
 export function useReferenceImages(limit?: number) {
     const [references, display] = useState<ReferenceImage[]>([]);
+    useEffect(() => holdDraftFiles(references), [references]);
     const current = useRef(references);
     const history = useRef<AbortController | null>(null);
     useEffect(() => () => history.current?.abort(), []);
