@@ -623,11 +623,11 @@ test("批量绘制保护队列内的格子，停止或失败不影响队列外�
         assert.equal(await job, false);
         assert.equal(canEditPanel(studio.getSnapshot(), queued.id), true);
         assert.equal(studio.current().panels[2].narration, "夜幕降临");
-        assert.deepEqual(studio.getSnapshot().panelErrors, stop ? {} : { [first.id]: { image: "插画失败" } });
+        assert.deepEqual(studio.getSnapshot().panelErrors, stop ? {} : { [first.id]: { image: "插画失败" }, [queued.id]: { image: "插画失败" } });
     }
 });
 
-test("批量任务中途失败保留已完成插画，不再继续扣费请求", async () => {
+test("批量任务单格失败保留已完成插画，继续绘制其他格且不自动重试", async () => {
     const f = fixture(), studio = f.fresh();
     await studio.load();
     let count = 0;
@@ -639,7 +639,8 @@ test("批量任务中途失败保留已完成插画，不再继续扣费请求",
     const [first, failed] = studio.current().panels;
     assert.equal(studio.getSnapshot().error, "");
     assert.deepEqual(studio.getSnapshot().panelErrors, { [failed.id]: { image: "渠道异常" } });
-    assert.equal(count, 2);
+    assert.equal(count, studio.current().panels.length);
+    assert.ok(studio.current().panels[2].image);
     assert.ok(studio.current().panels[0].image);
     assert.equal(studio.current().panels[1].image, "");
     await studio.move(failed.id, first.id);
@@ -721,4 +722,86 @@ test("分页图片生成可重新读取的多页 PDF，每页沿用原尺寸", a
     const doc = await PDFDocument.load(await out.arrayBuffer());
     assert.equal(doc.getPageCount(), 2);
     assert.deepEqual(doc.getPage(1).getSize(), { width: 1, height: 1 });
+});
+
+test("默认三格并发，乱序完成立即补位，停止保留已保存的格子", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    const panels = studio.current().panels;
+    const gates = panels.map(() => Promise.withResolvers<{ images: string[] }>());
+    const fourth = Promise.withResolvers<void>();
+    f.models.generateImage = input => {
+        const i = f.images.push(input) - 1;
+        if (i === 3) fourth.resolve();
+        return gates[i].promise;
+    };
+    const job = studio.draw(panels);
+    assert.match(studio.getSnapshot().busy, /1、2、3/);
+    gates[1].resolve({ images: [image] });
+    await fourth.promise;
+    assert.equal(f.images.length, 4);
+    assert.match(studio.getSnapshot().busy, /1、3、4/);
+    studio.stop();
+    for (const gate of gates) gate.resolve({ images: [image] });
+    assert.equal(await job, false);
+    assert.equal(f.images.length, 4);
+    assert.ok(f.images.every(input => input.signal?.aborted));
+    const again = f.fresh();
+    await again.load();
+    assert.deepEqual(again.current().panels.filter(p => p.image).map(p => p.id), [panels[1].id]);
+});
+
+test("并发偏好跨作品保存，保存失败后停止派发", async () => {
+    for (const n of [1, 2] as const) {
+        const f = fixture(), studio = f.fresh();
+        await studio.load();
+        await studio.setConcurrency(n);
+        await studio.add();
+        const again = f.fresh();
+        await again.load();
+        assert.equal(again.getSnapshot().concurrency, n);
+        f.data.set = () => { throw new Error("写入失败"); };
+        assert.equal(await again.draw(again.current().panels), false);
+        assert.equal(f.images.length, n);
+        assert.equal(again.getSnapshot().saving, "保存失败");
+    }
+});
+
+test("同一角色只等首格，其他格先画，首格成功后共享参考图", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "晨光" });
+    await studio.plan(false);
+    const [a, b] = studio.current().panels;
+    await studio.edit({ panels: [a, b, { ...b, id: crypto.randomUUID() }, panel()] });
+    const job = studio.draw(studio.current().panels);
+    assert.match(studio.getSnapshot().busy, /1、4/);
+    assert.equal(await job, true);
+    assert.deepEqual(f.images.map(input => input.references), [[], [], [image], [image]]);
+    const again = f.fresh();
+    await again.load();
+    assert.equal(new Set(again.current().panels.map(p => p.image)).size, 4);
+    assert.ok(again.current().panels.every(p => f.files.has(p.image)));
+});
+
+test("首格失败只跳过依赖它的分镜，关闭连续造型后可同时绘制", async () => {
+    const f = fixture(), studio = f.fresh();
+    await studio.load();
+    await studio.edit({ story: "晨光" });
+    await studio.plan(false);
+    const [a, b] = studio.current().panels;
+    await studio.edit({ panels: [a, b, panel()] });
+    f.models.generateImage = async input => {
+        if (f.images.push(input) === 1) throw new Error("首格失败");
+        return { images: [image] };
+    };
+    assert.equal(await studio.draw(studio.current().panels), false);
+    assert.equal(f.images.length, 2);
+    assert.match(studio.getSnapshot().panelErrors[b.id].image!, /第 1 格.*跳过/);
+    assert.ok(studio.current().panels[2].image);
+    await studio.edit({ continuity: false });
+    const job = studio.draw([a, b]);
+    assert.match(studio.getSnapshot().busy, /1、2/);
+    assert.equal(await job, true);
+    assert.deepEqual(studio.getSnapshot().panelErrors, {});
 });

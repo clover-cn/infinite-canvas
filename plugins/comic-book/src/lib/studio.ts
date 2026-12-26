@@ -1,11 +1,11 @@
 import { createPluginNotifier, type PluginContext, type PluginNoticeUnread } from "@infinite-canvas/plugin-sdk";
 import { assets, newBook, pageId, panel, pictureRequest, reading, readScript, replaceRole, scriptPrompt, validTarget, type Book, type Panel, type Role } from "./book";
 
-type Library = { books: Book[]; active: string };
+type Library = { concurrency: 1 | 2 | 3; books: Book[]; active: string };
 type PanelTask = "image" | "audio";
 type State = Library & {
     loading: boolean; busy: string; unread?: PluginNoticeUnread; error: string; status: string; saving: string;
-    drawing?: { id: string; kind: "image"; targets: ReadonlySet<string> } | { id: string; kind: "audio" };
+    drawing?: { id: string; kind: "image"; running: ReadonlySet<string>; queued: ReadonlySet<string>; targets: ReadonlySet<string> } | { id: string; kind: "audio" };
     importing?: boolean;
     thinkingSince?: number;
     reviewId?: string;
@@ -37,7 +37,8 @@ export async function decode(file: Blob) {
 
 export function createStudio(ctx: PluginContext) {
     const blank = newBook();
-    let state: State = { books: [blank], active: blank.id, loading: true, busy: "", panelErrors: {}, error: "", status: "", saving: "" };
+    let state: State = { concurrency: 3, books: [blank], active: blank.id, loading: true, busy: "", panelErrors: {}, error: "", status: "", saving: "" };
+    let saveFailures = 0;
     let pending = Promise.resolve();
     let saved = new Set<string>();
     let task: AbortController | undefined;
@@ -57,7 +58,7 @@ export function createStudio(ctx: PluginContext) {
             if (library) {
                 if (!library.books.some(b => b.id === library.active)) throw new Error();
                 saved = assets(library.books);
-                update({ books: library.books, active: library.active });
+                update({ concurrency: library.concurrency === 1 || library.concurrency === 2 ? library.concurrency : 3, books: library.books, active: library.active });
             }
             update({ loading: false });
         } catch { update({ error: "无法读取作品，已暂停编辑以保护原稿。请检查工作区后重试。" }); }
@@ -68,9 +69,9 @@ export function createStudio(ctx: PluginContext) {
         pending = pending.then(async () => {
             if (state.books !== books || state.active !== active || ctx.signal.aborted) return;
             try {
-                await ctx.storage.set("library", { books, active });
+                await ctx.storage.set("library", { books, active, concurrency: state.concurrency });
                 if (state.books === books && state.active === active) update({ saving: "" });
-            } catch { update({ saving: "保存失败" }); return; }
+            } catch { saveFailures++; update({ saving: "保存失败" }); return; }
             // 先保存书稿，再清理不再被任何作品引用的插件私有附件。
             const next = assets(books);
             for (const key of saved) {
@@ -132,6 +133,16 @@ export function createStudio(ctx: PluginContext) {
             signal.throwIfAborted();
             if (state.saving === "保存失败") throw new Error("未能保存到工作区，请先重试保存。");
             const drawing = state.drawing;
+            if (drawing?.kind === "image") {
+                const failed = [...drawing.targets].filter(id => state.panelErrors[id]?.image);
+                if (failed.length) {
+                    const message = drawing.targets.size === 1
+                        ? "第 " + (current().panels.findIndex(p => p.id === drawing.id) + 1) + " 格插画失败"
+                        : failed.length + " 格失败或跳过，请查看对应分镜。";
+                    if (notify) notifier.notify("error", "漫画与绘本 · " + message);
+                    return false;
+                }
+            }
             const single = drawing?.kind === "image" && drawing.targets.size === 1;
             update({ status: single ? `第 ${current().panels.findIndex(p => p.id === drawing.id) + 1} 格绘制完成` : title + "完成" });
             if (notify) notifier.notify("success", "漫画与绘本 · " + title + "完成");
@@ -142,11 +153,11 @@ export function createStudio(ctx: PluginContext) {
                 const error = err instanceof Error && err.cause instanceof Error ? err.cause : err;
                 const message = error instanceof Error && error.message || "操作失败，请重试。";
                 const target = state.drawing;
-                if (target && state.saving !== "保存失败") {
+                if (target?.kind === "audio" && state.saving !== "保存失败") {
                     const { id, kind } = target;
                     update({ panelErrors: { ...state.panelErrors, [id]: { ...state.panelErrors[id], [kind]: message } } });
                     const number = current().panels.findIndex(p => p.id === id) + 1;
-                    if (notify) notifier.notify("error", "漫画与绘本 · 第 " + number + " 格" + (kind === "image" ? "插画" : "配音") + "失败");
+                    if (notify) notifier.notify("error", "漫画与绘本 · 第 " + number + " 格" + "配音失败");
                 } else {
                     update({ error: message });
                     if (notify) notifier.notify("error", "漫画与绘本 · " + title + "失败，请查看详情");
@@ -219,8 +230,10 @@ export function createStudio(ctx: PluginContext) {
         await add(readScript(book, text));
     }
     async function image(prompt: string, keys: string[], signal: AbortSignal, size: string) {
+        const references = await Promise.all(keys.map(reference));
+        signal.throwIfAborted();
         const { images } = await ctx.models.generateImage({
-            prompt, references: await Promise.all(keys.map(reference)), model: current().imageModel || undefined, size, count: 1, signal,
+            prompt, references, model: current().imageModel || undefined, size, count: 1, signal,
         });
         signal.throwIfAborted();
         if (!images[0]) throw new Error("模型没有返回图片。");
@@ -228,22 +241,70 @@ export function createStudio(ctx: PluginContext) {
         return put(blob, signal);
     }
     async function draw(panels: Panel[], signal: AbortSignal, report: (s: string) => void) {
-        const first = new Map<string, string>();
-        // 整批共用角色参考图，批次外的分镜可继续编辑。
+        const book = current();
+        const { concurrency } = state;
+        const before = saveFailures;
         const targets = new Set(panels.map(p => p.id));
-        for (const p of panels) {
-            signal.throwIfAborted();
-            const book = current();
-            update({ drawing: { id: p.id, kind: "image", targets } });
-            report("绘制第 " + (book.panels.findIndex(item => item.id === p.id) + 1) + " 格");
-            const roles = book.roles.map(r => ({ ...r, portrait: r.portrait || first.get(r.id) || "" }));
-            const { prompt, keys, imageMode, drawnDialogue } = pictureRequest({ ...book, roles }, p);
-            const result = await image(prompt, keys, signal, book.size);
-            await change(p.id, { image: result, imageMode, drawnDialogue });
-            if (book.continuity) {
-                for (const id of p.cast) if (!first.has(id)) first.set(id, result);
+        const numbers = new Map<string, number>(book.panels.map((p, i) => [p.id, i + 1]));
+        const first = new Map<string, string>();
+        const results = new Map<string, string>();
+        const running = new Map<string, Promise<void>>();
+        const failed = new Set<string>();
+        // 只等待同批中无立绘角色的首格，其他分镜可以提前绘制。
+        const needs = new Set(book.continuity ? book.roles.filter(r => !r.portrait).map(r => r.id) : []);
+        const queue = new Map(panels.map(p => {
+            const deps = new Set<string>();
+            for (const id of p.cast) {
+                if (!needs.has(id)) continue;
+                const source = first.get(id);
+                if (source) deps.add(source);
+                else first.set(id, p.id);
             }
-            if (state.saving === "保存失败") throw new Error("插画未能保存，已暂停绘制。");
+            return [p.id, { p, deps }];
+        }));
+        function fail(id: string, message: string) {
+            failed.add(id);
+            update({ panelErrors: { ...state.panelErrors, [id]: { ...state.panelErrors[id], image: message } } });
+        }
+        async function render(p: Panel) {
+            try {
+                const roles = book.roles.map(r => ({ ...r, portrait: r.portrait || results.get(first.get(r.id) ?? "") || "" }));
+                const { prompt, keys, imageMode, drawnDialogue } = pictureRequest({ ...book, roles }, p);
+                const result = await image(prompt, keys, signal, book.size);
+                signal.throwIfAborted();
+                await change(p.id, { image: result, imageMode, drawnDialogue });
+                await pending;
+                results.set(p.id, result);
+            } catch (err) {
+                if (signal.aborted) return;
+                const error = err instanceof Error && err.cause instanceof Error ? err.cause : err;
+                fail(p.id, error instanceof Error && error.message || "插画失败，请重试。");
+            }
+        }
+        while (true) {
+            if (signal.aborted || saveFailures !== before) {
+                await Promise.all(running.values());
+                signal.throwIfAborted();
+                throw new Error("插画未能保存，已暂停绘制。请检查工作区并重试保存。");
+            }
+            for (const [id, { p, deps }] of queue) {
+                if (running.size >= concurrency) break;
+                const blocked = [...deps].find(source => failed.has(source));
+                if (blocked) {
+                    queue.delete(id);
+                    fail(id, "第 " + numbers.get(blocked) + " 格未能提供角色参考图，已跳过本格。");
+                    continue;
+                }
+                if ([...deps].some(source => !results.has(source))) continue;
+                queue.delete(id);
+                running.set(id, render(p).finally(() => { running.delete(id); }));
+            }
+            if (!running.size) break;
+            const ids = [...running.keys()];
+            update({ drawing: { kind: "image", id: ids[0], targets, running: new Set(ids), queued: new Set(queue.keys()) } });
+            const progress = targets.size > 1 ? " · 已处理 " + (results.size + failed.size) + "/" + targets.size : "";
+            report("绘制第 " + ids.map(id => numbers.get(id)).join("、") + " 格" + progress);
+            await Promise.race(running.values());
         }
     }
     function narrate(panels: Panel[]) {
@@ -306,6 +367,10 @@ export function createStudio(ctx: PluginContext) {
 
     return {
         creation,
+        setConcurrency(concurrency: Library["concurrency"]) {
+            update({ concurrency });
+            return save(state.books, state.active);
+        },
         getSnapshot: () => state,
         subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
         enter: () => notifier.enter(),

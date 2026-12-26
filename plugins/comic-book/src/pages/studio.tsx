@@ -457,6 +457,15 @@ function Studio({ ctx }: PluginPageProps) {
                     <div className="cb-section">
                         <Model kind="text" ctx={ctx} book={book} />
                         <Model kind="image" ctx={ctx} book={book} />
+                        <div className="cb-length">
+                            <h3>同时绘制</h3>
+                            <div className="cb-tabs" role="group" aria-label="同时绘制" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
+                                {([1, 2, 3] as const).map(n =>
+                                    <button key={n} aria-pressed={state.concurrency === n}
+                                        onClick={() => studio.setConcurrency(n)}>{n} 格</button>)}
+                            </div>
+                            <p>需要角色参考图时会等待首格。渠道限流时可调低并发数。</p>
+                        </div>
                         <label className="cb-switch-row">
                             <span className="cb-switch-copy">
                                 <strong>沿用角色首次出场造型</strong>
@@ -539,7 +548,8 @@ function Studio({ ctx }: PluginPageProps) {
                                 const number = i * perPage + j + 1;
                                 const empty = emptyFrame(book, p);
                                 const isSlot = overlay?.id === p.id;
-                                const isWorking = drawing?.id === p.id && !!busy;
+                                const isWorking = drawing?.kind === "image" ? drawing.running.has(p.id) : drawing?.id === p.id;
+                                const queued = drawing?.kind === "image" && drawing.queued.has(p.id);
                                 const editable = canEditPanel(state, p.id);
                                 const failure = state.panelErrors[p.id];
                                 const failed = failure?.image ? (failure.audio ? "插画和配音失败" : "插画失败") : failure?.audio ? "配音失败" : "";
@@ -579,7 +589,8 @@ function Studio({ ctx }: PluginPageProps) {
                                         </span>}
                                         {editable && <span className="cb-frame-hover" aria-hidden="true">编辑</span>}
                                         {p.audio && <span className="cb-sound" aria-label="已配音"><Mic size={12} /></span>}
-                                        {!isWorking && failed && <span className="cb-working-badge cb-failed-badge" role="alert">
+                                        {queued && <span className="cb-working-badge">等待绘制</span>}
+                                        {!isWorking && !queued && failed && <span className="cb-working-badge cb-failed-badge" role="alert">
                                             <CircleAlert size={14} />{failed}
                                         </span>}
                                         {isWorking && <span className="cb-working-badge" aria-live="polite">
